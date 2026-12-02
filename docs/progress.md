@@ -120,3 +120,10 @@
 - Light wings remain part of the existing Radiance arm artwork; this change adds no independent wing sprite, atlas or render layer.
 - Added pure flight state/math regression cases and bumped source/mod/package version to 0.4.0.
 - Current ChatGPT execution environment has no .NET SDK or Rain World runtime assemblies, so this PR is source-reviewed but not compiled here. Run `.\build.ps1` on the Windows Rain World development environment before merge/deploy and complete the README live checks.
+
+
+## 0.4.0 P1 grounding correction
+- Review against head 7dfc010 found that `player.standing` is a posture flag, not a reliable ground-contact signal. This could block flight after an ordinary jump and cancel flight when upward input makes vanilla set `standing=true`.
+- Removed `player.standing` from flight grounding. Flight now treats the player as grounded only when a body chunk reports downward contact (`ContactPoint.y < 0`).
+- Added regression coverage for post-jump activation after contact clears and for upward flight remaining active with no body contact.
+- Previous reviewer reported 61/61 tests and 0-warning/0-error compile on 7dfc010 before this correction. This correction has not been compiled inside the current ChatGPT environment.
