@@ -145,17 +145,6 @@ internal sealed class FaceLaser : CosmeticSprite
     }
 }
 
-internal static class FaceLaserArbitration
-{
-    // Called by the plugin at the sole player attack arbitration point and used by
-    // the native input regression; the original remapped throw state is still observed.
-    internal static bool AllowSword(bool throwHeld, bool physicalThrowReleased, FaceLaserState laser, bool laserAttemptThisFrame = false)
-    {
-        bool blocked = laser.BlockThrow(throwHeld, physicalThrowReleased, laserAttemptThisFrame);
-        return throwHeld && !blocked;
-    }
-}
-
 internal static class FaceLaserInput
 {
     internal static Func<KeyCode, bool> Reader = Input.GetKey;

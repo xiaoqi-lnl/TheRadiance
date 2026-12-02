@@ -436,7 +436,6 @@ public sealed class Plugin : BaseUnityPlugin
                     bool throwing=PhysicalThrowOverride?.Invoke(player) ?? self.rainWorld.options.controls[player.playerState.playerNumber].GetButton(4);
                     bool release=FaceLaserInput.IsThrowReleased(player);
                     skills.Input.ObserveFrozen(l,i,throwing,release);
-                    faceLaserStates.GetValue(abstractPlayer,_=>new FaceLaserState()).ObservePhysicalKey(l);
                 }
         orig(self);
     }
@@ -463,9 +462,6 @@ public sealed class Plugin : BaseUnityPlugin
         faceLaserStates.Remove(owner.abstractCreature);
         faceLaserEffects.Remove(owner.abstractCreature);
     }
-
-    private static Vector2 FaceLaserHeadOrigin(Player player, Vector2 direction)
-        => FaceLaser.HeadOrigin(player,direction);
 
     private void PlayerGraphicsDrawSprites(On.PlayerGraphics.orig_DrawSprites orig, PlayerGraphics self,
         RoomCamera.SpriteLeaser sLeaser, RoomCamera rCam, float timeStacker, Vector2 camPos)

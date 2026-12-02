@@ -21,3 +21,7 @@
 - Native Plugin fixture 捕获并校验限定在 `UpdateMeditationLight` 的宿主 SecurityException（Unity-only LightSource边界）；激光仲裁/计费/Death路径在异常前实际运行。该异常之后的 `plague.PlayerTick` 不在 fixture 覆盖范围。
 - 完整既有 `build.ps1` 最终日志与包路径记于 `artifacts/face-laser-build.log`；PNG 在 `artifacts/face-laser-native-preview.png`。未启动游戏、未部署，因此 Unity 实机手感与完整物种/HealthState抗性仍待后续实机验证。
 
+## Integrated four-skill candidate
+
+The original laser-only notes above describe the standalone producer candidate. In the current `codex/five-skills-20261202` integration, `SkillInputState` is the sole owner of physical L/I/Throw edges, I > L priority, gesture consumption, and true throw-release locks. `FaceLaserState` now owns only the laser telegraph/flash/cooldown timeline; its former input `Step`, throw-lock, and physical-key methods were removed. The accepted `FaceLaser` beam/hit/render implementation remains reused. L is shared: directional L selects Laser, while directionless L selects Orb immediately and blocks new sword input from gesture start. See the five-skill section in `docs/progress.md` and `README.md` for integrated controls, configs, and current verification.
+

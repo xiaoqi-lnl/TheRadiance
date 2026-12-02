@@ -3,14 +3,11 @@ using System;
 namespace TheRadiance;
 
 internal enum FaceLaserPhase { Ready, Telegraph, Flash, Cooldown }
-internal enum FaceLaserAction { None, Started, BlockSword, Fire }
+internal enum FaceLaserAction { None, Started, Fire }
 
-// Per-player simulation state. Key observations are supplied by the caller from the
-// physical Unity key, not the masked RWInput array.
+// Per-player Laser lifecycle state. SkillInputState owns all physical input arbitration.
 internal sealed class FaceLaserState
 {
-    private bool keyWasDown;
-    private bool throwReleaseRequired;
     private double remaining;
     private double cooldownRemaining;
     internal FaceLaserPhase Phase { get; private set; }
@@ -18,8 +15,6 @@ internal sealed class FaceLaserState
     internal int DirectionY { get; private set; }
     internal bool IsActive => Phase == FaceLaserPhase.Telegraph || Phase == FaceLaserPhase.Flash;
     internal bool IsTelegraphing => Phase == FaceLaserPhase.Telegraph;
-    internal bool IsCoolingDown => Phase == FaceLaserPhase.Flash || Phase == FaceLaserPhase.Cooldown;
-    internal bool RequiresThrowRelease => throwReleaseRequired;
 
     // The shared SkillInputState owns all physical-key edges and I/L priority.
     // This transition accepts its single Laser intent; this class only owns the
@@ -27,36 +22,12 @@ internal sealed class FaceLaserState
     internal FaceLaserAction TryStart(bool simulationActive, bool canStart, int x, int y, double telegraph)
     {
         if (Phase != FaceLaserPhase.Ready || !simulationActive || !canStart || (x == 0 && y == 0))
-            return FaceLaserAction.BlockSword;
+            return FaceLaserAction.None;
         DirectionX = Math.Sign(x);
         DirectionY = Math.Sign(y);
         Phase = FaceLaserPhase.Telegraph;
         remaining = Math.Max(0, telegraph);
-        throwReleaseRequired = true;
         return FaceLaserAction.Started;
-    }
-
-    internal FaceLaserAction Step(double dt, bool simulationActive, bool canStart, bool keyDown,
-        int x, int y, FaithState faith, double cost, double telegraph, double cooldown, double flash)
-    {
-        bool pressed = keyDown && !keyWasDown;
-        keyWasDown = keyDown; // even an unavailable/invalid press cannot become a delayed cast
-        bool hasDirection = x != 0 || y != 0;
-        if (pressed && hasDirection)
-        {
-            throwReleaseRequired = true;
-            if (Phase == FaceLaserPhase.Ready && simulationActive && canStart)
-            {
-                DirectionX = Math.Sign(x);
-                DirectionY = Math.Sign(y);
-                Phase = FaceLaserPhase.Telegraph;
-                remaining = Math.Max(0, telegraph);
-                return FaceLaserAction.Started;
-            }
-            return FaceLaserAction.BlockSword;
-        }
-        if (IsActive) return FaceLaserAction.BlockSword;
-        return FaceLaserAction.None;
     }
 
     internal FaceLaserAction Advance(double dt, bool simulationActive, bool canContinue,
@@ -69,8 +40,8 @@ internal sealed class FaceLaserState
         if (Phase == FaceLaserPhase.Telegraph)
         {
             remaining -= Math.Max(0, dt);
-            if (remaining > 0) return FaceLaserAction.BlockSword;
-            if (!faith.TrySpend(cost)) { Phase = FaceLaserPhase.Ready; remaining = 0; return FaceLaserAction.BlockSword; }
+            if (remaining > 0) return FaceLaserAction.None;
+            if (!faith.TrySpend(cost)) { Phase = FaceLaserPhase.Ready; remaining = 0; return FaceLaserAction.None; }
             Phase = FaceLaserPhase.Flash;
             remaining = Math.Max(0, flash);
             cooldownRemaining = Math.Max(0, cooldown);
@@ -91,7 +62,7 @@ internal sealed class FaceLaserState
                 Phase = cooldownRemaining > 0 ? FaceLaserPhase.Cooldown : FaceLaserPhase.Ready;
                 remaining = Math.Max(0, cooldownRemaining);
             }
-            return FaceLaserAction.BlockSword;
+            return FaceLaserAction.None;
         }
         if (Phase == FaceLaserPhase.Cooldown)
         {
@@ -101,16 +72,6 @@ internal sealed class FaceLaserState
         }
         return FaceLaserAction.None;
     }
-
-    internal bool BlockThrow(bool throwHeld, bool physicalThrowReleased, bool laserAttemptThisFrame = false)
-    {
-        if (physicalThrowReleased) throwReleaseRequired = false;
-        bool blockedByLaser = laserAttemptThisFrame || IsActive;
-        if (throwHeld && blockedByLaser) throwReleaseRequired = true;
-        return throwReleaseRequired || blockedByLaser;
-    }
-
-    internal void ObservePhysicalKey(bool keyDown) => keyWasDown = keyDown;
 
     internal void Cancel()
     {

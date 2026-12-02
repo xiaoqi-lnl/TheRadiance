@@ -1,54 +1,25 @@
 using TheRadiance;
 
 var cases = new (string, Action)[] {
-    ("Face laser locks eight normalized directions and triggers only on a fresh key edge", () => {
-        var s=new FaceLaserState(); var f=new FaithState(20,0);
-        var action=s.Step(0.025,true,true,true,1,1,f,4,0.2,1,0.15);
-        Equal((int)FaceLaserAction.Started,(int)action); Equal(1,s.DirectionX); Equal(1,s.DirectionY);
-        Equal((int)FaceLaserAction.BlockSword,(int)s.Step(0.025,true,true,true,-1,0,f,4,0.2,1,0.15));
-        Equal((int)FaceLaserAction.BlockSword,(int)s.Step(0.025,true,true,false,0,0,f,4,0.2,1,0.15));
-    }),
-    ("Face laser does not steal throw without direction and locks throw until true release", () => {
-        var s=new FaceLaserState(); var f=new FaithState(20,0);
-        Equal((int)FaceLaserAction.None,(int)s.Step(0.025,true,true,true,0,0,f,4,0.2,1,0.15));
-        Equal((int)FaceLaserAction.None,(int)s.Step(0.025,true,true,false,0,0,f,4,0.2,1,0.15));
-        Equal((int)FaceLaserAction.Started,(int)s.Step(0.025,true,true,true,1,0,f,4,0.2,1,0.15));
-        True(s.BlockThrow(true,false)); True(s.BlockThrow(false,false));
-        True(s.BlockThrow(false,true)); // Physical release clears only the post-laser lock, not the active-beam block.
-        True(s.BlockThrow(true,false));
-    }),
     ("Face laser fires once after telegraph and spends at fire time", () => {
         var s=new FaceLaserState(); var f=new FaithState(4,0);
-        s.Step(0.025,true,true,true,0,-1,f,4,0.2,1,0.15);
-        Near(4,f.Remaining); Equal((int)FaceLaserAction.BlockSword,(int)s.Step(0.2,true,true,true,0,-1,f,4,0.2,1,0.15));
-        Equal((int)FaceLaserAction.Fire,(int)s.Advance(0.2,true,true,f,4,0.2,1,0.15));
-        Near(0,f.Remaining); True(s.IsCoolingDown);
-        Equal((int)FaceLaserAction.BlockSword,(int)s.Advance(0.2,true,true,f,4,0.2,1,0.15));
+        Equal((int)FaceLaserAction.Started,(int)s.TryStart(true,true,0,-1,0.2));
+        Near(4,f.Remaining); Equal((int)FaceLaserAction.Fire,(int)s.Advance(0.2,true,true,f,4,0.2,1,0.15));
+        Near(0,f.Remaining); Equal((int)FaceLaserPhase.Flash,(int)s.Phase);
+        Equal((int)FaceLaserAction.None,(int)s.Advance(0.2,true,true,f,4,0.2,1,0.15));
     }),
     ("Face laser pause freezes telegraph and cancellation spends nothing", () => {
         var s=new FaceLaserState(); var f=new FaithState(10,0);
-        s.Step(0.025,true,true,true,1,0,f,4,0.2,1,0.15);
+        s.TryStart(true,true,1,0,0.2);
         s.Advance(10,false,true,f,4,0.2,1,0.15); Near(10,f.Remaining); True(s.IsTelegraphing);
         s.Cancel(); False(s.IsActive); Near(10,f.Remaining);
     }),
-      ("Face laser re-locks a throw pressed during casting until a physical release", () => {
-          var s=new FaceLaserState(); var f=new FaithState(10,0);
-          s.Step(0.025,true,true,true,1,0,f,4,0.2,1,0.15);
-          True(s.BlockThrow(false,true)); // The original throw releases, but active cast still blocks.
-          True(s.BlockThrow(true,false)); // Then a new throw press occurs while cast is active and latches again.
-          s.Advance(0.2,true,true,f,4,0.2,1,0.15);
-          s.Advance(0.2,true,true,f,4,0.2,1,0.15);
-          s.Advance(2,true,true,f,4,0.2,1,0.15);
-          True(s.BlockThrow(true,false));
-          False(s.BlockThrow(false,true));
-          False(s.BlockThrow(true,false));
-      }),
-      ("Face laser cancels invalid telegraph before a frozen simulation tick", () => {
-          var s=new FaceLaserState(); var f=new FaithState(10,0);
-          s.Step(0.025,true,true,true,1,0,f,4,0.2,1,0.15);
-          s.Advance(0.025,false,false,f,4,0.2,1,0.15);
-          False(s.IsActive); Near(10,f.Remaining);
-      }),
+    ("Face laser cancels invalid telegraph before a frozen simulation tick", () => {
+        var s=new FaceLaserState(); var f=new FaithState(10,0);
+        s.TryStart(true,true,1,0,0.2);
+        s.Advance(0.025,false,false,f,4,0.2,1,0.15);
+        False(s.IsActive); Near(10,f.Remaining);
+    }),
       ("Face laser clips finite-width diagonal hits to the room rectangle", () => {
           False(FaceLaserMath.HitsRay(100,100,0.7071f,0.7071f,500,500,605,590,14,600,600));
           True(FaceLaserMath.HitsRay(100,100,0.7071f,0.7071f,500,500,590,590,14,600,600));

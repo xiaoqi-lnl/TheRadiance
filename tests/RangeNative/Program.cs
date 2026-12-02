@@ -437,7 +437,7 @@ var cases = new (string, Action)[] {
                     using(var brush=new SolidBrush(c))
                     {
                         if(sprite is TriangleMesh mesh){foreach(var tri in mesh.triangles){PointF[] pts={new PointF(ox+padX+mesh.vertices[tri.a].x*scale,oy+34+padY+(600-mesh.vertices[tri.a].y)*scale),new PointF(ox+padX+mesh.vertices[tri.b].x*scale,oy+34+padY+(600-mesh.vertices[tri.b].y)*scale),new PointF(ox+padX+mesh.vertices[tri.c].x*scale,oy+34+padY+(600-mesh.vertices[tri.c].y)*scale)};g.FillPolygon(brush,pts);}}
-                        else{var state=g.Save();g.TranslateTransform(ox+padX+sprite.x*scale,oy+34+padY+(600-sprite.y)*scale);g.RotateTransform(-sprite.rotation);g.FillRectangle(brush,-sprite.width*scale/2,-sprite.height*scale/2,sprite.width*scale,sprite.height*scale);g.Restore(state);}
+                    else{float width=sprite.width*sprite.scaleX,height=sprite.height*sprite.scaleY;var state=g.Save();g.TranslateTransform(ox+padX+sprite.x*scale,oy+34+padY+(600-sprite.y)*scale);g.RotateTransform(-sprite.rotation);g.FillRectangle(brush,-width*scale/2,-height*scale/2,width*scale,height*scale);g.Restore(state);}
                     }
                 }
             }
@@ -451,7 +451,7 @@ var cases = new (string, Action)[] {
     private static void PreviewLine(FSprite sprite,string file)
     {
         Directory.CreateDirectory("artifacts/five-skills");using(var bmp=new Bitmap(720,620))using(var g=System.Drawing.Graphics.FromImage(bmp))
-        {g.Clear(System.Drawing.Color.FromArgb(20,26,38));g.SmoothingMode=SmoothingMode.AntiAlias;g.TranslateTransform(sprite.x,620-sprite.y);g.RotateTransform(-sprite.rotation);using(var brush=new SolidBrush(System.Drawing.Color.FromArgb((int)(sprite.alpha*255),255,248,210)))g.FillRectangle(brush,-sprite.width/2,-sprite.height/2,sprite.width,sprite.height);bmp.Save(Path.Combine("artifacts/five-skills",file));}
+        {float width=sprite.width*sprite.scaleX,height=sprite.height*sprite.scaleY;g.Clear(System.Drawing.Color.FromArgb(20,26,38));g.SmoothingMode=SmoothingMode.AntiAlias;g.TranslateTransform(sprite.x,620-sprite.y);g.RotateTransform(-sprite.rotation);using(var brush=new SolidBrush(System.Drawing.Color.FromArgb((int)(sprite.alpha*255),255,248,210)))g.FillRectangle(brush,-width/2,-height/2,width,height);bmp.Save(Path.Combine("artifacts/five-skills",file));}
     }
     private static void ClearTiles(Room room) { for(int x=0;x<30;x++)for(int y=0;y<30;y++)room.Tiles[x,y].Terrain=Room.Tile.TerrainType.Air; }
     private static void SetHostile(Creature creature,Player owner) => creature.Template.relationships[owner.Template.type.Index]=new CreatureTemplate.Relationship(CreatureTemplate.Relationship.Type.Attacks,1f);

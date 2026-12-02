@@ -21,7 +21,6 @@ internal sealed class SkillInputState
 {
     private bool previousL, previousI, previousThrow;
     private bool suppressThrow;
-    private bool suppressL, suppressI;
     private SkillGesture gesture;
     private double heldSeconds;
     private float lockedX, lockedY;
@@ -35,8 +34,8 @@ internal sealed class SkillInputState
     // Called from RainWorldGame.Update while simulation is frozen: observes physical releases only.
     internal void ObserveFrozen(bool lHeld, bool iHeld, bool throwHeld, bool throwReleaseObserved = true)
     {
-        if (!lHeld) { suppressL=false; if (gesture==SkillGesture.Orb) { gesture=SkillGesture.Consumed; heldSeconds=0; } else if (gesture==SkillGesture.Laser) gesture=SkillGesture.None; }
-        if (!iHeld) { suppressI=false; if (gesture==SkillGesture.GroundSpikes || gesture==SkillGesture.SwordRain) gesture=SkillGesture.None; }
+        if (!lHeld) { if (gesture==SkillGesture.Orb) { gesture=SkillGesture.Consumed; heldSeconds=0; } else if (gesture==SkillGesture.Laser) gesture=SkillGesture.None; }
+        if (!iHeld && (gesture==SkillGesture.GroundSpikes || gesture==SkillGesture.SwordRain)) gesture=SkillGesture.None;
         if (!throwHeld && throwReleaseObserved) { suppressThrow=false; previousThrow=false; }
         else if (throwHeld) previousThrow=true;
         previousL=lHeld; previousI=iHeld;
@@ -48,8 +47,6 @@ internal sealed class SkillInputState
         casting=false;
         heldSeconds=0;
         suppressThrow=true;
-        suppressL=true;
-        suppressI=true;
     }
 
     internal SkillInputResult Step(bool lHeld, bool iHeld, bool throwHeld,
@@ -60,8 +57,6 @@ internal sealed class SkillInputState
         bool lPressed=lHeld && !previousL, iPressed=iHeld && !previousI;
         bool lReleased=!lHeld && previousL;
         bool throwPressed=throwHeld && !previousThrow;
-        if (!lHeld) suppressL=false;
-        if (!iHeld) suppressI=false;
         if (!throwHeld && throwReleaseObserved) { suppressThrow=false; previousThrow=false; }
         else if (throwHeld) previousThrow=true;
         previousL=lHeld; previousI=iHeld;
@@ -69,7 +64,7 @@ internal sealed class SkillInputState
         if (!active || !canAct)
         {
             if (gesture == SkillGesture.Orb) gesture=SkillGesture.Consumed;
-            if (gesture != SkillGesture.None) { suppressL |= lHeld; suppressI |= iHeld; suppressThrow |= throwHeld; }
+            if (gesture != SkillGesture.None) suppressThrow |= throwHeld;
             heldSeconds=0;
             return new SkillInputResult(SkillIntent.None,lockedX,lockedY,false,casting||gesture!=SkillGesture.None,gesture!=SkillGesture.None);
         }
@@ -78,8 +73,6 @@ internal sealed class SkillInputState
         bool gestureStarted=false;
         if (casting)
         {
-            if (lPressed) suppressL=true;
-            if (iPressed) suppressI=true;
             if (throwPressed) suppressThrow=true;
         }
         else if (gesture == SkillGesture.None)
@@ -87,7 +80,7 @@ internal sealed class SkillInputState
             if (iPressed && iAvailable && y != 0)
             {
                 gesture=y>0 ? SkillGesture.GroundSpikes : SkillGesture.SwordRain;
-                suppressI=true; suppressL |= lPressed; suppressThrow |= throwHeld;
+                suppressThrow |= throwHeld;
                 intent=y>0 ? SkillIntent.GroundSpikes : SkillIntent.SwordRain;
                 gestureStarted=true;
             }
@@ -95,7 +88,7 @@ internal sealed class SkillInputState
             {
                 NormalizeDirection(x,y,analogX,analogY,out lockedX,out lockedY);
                 gesture=lockedX!=0 || lockedY!=0 ? SkillGesture.Laser : SkillGesture.Orb;
-                suppressL=true; suppressThrow |= throwHeld;
+                suppressThrow |= throwHeld;
                 gestureStarted=true;
                 if (gesture==SkillGesture.Laser) intent=SkillIntent.FaceLaser;
                 else heldSeconds=0;
