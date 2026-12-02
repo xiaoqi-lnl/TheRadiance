@@ -27,6 +27,7 @@ public sealed class Plugin : BaseUnityPlugin
     private ConfigEntry<double> swordCooldown;
     private ConfigEntry<float> swordDamage;
     private PlagueSystem plague;
+    private TeleportSystem teleport;
     private FeatherTailGraphics featherTail;
     private ConfigEntry<float> flightGravityScale;
     private ConfigEntry<float> flightMaxSpeed;
@@ -94,6 +95,15 @@ public sealed class Plugin : BaseUnityPlugin
             new ConfigDescription("How quickly flight velocity responds to directional input.", new AcceptableValueRange<float>(0.01f, 1f)));
         flightIdleDrag = Config.Bind("Flight", "IdleDrag", FlightMath.DefaultIdleDrag,
             new ConfigDescription("Velocity retained each tick on an unsteered flight axis.", new AcceptableValueRange<float>(0f, 1f)));
+        var teleportRange = Config.Bind("Teleport", "Range", 120f,
+            new ConfigDescription("Maximum teleport distance in pixels.", new AcceptableValueRange<float>(20f, 500f)));
+        var teleportCost = Config.Bind("Teleport", "FaithCost", 5d,
+            new ConfigDescription("Faith spent on a successful teleport.", new AcceptableValueRange<double>(0d, 100d)));
+        var teleportCooldown = Config.Bind("Teleport", "CooldownSeconds", 1d,
+            new ConfigDescription("Active simulation seconds between successful teleports.", new AcceptableValueRange<double>(0d, 20d)));
+        teleport = new TeleportSystem(teleportRange.Value, teleportCost.Value, teleportCooldown.Value, featherTail.ResetAfterTeleport);
+        On.RainWorldGame.Update += TeleportGameUpdate;
+        On.RainWorldGame.ShutDownProcess += TeleportShutdown;
         On.Player.Jump += PlayerJump;
         On.Creature.Violence += CreatureViolence;
         On.Player.CanIPickThisUp += CanPickUp;
@@ -114,6 +124,9 @@ public sealed class Plugin : BaseUnityPlugin
 
     private void OnDisable()
     {
+        On.RainWorldGame.Update -= TeleportGameUpdate;
+        On.RainWorldGame.ShutDownProcess -= TeleportShutdown;
+        teleport?.Clear(null);
         featherTail?.Detach();
         plague?.Detach();
         DivineProgression.Detach();
@@ -177,6 +190,7 @@ public sealed class Plugin : BaseUnityPlugin
         Room room = self.room;
         bool active = room != null && room.game.IsStorySession && room.game.pauseMenu == null && !self.dead
             && (room.shelterDoor == null || (!room.shelterDoor.IsOpening && !room.shelterDoor.IsClosing));
+        UpdateTeleport(self, state, active);
         SwordAttackState attack = swordStates.GetValue(self.abstractCreature, _ => new SwordAttackState());
         bool attackActive = active && !SwordMath.IsSimulationPaused(room.game.pauseMenu != null, room.game.pauseUpdate, room.game.GamePaused);
         attack.Advance(SimulationStep, attackActive);
@@ -212,6 +226,37 @@ public sealed class Plugin : BaseUnityPlugin
             Logger.LogInfo("Radiance faith depleted: triggering death.");
             self.Die();
         }
+    }
+
+    private void UpdateTeleport(Player player, FaithState faith, bool active)
+    {
+        Room room = player.room;
+        bool simulation = active && room != null && !SwordMath.IsSimulationPaused(room.game.pauseMenu != null, room.game.pauseUpdate, room.game.GamePaused);
+        bool eligible = simulation && player.Consious && !player.Sleeping && !player.inShortcut &&
+            !player.enteringShortCut.HasValue && player.grabbedBy.Count == 0 && player.controller == null && !player.input[0].mp;
+        bool controlsActive = false, grabDown = false;
+        if (room != null)
+        {
+            Options.ControlSetup controls = room.game.rainWorld.options.controls[player.playerState.playerNumber];
+            controlsActive = controls.GetActive();
+            if (controlsActive) grabDown = controls.GetButton(3); // PlayerInputLogic maps 3 to Grab.
+        }
+        Vector2 direction = player.input[0].analogueDir;
+        if (direction.sqrMagnitude < 0.01f) direction = new Vector2(player.input[0].x, player.input[0].y);
+        teleport.Tick(player, faith, simulation, eligible, controlsActive, grabDown, direction);
+    }
+
+    private void TeleportGameUpdate(On.RainWorldGame.orig_Update orig, RainWorldGame self)
+    {
+        if (SwordMath.IsSimulationPaused(self.pauseMenu != null, self.pauseUpdate, self.GamePaused)) teleport.CancelGame(self);
+        orig(self);
+        if (SwordMath.IsSimulationPaused(self.pauseMenu != null, self.pauseUpdate, self.GamePaused)) teleport.CancelGame(self);
+    }
+
+    private void TeleportShutdown(On.RainWorldGame.orig_ShutDownProcess orig, RainWorldGame self)
+    {
+        teleport.Clear(self);
+        orig(self);
     }
 
     private void CreatureViolence(On.Creature.orig_Violence orig, Creature self, BodyChunk source,

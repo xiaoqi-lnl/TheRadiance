@@ -1,0 +1,171 @@
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace TheRadiance;
+
+internal sealed class TeleportSystem
+{
+    private const float SearchRadius = 40f;
+    private const int Step = 5;
+
+    private sealed class Session
+    {
+        internal readonly TeleportState State = new();
+        internal Room Room;
+        internal RainWorldGame Game;
+        internal TeleportPreview Preview;
+        internal Vector2 Shown;
+        internal bool ShownValid;
+    }
+    private readonly Dictionary<Player, Session> sessions = new();
+    private readonly float range;
+    private readonly double cost, cooldown;
+    private readonly Action<PlayerGraphics> resetFeathers;
+
+    internal TeleportSystem(float range, double cost, double cooldown, Action<PlayerGraphics> resetFeathers)
+    {
+        this.range=range; this.cost=cost; this.cooldown=cooldown; this.resetFeathers=resetFeathers;
+    }
+
+    internal bool Tick(Player player, FaithState faith, bool active, bool eligible,
+        bool controlsActive, bool grabDown, Vector2 direction)
+    {
+        if (!sessions.TryGetValue(player, out Session session)) sessions.Add(player, session = new Session());
+        Room room = player.room;
+        if (room != null) session.Game = room.game;
+        session.State.Advance(1d / 40d, active);
+        bool sameRoom = session.Room == null || session.Room == room;
+        bool hasDirection = direction.sqrMagnitude > 0.01f;
+        TeleportInput input = session.State.Step(eligible && room != null, controlsActive, grabDown, hasDirection, sameRoom);
+        if (input == TeleportInput.Preview)
+        {
+            direction.Normalize();
+            Vector2? found = Resolve(room, player, direction, range);
+            if (session.Preview == null || session.Preview.slatedForDeletetion || session.Room != room)
+            {
+                Hide(session);
+                session.Room=room;
+                session.Preview=new TeleportPreview(player);
+                room.AddObject(session.Preview);
+            }
+            session.Shown = found ?? player.mainBodyChunk.pos + direction * range;
+            session.ShownValid = found.HasValue && session.State.Ready && faith.Remaining > 0 && faith.Remaining >= cost;
+            session.Preview.SetTarget(session.Shown, direction, session.ShownValid);
+            return false;
+        }
+        bool cast = input == TeleportInput.Cast && session.Room == room && session.ShownValid &&
+            TryCast(player, faith, session.State, session.Shown, range, cost, cooldown, resetFeathers);
+        Hide(session);
+        return cast;
+    }
+
+    private static void Hide(Session session)
+    {
+        session.Preview?.Destroy();
+        session.Preview=null; session.Room=null; session.ShownValid=false;
+    }
+
+    internal void CancelGame(RainWorldGame game)
+    {
+        foreach (Session session in sessions.Values)
+            if (session.Game == game) { session.State.Cancel(); Hide(session); }
+    }
+
+    internal void Clear(RainWorldGame game)
+    {
+        foreach (Player player in new List<Player>(sessions.Keys))
+            if (game == null || sessions[player].Game == game)
+            {
+                Hide(sessions[player]);
+                sessions.Remove(player);
+            }
+    }
+
+    internal static Vector2? Resolve(Room room, Player player, Vector2 direction, float range)
+    {
+        if (direction.sqrMagnitude < 0.0001f || range <= 0f) return null;
+        direction.Normalize();
+        Vector2 origin = player.bodyChunks[0].pos;
+        Vector2 desired = origin + direction * range;
+        if (ValidDestination(room, player, desired, range)) return desired;
+        Vector2? best = null;
+        float bestDistance = float.MaxValue, bestForward = float.MinValue;
+        for (int y = -40; y <= 40; y += Step)
+        for (int x = -40; x <= 40; x += Step)
+        {
+            if (x*x + y*y > SearchRadius*SearchRadius) continue;
+            Vector2 candidate = desired + new Vector2(x, y);
+            if (!ValidDestination(room, player, candidate, range)) continue;
+            float deviation = x*x + y*y;
+            float forward = Vector2.Dot(candidate - origin, direction);
+            if (deviation < bestDistance || (deviation == bestDistance && forward > bestForward))
+            {
+                best = candidate;
+                bestDistance = deviation;
+                bestForward = forward;
+            }
+        }
+        return best;
+    }
+
+    internal static bool ValidDestination(Room room, Player player, Vector2 destination, float range)
+    {
+        if (room == null || player == null || player.room != room || player.bodyChunks == null || player.bodyChunks.Length < 2) return false;
+        Vector2 delta = destination - player.bodyChunks[0].pos;
+        float length2 = delta.sqrMagnitude;
+        if (length2 > range * range + 0.001f || length2 < range * range * 0.25f) return false;
+        return ClearCircle(room, player.bodyChunks[0].pos + delta, player.bodyChunks[0].rad) &&
+            ClearCircle(room, player.bodyChunks[1].pos + delta, player.bodyChunks[1].rad);
+    }
+
+    internal static bool TryCast(Player player, FaithState faith, TeleportState state, Vector2 destination,
+        float range, double cost, double cooldown, Action<PlayerGraphics> resetFeathers)
+    {
+        if (!state.Ready || !ValidDestination(player.room, player, destination, range) || !faith.TrySpend(cost)) return false;
+        Vector2 delta = destination - player.bodyChunks[0].pos;
+        for (int i = 0; i < 2; i++)
+        {
+            BodyChunk chunk = player.bodyChunks[i];
+            chunk.HardSetPosition(chunk.pos + delta);
+        }
+        if (player.graphicsModule is PlayerGraphics graphics)
+        {
+            if (graphics.drawPositions != null)
+                for (int i = 0; i < graphics.drawPositions.GetLength(0); i++)
+                {
+                    graphics.drawPositions[i, 0] += delta;
+                    graphics.drawPositions[i, 1] = graphics.drawPositions[i, 0];
+                }
+            if (graphics.bodyParts != null)
+                foreach (BodyPart part in graphics.bodyParts)
+                {
+                    part.pos += delta;
+                    part.lastPos = part.pos;
+                }
+            resetFeathers?.Invoke(graphics);
+        }
+        state.Commit(cooldown);
+        return true;
+    }
+
+    private static bool ClearCircle(Room room, Vector2 center, float radius)
+    {
+        if (center.x-radius < 0 || center.y-radius < 0 || center.x+radius >= room.PixelWidth || center.y+radius >= room.PixelHeight) return false;
+        int minX = Mathf.FloorToInt((center.x-radius)/20f), maxX = Mathf.FloorToInt((center.x+radius)/20f);
+        int minY = Mathf.FloorToInt((center.y-radius)/20f), maxY = Mathf.FloorToInt((center.y+radius)/20f);
+        for (int x=minX; x<=maxX; x++)
+        for (int y=minY; y<=maxY; y++)
+        {
+            Room.Tile tile = room.GetTile(x,y);
+            bool blocked = room.HasAnySolid(x,y) || tile.Terrain == Room.Tile.TerrainType.Slope ||
+                tile.Terrain == Room.Tile.TerrainType.Floor || tile.Terrain == Room.Tile.TerrainType.ShortcutEntrance || tile.shortCut != 0;
+            if (!blocked) continue;
+            float nearestX = Mathf.Clamp(center.x, x*20f, (x+1)*20f);
+            float nearestY = Mathf.Clamp(center.y, y*20f, (y+1)*20f);
+            float dx = center.x-nearestX, dy = center.y-nearestY;
+            if (dx*dx + dy*dy <= radius*radius) return false;
+        }
+        return true;
+    }
+}

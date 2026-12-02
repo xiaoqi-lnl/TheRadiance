@@ -19,6 +19,186 @@ internal static class Program
     {
         InitAtlas();
         var cases = new (string, Action)[] {
+            ("Teleport held direction updates visible destination and release uses last shown point", () => {
+                var f=new Fixture(); OpenRoom(f.Room); Pair(f.Owner); object system=NewTeleportSystem(), faith=NewFaith(20);
+                TeleportTick(system,f.Owner,faith,true,true,true,new Vector2(1,0)); var mark=TeleportMarker(f.Room);
+                TeleportTick(system,f.Owner,faith,true,true,true,new Vector2(0,1));
+                Near(100,mark.pos.x); Near(220,mark.pos.y);
+                TeleportTick(system,f.Owner,faith,true,true,false,new Vector2(1,0));
+                Near(100,f.Owner.mainBodyChunk.pos.x); Near(220,f.Owner.mainBodyChunk.pos.y); Near(15,FaithLeft(faith));
+            }),
+            ("Teleport near wall picks nearest valid grid point and enforces two radii and room limits", () => {
+                var f=new Fixture(); OpenRoom(f.Room); Pair(f.Owner);
+                f.Room.Tiles[11,5].Terrain=Room.Tile.TerrainType.Solid;
+                Vector2 dest=ResolveTeleport(f.Room,f.Owner,new Vector2(1,0),120).Value;
+                Near(215,dest.x); Near(95,dest.y);
+                False(ValidTeleport(f.Room,f.Owner,new Vector2(150,100),120));
+                f.Room.Tiles[11,5].Terrain=Room.Tile.TerrainType.Air;
+                f.Room.Tiles[11,4].Terrain=Room.Tile.TerrainType.ShortcutEntrance;
+                False(ValidTeleport(f.Room,f.Owner,new Vector2(220,100),120));
+                f.Room.Tiles[11,4].Terrain=Room.Tile.TerrainType.Air;
+                f.Owner.bodyChunks[0].pos=new Vector2(100,100); f.Owner.bodyChunks[1].pos=new Vector2(100,90);
+                False(ValidTeleport(f.Room,f.Owner,new Vector2(100,5),120));
+            }),
+            ("Teleport does not arm a stationary Grab after direction starts", () => {
+                var f=new Fixture(); OpenRoom(f.Room); Pair(f.Owner); object system=NewTeleportSystem(), faith=NewFaith(10);
+                TeleportTick(system,f.Owner,faith,true,true,true,Vector2.zero);
+                TeleportTick(system,f.Owner,faith,true,true,true,new Vector2(1,0));
+                True(TeleportMarker(f.Room)==null);
+                TeleportTick(system,f.Owner,faith,true,true,false,new Vector2(1,0));
+                Near(100,f.Owner.mainBodyChunk.pos.x); Near(10,FaithLeft(faith));
+            }),
+            ("Teleport cancels paused, ineligible and changed-room previews", () => {
+                var f=new Fixture(); OpenRoom(f.Room); Pair(f.Owner); object system=NewTeleportSystem(), faith=NewFaith(20);
+                TeleportTick(system,f.Owner,faith,true,true,true,new Vector2(1,0)); var mark=TeleportMarker(f.Room);
+                system.GetType().GetMethod("CancelGame",Hidden).Invoke(system,new object[]{f.Room.game});
+                True(mark.slatedForDeletetion);
+                TeleportTick(system,f.Owner,faith,true,true,false,new Vector2(1,0)); Near(20,FaithLeft(faith));
+                TeleportTick(system,f.Owner,faith,true,true,true,new Vector2(1,0)); mark=TeleportMarker(f.Room);
+                TeleportTick(system,f.Owner,faith,false,true,false,new Vector2(1,0)); True(mark.slatedForDeletetion);
+                TeleportTick(system,f.Owner,faith,true,true,false,new Vector2(1,0)); Near(20,FaithLeft(faith));
+                TeleportTick(system,f.Owner,faith,true,true,true,new Vector2(1,0)); mark=TeleportMarker(f.Room);
+                f.Owner.room=NewRoom(); OpenRoom(f.Owner.room);
+                TeleportTick(system,f.Owner,faith,true,true,false,new Vector2(1,0));
+                True(mark.slatedForDeletetion); Near(20,FaithLeft(faith)); Near(100,f.Owner.mainBodyChunk.pos.x);
+            }),
+            ("Teleport invalid preview has no charge and cleanup destroys the marker", () => {
+                var f=new Fixture(); OpenRoom(f.Room); Pair(f.Owner); object system=NewTeleportSystem(), faith=NewFaith(4);
+                TeleportTick(system,f.Owner,faith,true,true,true,new Vector2(1,0)); var mark=TeleportMarker(f.Room);
+                False((bool)mark.GetType().GetField("valid",Hidden).GetValue(mark));
+                TeleportTick(system,f.Owner,faith,true,true,false,new Vector2(1,0));
+                True(mark.slatedForDeletetion); Near(4,FaithLeft(faith));
+                TeleportTick(system,f.Owner,faith,true,true,true,new Vector2(1,0)); mark=TeleportMarker(f.Room);
+                system.GetType().GetMethod("Clear",Hidden).Invoke(system,new object[]{null}); True(mark.slatedForDeletetion);
+            }),
+            ("Teleport cooldown ticks during preview without a premature second cast", () => {
+                var f=new Fixture(); OpenRoom(f.Room); Pair(f.Owner); object system=NewTeleportSystem(), faith=NewFaith(20);
+                TeleportTick(system,f.Owner,faith,true,true,true,new Vector2(1,0));
+                TeleportTick(system,f.Owner,faith,true,true,false,new Vector2(1,0)); Near(15,FaithLeft(faith));
+                TeleportTick(system,f.Owner,faith,true,true,true,new Vector2(1,0));
+                var mark=TeleportMarker(f.Room); False((bool)mark.GetType().GetField("valid",Hidden).GetValue(mark));
+                for(int i=0;i<40;i++)TeleportTick(system,f.Owner,faith,true,true,true,new Vector2(1,0));
+                True((bool)mark.GetType().GetField("valid",Hidden).GetValue(mark));
+                TeleportTick(system,f.Owner,faith,true,true,false,new Vector2(1,0)); Near(10,FaithLeft(faith));
+            }),
+            ("Teleport moves native graphics parts and resets feather interpolation", () => {
+                var f=new Fixture(); OpenRoom(f.Room); Pair(f.Owner);
+                var graphics=Bare<PlayerGraphics>(); var part=Bare<GenericBodyPart>();
+                part.pos=new Vector2(90,95); part.lastPos=new Vector2(89,94); part.vel=new Vector2(3,4);
+                graphics.bodyParts=new BodyPart[]{part};
+                graphics.drawPositions=new Vector2[2,2];
+                graphics.drawPositions[0,0]=new Vector2(101,99); graphics.drawPositions[0,1]=new Vector2(99,98);
+                graphics.drawPositions[1,0]=new Vector2(100,91); graphics.drawPositions[1,1]=new Vector2(98,90);
+                Set(f.Owner,"graphicsModule",graphics);
+                int resets=0; Action<PlayerGraphics> reset=p=>{True(ReferenceEquals(graphics,p));resets++;};
+                object state=NewTeleportState(), faith=NewFaith(10);
+                True(CastTeleport(f.Owner,faith,state,new Vector2(220,100),120,5,1,reset));
+                Near(210,part.pos.x); Near(95,part.pos.y); Near(210,part.lastPos.x);
+                Near(95,part.lastPos.y); Near(3,part.vel.x); Near(4,part.vel.y); Equal(1,resets);
+                Near(221,graphics.drawPositions[0,0].x); Near(221,graphics.drawPositions[0,1].x);
+                Near(99,graphics.drawPositions[0,1].y); Near(220,graphics.drawPositions[1,1].x);
+            }),
+            ("Production teleport previews and casts exactly the shown destination after movement", () => {
+                var f=new Fixture(); OpenRoom(f.Room); Pair(f.Owner);
+                object system=NewTeleportSystem(), faith=NewFaith(10);
+                TeleportTick(system,f.Owner,faith,true,true,true,new Vector2(1,0));
+                var marker=TeleportMarker(f.Room); True(marker!=null); Near(220,marker.pos.x);
+                f.Owner.bodyChunks[0].pos+=new Vector2(10,0); f.Owner.bodyChunks[1].pos+=new Vector2(10,0);
+                TeleportTick(system,f.Owner,faith,true,true,false,new Vector2(1,0));
+                Near(220,f.Owner.bodyChunks[0].pos.x); Near(90,f.Owner.bodyChunks[1].pos.y); Near(220,f.Owner.bodyChunks[1].pos.x);
+                Near(5,FaithLeft(faith)); True(marker.slatedForDeletetion);
+                TeleportTick(system,f.Owner,faith,true,true,false,new Vector2(1,0)); Near(5,FaithLeft(faith));
+            }),
+            ("Production teleport cancels a newly blocked shown destination and masked release", () => {
+                var f=new Fixture(); OpenRoom(f.Room); Pair(f.Owner);
+                object system=NewTeleportSystem(), faith=NewFaith(10);
+                TeleportTick(system,f.Owner,faith,true,true,true,new Vector2(1,0));
+                var marker=TeleportMarker(f.Room); f.Room.Tiles[11,5].Terrain=Room.Tile.TerrainType.Solid;
+                TeleportTick(system,f.Owner,faith,true,true,false,new Vector2(1,0));
+                Near(100,f.Owner.mainBodyChunk.pos.x); Near(10,FaithLeft(faith)); True(marker.slatedForDeletetion);
+                f.Room.Tiles[11,5].Terrain=Room.Tile.TerrainType.Air;
+                TeleportTick(system,f.Owner,faith,true,true,true,new Vector2(1,0)); marker=TeleportMarker(f.Room);
+                TeleportTick(system,f.Owner,faith,true,false,false,new Vector2(1,0));
+                True(marker.slatedForDeletetion); Near(10,FaithLeft(faith));
+                TeleportTick(system,f.Owner,faith,true,true,true,new Vector2(1,0));
+                TeleportTick(system,f.Owner,faith,true,true,false,new Vector2(1,0)); Near(10,FaithLeft(faith));
+            }),
+            ("Teleport marker drawing never advances state and handles pause and room removal", () => {
+                var f=new Fixture(); Pair(f.Owner); var marker=NewTeleportPreview(f.Owner);
+                var first=View(marker,f.Room); var second=View(marker,f.Room);
+                SetTeleportPreview(marker,new Vector2(220,100),new Vector2(1,0),true);
+                for(int i=0;i<4;i++) {
+                    marker.DrawSprites(first.Item1,first.Item2,0.1f,Vector2.zero);
+                    marker.DrawSprites(second.Item1,second.Item2,0.9f,Vector2.zero);
+                }
+                Near(220,marker.pos.x); Near(220,marker.lastPos.x);
+                f.Room.game.pauseUpdate=true; marker.DrawSprites(first.Item1,first.Item2,1,Vector2.zero);
+                foreach(var sprite in first.Item1.sprites) False(sprite.isVisible);
+                f.Owner.room=NewRoom(); marker.Update(false); True(marker.slatedForDeletetion);
+            }),
+            ("Teleport preview shows actual destination as a thin ring and invalid destination as an X", () => {
+                var f=new Fixture(); Pair(f.Owner);
+                var marker=NewTeleportPreview(f.Owner); var view=View(marker,f.Room);
+                SetTeleportPreview(marker,new Vector2(220,100),new Vector2(1,0),true);
+                marker.DrawSprites(view.Item1,view.Item2,1,Vector2.zero);
+                var sprites=view.Item1.sprites;
+                True(sprites[0] is TriangleMesh && sprites[0].isVisible); True(sprites[1].isVisible);
+                False(sprites[2].isVisible); False(sprites[3].isVisible);
+                var mesh=(TriangleMesh)sprites[0];
+                foreach(var v in mesh.vertices) { double r=(v-new Vector2(220,100)).magnitude; True(r>=8 && r<=10.01,"preview ring not centered on displayed destination"); }
+                float validR=mesh.color.r; float validG=mesh.color.g;
+                PreviewTeleport(sprites,"teleport-valid.png",new Vector2(220,100));
+                SetTeleportPreview(marker,new Vector2(210,100),new Vector2(1,0),false);
+                marker.DrawSprites(view.Item1,view.Item2,1,Vector2.zero);
+                False(sprites[0].isVisible); False(sprites[1].isVisible);
+                True(sprites[2].isVisible); True(sprites[3].isVisible);
+                True(sprites[2].color.r<validR && sprites[2].color.g<validG);
+                PreviewTeleport(sprites,"teleport-invalid.png",new Vector2(210,100));
+            }),
+            ("Teleport cast moves both native chunks once and preserves velocity and faith contract", () => {
+                var f=new Fixture(); OpenRoom(f.Room); Pair(f.Owner);
+                f.Owner.bodyChunks[0].vel=new Vector2(2,3); f.Owner.bodyChunks[1].vel=new Vector2(-1,4);
+                f.Owner.bodyChunks[0].setPos=new Vector2(80,80);
+                object state=NewTeleportState(); object faith=NewFaith(5);
+                True(CastTeleport(f.Owner,faith,state,new Vector2(220,100),120,5,1));
+                Near(220,f.Owner.bodyChunks[0].pos.x); Near(220,f.Owner.bodyChunks[1].pos.x);
+                Near(90,f.Owner.bodyChunks[1].pos.y); Near(220,f.Owner.bodyChunks[0].lastPos.x);
+                Near(220,f.Owner.bodyChunks[0].lastLastPos.x); Near(220,f.Owner.bodyChunks[0].setPos.Value.x);
+                Near(2,f.Owner.bodyChunks[0].vel.x);
+                Near(4,f.Owner.bodyChunks[1].vel.y); Near(0,FaithLeft(faith));
+                False(CastTeleport(f.Owner,faith,state,new Vector2(300,100),120,5,1));
+                True((bool)faith.GetType().GetMethod("Tick",Hidden).Invoke(faith,new object[]{0.025d,true,false,0d}));
+                False((bool)faith.GetType().GetMethod("Tick",Hidden).Invoke(faith,new object[]{0.025d,true,false,0d}));
+            }),
+            ("Teleport refuses a displayed candidate that becomes blocked without charge or cooldown", () => {
+                var f=new Fixture(); OpenRoom(f.Room); Pair(f.Owner); object state=NewTeleportState(); object faith=NewFaith(10);
+                Vector2 dest=ResolveTeleport(f.Room,f.Owner,new Vector2(1,0),120).Value;
+                f.Room.Tiles[11,5].Terrain=Room.Tile.TerrainType.Solid;
+                False(CastTeleport(f.Owner,faith,state,dest,120,5,1));
+                Near(100,f.Owner.mainBodyChunk.pos.x); Near(10,FaithLeft(faith));
+                True((bool)state.GetType().GetProperty("Ready",Hidden).GetValue(state));
+            }),
+            ("Teleport resolves two-body destination through walls and rechecks the displayed point", () => {
+                var f=new Fixture(); OpenRoom(f.Room); Pair(f.Owner);
+                Vector2? found=ResolveTeleport(f.Room,f.Owner,new Vector2(1,0),120);
+                True(found.HasValue); Near(220,found.Value.x); Near(100,found.Value.y);
+                True(ValidTeleport(f.Room,f.Owner,found.Value,120));
+                f.Room.Tiles[11,5].Terrain=Room.Tile.TerrainType.Solid;
+                False(ValidTeleport(f.Room,f.Owner,found.Value,120));
+                Vector2? adjusted=ResolveTeleport(f.Room,f.Owner,new Vector2(1,0),120);
+                True(adjusted.HasValue); True(ValidTeleport(f.Room,f.Owner,adjusted.Value,120));
+                True((adjusted.Value-f.Owner.mainBodyChunk.pos).magnitude<=120.001f);
+                True((adjusted.Value-f.Owner.mainBodyChunk.pos).magnitude>=60f);
+                True((adjusted.Value-new Vector2(220,100)).magnitude<=40.001f);
+            }),
+            ("Teleport rejects blocked two-body terrain and shortcut transitions", () => {
+                var f=new Fixture(); Pair(f.Owner);
+                False(ResolveTeleport(f.Room,f.Owner,new Vector2(1,0),120).HasValue);
+                OpenRoom(f.Room); f.Room.Tiles[11,4].Terrain=Room.Tile.TerrainType.ShortcutEntrance;
+                False(ValidTeleport(f.Room,f.Owner,new Vector2(220,100),120));
+                False(ValidTeleport(f.Room,f.Owner,new Vector2(605,100),120));
+                False(ValidTeleport(f.Room,f.Owner,new Vector2(100,100),120));
+            }),
             ("Infection range includes the boundary even in an all-solid room", () => {
                 var f = new Fixture(); var target = Creature(f.Room, 185, 100);
                 True(InRange(target, f.Room, f.Owner.abstractCreature, new Vector2(100,100), 85));
@@ -175,6 +355,51 @@ internal static class Program
     private static object Call(object target,string method,params object[] args) =>
         (target is Type type ? type : target.GetType()).GetMethod(method,Hidden)?.Invoke(target is Type?null:target,args)
         ?? throw new Exception("Missing production behavior: "+method);
+    private static object NewTeleportSystem() => Activator.CreateInstance(TeleportType,Hidden,null,new object[]{120f,5d,1d,null},null);
+    private static void TeleportTick(object system,Player player,object faith,bool eligible,bool controls,bool down,Vector2 direction) =>
+        system.GetType().GetMethod("Tick",Hidden).Invoke(system,new object[]{player,faith,true,eligible,controls,down,direction});
+    private static CosmeticSprite TeleportMarker(Room room) => (CosmeticSprite)room.updateList.Find(x=>x.GetType().Name=="TeleportPreview" && !x.slatedForDeletetion);
+    private static CosmeticSprite NewTeleportPreview(Player owner) => (CosmeticSprite)Activator.CreateInstance(
+        Plugin.GetType("TheRadiance.TeleportPreview",true),Hidden,null,new object[]{owner},null);
+    private static void SetTeleportPreview(CosmeticSprite marker,Vector2 target,Vector2 direction,bool valid) =>
+        marker.GetType().GetMethod("SetTarget",Hidden).Invoke(marker,new object[]{target,direction,valid});
+    private static void PreviewTeleport(FSprite[] sprites,string file,Vector2 center)
+    {
+        using(var bmp=new Bitmap(160,160)) using(var g=System.Drawing.Graphics.FromImage(bmp)) {
+            g.Clear(System.Drawing.Color.FromArgb(26,32,42)); g.SmoothingMode=SmoothingMode.AntiAlias;
+            foreach(var sprite in sprites) {
+                if (!sprite.isVisible) continue;
+                var c=sprite.color; using(var brush=new SolidBrush(System.Drawing.Color.FromArgb((int)(sprite.alpha*255),(int)(c.r*255),(int)(c.g*255),(int)(c.b*255)))) {
+                    if(sprite is TriangleMesh mesh) foreach(var tri in mesh.triangles) {
+                        var points=new PointF[3]; int k=0;
+                        foreach(int i in new[]{tri.a,tri.b,tri.c}) {var v=mesh.vertices[i]-center; points[k++]=new PointF(80+v.x*3,80-v.y*3);}
+                        g.FillPolygon(brush,points);
+                    } else {
+                        g.ResetTransform(); g.TranslateTransform(80+(sprite.x-center.x)*3,80-(sprite.y-center.y)*3);
+                        g.RotateTransform(-sprite.rotation);
+                        g.FillRectangle(brush,-sprite.width*1.5f,-sprite.height*1.5f,sprite.width*3,sprite.height*3);
+                        g.ResetTransform();
+                    }
+                }
+            }
+            bmp.Save(Path.Combine("artifacts",file));
+        }
+    }
+    private static object NewTeleportState() => Activator.CreateInstance(Plugin.GetType("TheRadiance.TeleportState",true),true);
+    private static object NewFaith(double amount) => Activator.CreateInstance(Plugin.GetType("TheRadiance.FaithState",true),Hidden,null,new object[]{amount,0d},null);
+    private static double FaithLeft(object faith) => (double)faith.GetType().GetProperty("Remaining",Hidden).GetValue(faith);
+    private static bool CastTeleport(Player player,object faith,object state,Vector2 dest,float range,double cost,double cooldown, Action<PlayerGraphics> reset=null) =>
+        (bool)TeleportType.GetMethod("TryCast",Hidden).Invoke(null,new object[]{player,faith,state,dest,range,cost,cooldown,reset});
+    private static Type TeleportType => Plugin.GetType("TheRadiance.TeleportSystem",true);
+    private static Vector2? ResolveTeleport(Room room,Player player,Vector2 direction,float range) =>
+        (Vector2?)TeleportType.GetMethod("Resolve",Hidden).Invoke(null,new object[]{room,player,direction,range});
+    private static bool ValidTeleport(Room room,Player player,Vector2 dest,float range) =>
+        (bool)TeleportType.GetMethod("ValidDestination",Hidden).Invoke(null,new object[]{room,player,dest,range});
+    private static void Pair(Player player) => Set(player,"bodyChunks",new[]{
+        new BodyChunk(player,0,new Vector2(100,100),5,1),new BodyChunk(player,1,new Vector2(100,90),5,1)});
+    private static void OpenRoom(Room room) {
+        for(int x=0;x<room.TileWidth;x++)for(int y=0;y<room.TileHeight;y++)room.Tiles[x,y].Terrain=Room.Tile.TerrainType.Air;
+    }
     private static bool InRange(Creature target,Room room,AbstractCreature source,Vector2 origin,float radius) =>
         (bool)Call(Plugin.GetType("TheRadiance.PlagueSystem",true),"InInfectionRange",target,room,source,origin,radius);
     private static CosmeticSprite NewAura(Player owner) => (CosmeticSprite)Activator.CreateInstance(
