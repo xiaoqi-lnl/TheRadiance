@@ -50,7 +50,7 @@ try {
         }
     }
     'PASS native contract: shock attribution and update handlers attach/detach symmetrically'
-    foreach ($pair in @(@('On.Lizard','ActAnimation','LizardActAnimation'), @('On.BigSpider','MoveTowards','SpiderMoveTowards'))) {
+    foreach ($pair in @(@('On.Lizard','ActAnimation','LizardActAnimation'), @('On.BigSpider','MoveTowards','SpiderMoveTowards'), @('On.Spider','ConsiderPrey','SpiderConsiderPrey'), @('On.Spider/Centipede','Update','SpiderCentipedeUpdate'))) {
         foreach ($lifecycle in @(@($attach, 'add_'), @($detach, 'remove_'))) {
             $instructions = $lifecycle[0].Body.Instructions
             $calls = @($instructions | Where-Object { $null -ne $_.Operand -and $_.Operand.ToString().Contains($pair[0] + '::' + $lifecycle[1] + $pair[1] + '(') })
@@ -61,7 +61,7 @@ try {
             }
         }
     }
-    'PASS native contract: per-species movement hooks attach and detach symmetrically'
+    'PASS native contract: movement and small-spider hooks attach and detach symmetrically'
     $apply = $system.Methods | Where-Object Name -eq 'ApplyRelationship'
     if (!($apply.Body.Instructions | Where-Object { $null -ne $_.Operand -and $_.Operand.ToString() -match 'taggedViolenceType' })) {
         throw 'Heavy scavengers must clear native violent intent toward Radiance.'
@@ -81,6 +81,16 @@ try {
         if (!($moveOps -match 'BigSpider::runSpeed') -or $moveCallers.Count -eq 0) {
             throw 'Native BigSpider movement no longer consumes per-instance runSpeed.'
         }
+        $smallSpider = $game.MainModule.Types | Where-Object Name -eq 'Spider'
+        $selector = $smallSpider.Methods | Where-Object Name -eq 'ConsiderPrey'
+        $selectorOps = @($selector.Body.Instructions | Where-Object { $null -ne $_.Operand } | ForEach-Object { $_.Operand.ToString() })
+        if (!($selectorOps -match 'CreatureTemplate::CreatureRelationship')) { throw 'Native small-spider prey selector changed.' }
+        $groupType = $smallSpider.NestedTypes | Where-Object Name -eq 'Centipede'
+        $groupUpdate = $groupType.Methods | Where-Object Name -eq 'Update'
+        $groupOps = @($groupUpdate.Body.Instructions | Where-Object { $null -ne $_.Operand } | ForEach-Object { $_.Operand.ToString() })
+        if (!($groupOps -match 'Centipede::Tighten') -or !($groupOps -match 'Centipede::ConsiderCreature')) {
+            throw 'Native small-spider group update contract changed.'
+        }
         $daddy = $game.MainModule.Types | Where-Object Name -eq 'DaddyLongLegs'
         $food = $daddy.Fields | Where-Object Name -eq 'eatObjects'
         $entry = $daddy.NestedTypes | Where-Object Name -eq 'EatObject'
@@ -99,5 +109,6 @@ try {
     'PASS native contract: scavenger Radiance suppression and native swallow cleanup layout'
     'PASS native contract: shock constructor delegation and attributed electric damage'
     'PASS native contract: game lizard and big spider movement consumers match adapters'
+    'PASS native contract: small-spider prey selection and group lifecycle match adapters'
 
 } finally { $assembly.Dispose() }

@@ -51,7 +51,7 @@ internal static class Program
                 False(InRange(f.Owner,f.Room,f.Owner.abstractCreature,new Vector2(100,100),85));
                 target=Creature(f.Room,110,100); target.Die(); False(InRange(target,f.Room,f.Owner.abstractCreature,new Vector2(100,100),85));
             }),
-            ("Infection eyes visibly grow and redden on skill promotion", () => {
+            ("Infection eyes grow on promotion while preserving original orange", () => {
                 var f=new Fixture(); var target=Creature(f.Room,160,100);
                 f.Room.abstractRoom.creatures.Add(target.abstractCreature); f.Tick(true);
                 var eyes=(CosmeticSprite)f.HostEyes(target); var view=View(eyes,f.Room);
@@ -60,7 +60,8 @@ internal static class Program
                 Color lightColor=view.Item1.sprites[0].color;
                 f.SkillHit(target); eyes.DrawSprites(view.Item1,view.Item2,1,Vector2.zero);
                 True(view.Item1.sprites[0].width>lightWidth,"Heavy eyes must visibly grow");
-                True(view.Item1.sprites[0].color.g<lightGreen,"Heavy eyes must visibly redden");
+                Near(0.38,lightGreen);
+                Near(1,view.Item1.sprites[0].color.r); Near(0.38,view.Item1.sprites[0].color.g); Near(0.05,view.Item1.sprites[0].color.b);
                 PreviewEyes(lightWidth,lightColor,view.Item1.sprites[0].width,view.Item1.sprites[0].color);
             }),
             ("Meditation ring is opaque hollow and exactly radius 85", () => {

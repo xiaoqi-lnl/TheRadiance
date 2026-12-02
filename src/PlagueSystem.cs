@@ -84,6 +84,8 @@ internal sealed class PlagueSystem
         On.Creature.Grab += Grab;
         On.Lizard.ActAnimation += LizardActAnimation;
         On.BigSpider.MoveTowards += SpiderMoveTowards;
+        On.Spider.ConsiderPrey += SpiderConsiderPrey;
+        On.Spider.Centipede.Update += SpiderCentipedeUpdate;
         On.Leech.Update += LeechUpdate;
         On.Leech.ConsiderOtherCreature += LeechConsider;
         On.BigEel.InBiteArea += EelBiteArea;
@@ -109,6 +111,8 @@ internal sealed class PlagueSystem
         On.Creature.Grab -= Grab;
         On.Lizard.ActAnimation -= LizardActAnimation;
         On.BigSpider.MoveTowards -= SpiderMoveTowards;
+        On.Spider.ConsiderPrey -= SpiderConsiderPrey;
+        On.Spider.Centipede.Update -= SpiderCentipedeUpdate;
         On.Leech.Update -= LeechUpdate;
         On.Leech.ConsiderOtherCreature -= LeechConsider;
         On.BigEel.InBiteArea -= EelBiteArea;
@@ -182,6 +186,8 @@ internal sealed class PlagueSystem
     private void ActivateHeavy(Host host, Creature creature)
     {
         if (host.Eyes != null) host.Eyes.Heavy = true;
+        if (creature is Spider spider && spider.centipede != null)
+            RemoveHeavySpidersFromRadianceHunt(spider.centipede);
         if (creature is DaddyLongLegs daddy) PlagueNativePolicy.ClearDaddyCaptures(daddy, isRadiance);
         if (creature is Leech leech) EnsureLeechSchool(host, leech);
         if (creature.grasps != null)
@@ -363,6 +369,33 @@ internal sealed class PlagueSystem
         self.runSpeed = Mathf.Min(1f, speed * 1.1f);
         try { orig(self, destination); }
         finally { self.runSpeed = speed; }
+    }
+
+    private bool SpiderConsiderPrey(On.Spider.orig_ConsiderPrey orig, Spider self, Creature other)
+    {
+        if (Heavy(self.abstractCreature) && other != null && IsRadiance(other.abstractCreature)) return false;
+        return orig(self, other);
+    }
+
+    private void RemoveHeavySpidersFromRadianceHunt(Spider.Centipede group)
+    {
+        if (group.prey == null || !IsRadiance(group.prey.abstractCreature)) return;
+        // Preserve the shared prey for healthy members. Tighten runs before native body
+        // pruning, so remove the detached spider's body part before the next group update.
+        foreach (Spider spider in new List<Spider>(group.spiders))
+            if (Heavy(spider.abstractCreature))
+            {
+                group.AbandonSpider(spider);
+                group.body.RemoveAll(part => part.spider == spider);
+            }
+    }
+
+    private void SpiderCentipedeUpdate(On.Spider.Centipede.orig_Update orig, Spider.Centipede self, bool eu)
+    {
+        RemoveHeavySpidersFromRadianceHunt(self);
+        orig(self, eu);
+        // A healthy leader may have selected Radiance during the native group update.
+        RemoveHeavySpidersFromRadianceHunt(self);
     }
 
     private void LeechUpdate(On.Leech.orig_Update orig, Leech self, bool eu)

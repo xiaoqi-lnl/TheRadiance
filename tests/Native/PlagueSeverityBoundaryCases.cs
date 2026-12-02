@@ -105,6 +105,38 @@ internal static class PlagueSeverityBoundaryCases
             f.Violence(second, "Light");
             f.SwordHit(second, "Heavy");
         }),
+        ("Heavy small-spider promotion leaves Radiance-targeting group without disturbing healthy spiders", () => {
+            var f = new Fixture();
+            Spider spider = f.Species<Spider>(); Spider healthy = f.Species<Spider>();
+            var group = f.SpiderGroup(spider, healthy, f.Owner);
+            f.Call("Infect", spider, f.Owner.abstractCreature);
+            Equal(true, ReferenceEquals(group, spider.centipede));
+            f.Call("SkillHit", spider, f.Owner);
+            Equal(true, spider.centipede == null);
+            Equal(true, ReferenceEquals(group, healthy.centipede));
+            Equal(true, ReferenceEquals(f.Owner, group.prey));
+            Equal(1, group.body.Count);
+            Equal(true, ReferenceEquals(healthy, group.body[0].spider));
+        }),
+        ("Heavy small-spider selector suppresses only Radiance and group update cleans inherited target", () => {
+            var f = new Fixture(); Spider spider = f.Species<Spider>(); Spider healthy = f.Species<Spider>();
+            var other = f.Creature();
+            f.Call("Infect", spider, f.Owner.abstractCreature);
+            Equal(true, f.SpiderConsider(spider, f.Owner));
+            f.Call("SkillHit", spider, f.Owner);
+            Equal(false, f.SpiderConsider(spider, f.Owner));
+            Equal(true, f.SpiderConsider(spider, other));
+            Equal(true, f.SpiderConsider(spider, f.Species<Player>()));
+            Equal(true, f.SpiderConsider(healthy, f.Owner));
+            var group = f.SpiderGroup(spider, healthy, other);
+            f.SpiderGroupUpdate(group, () => {});
+            Equal(true, ReferenceEquals(group, spider.centipede));
+            Equal(true, ReferenceEquals(other, group.prey));
+            f.SpiderGroupUpdate(group, () => group.prey = f.Owner);
+            Equal(true, spider.centipede == null);
+            Equal(true, ReferenceEquals(group, healthy.centipede));
+            Equal(true, ReferenceEquals(f.Owner, group.prey));
+        }),
         ("Heavy lizard movement is boosted per native animation result without changing Light", () => {
             var f = new Fixture();
             Lizard lizard = f.Species<Lizard>();
@@ -289,6 +321,30 @@ internal static class PlagueSeverityBoundaryCases
             creature.abstractPhysicalObject = abs; creature.room = Room;
             SetChunks(creature); AbstractRoom.creatures.Add(abs);
             return creature;
+        }
+
+        internal Spider.Centipede SpiderGroup(Spider spider, Spider healthy, global::Creature prey)
+        {
+            var group = Program.Bare<Spider.Centipede>();
+            group.spiders = new List<Spider> { spider, healthy };
+            group.body = new List<Spider.Centipede.CentipedePart> {
+                new Spider.Centipede.CentipedePart(group, spider),
+                new Spider.Centipede.CentipedePart(group, healthy)
+            };
+            group.prey = prey; spider.centipede = group; healthy.centipede = group;
+            return group;
+        }
+
+        internal bool SpiderConsider(Spider spider, global::Creature prey)
+        {
+            On.Spider.orig_ConsiderPrey orig = (self, other) => true;
+            return (bool)Call("SpiderConsiderPrey", orig, spider, prey);
+        }
+
+        internal void SpiderGroupUpdate(Spider.Centipede group, Action next)
+        {
+            On.Spider.Centipede.orig_Update orig = (self, eu) => next();
+            Call("SpiderCentipedeUpdate", orig, group, false);
         }
 
         internal float LizardSpeed(Lizard lizard, float native)
