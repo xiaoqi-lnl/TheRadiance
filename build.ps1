@@ -4,7 +4,7 @@ if ($PluginOnly -and !$Deploy) { throw '-PluginOnly requires -Deploy.' }
 $root = $PSScriptRoot
 $env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'
 $env:NUGET_PACKAGES = 'D:\DevTools\NuGetCache'
-foreach ($project in @('tests\FaithTests.csproj', 'src\Radiance.csproj')) {
+foreach ($project in @('tests\FaithTests.csproj', 'src\Radiance.csproj', 'tests\Native\PlagueNativeTests.csproj')) {
     & dotnet restore (Join-Path $root $project) --configfile (Join-Path $root 'NuGet.Config')
     if ($LASTEXITCODE -ne 0) { throw "Restore failed: $project" }
 }
@@ -12,6 +12,9 @@ foreach ($project in @('tests\FaithTests.csproj', 'src\Radiance.csproj')) {
 if ($LASTEXITCODE -ne 0) { throw 'Faith tests failed' }
 & dotnet build (Join-Path $root 'src\Radiance.csproj') -c Release --no-restore
 if ($LASTEXITCODE -ne 0) { throw 'Plugin build failed' }
+& dotnet build (Join-Path $root 'tests\Native\PlagueNativeTests.csproj') -c Release --no-restore
+if ($LASTEXITCODE -ne 0) { throw 'Native regression build failed' }
+& (Join-Path $root 'tests\RunPlagueNativeTests.ps1')
 & (Join-Path $root 'tests\VerifyPlagueIntegration.ps1')
 & (Join-Path $root 'tests\VerifyFeatherIntegration.ps1')
 $mod = Join-Path $root 'mod'

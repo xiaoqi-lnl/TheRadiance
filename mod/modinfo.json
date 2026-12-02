@@ -3,7 +3,7 @@
   "name": "The Radiance - Faith Prototype",
   "version": "0.5.0",
   "authors": "Local project",
-  "description": "Homing swords, orange plague, frenzied infected creatures, death spores and faith harvesting.",
+  "description": "Faith, stationary meditation, toggle flight, homing swords, orange plague and death spores.",
   "requirements": ["slime-cubed.slugbase"],
   "requirements_names": ["SlugBase"],
   "tags": ["Custom Slugcat"],

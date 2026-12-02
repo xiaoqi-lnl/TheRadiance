@@ -10,5 +10,5 @@ DMS changes tail[]/index2 mesh; native container puts appended sprites in Foregr
 - [x] Write failing geometric tests (7 layers, mirrored pairs, bounded angles, arc interpolation and repeated points), implement pure layout and establish GREEN.
 - [x] Implement image loading and appended sprites after native init; post-draw layering/tail visibility, per-camera cleanup and pause-aware phase; compile native APIs.
 - [x] Add single-PNG deployment helper/guide, update version0.5.0/build; independent review and targeted repairs.
-- [ ] Build/package complete; DLL/metadata deployment stopped because game is running. User must close game before backup/deploy. Preserve config/JSON/skins.
+- [x] After user exit, found installed flight/plague updates; integrated main80a90e1, rebuilt/reviewed, backed up current DLL/metadata and deployed0.5.0 only. Config/JSON/skins untouched.
 - [ ] Final PNG from user, then actual tail image/animation/DMS and shape checks.
