@@ -5,17 +5,23 @@ $assembly = [Mono.Cecil.AssemblyDefinition]::ReadAssembly((Join-Path $root 'src\
 try {
     $sword = $assembly.MainModule.Types | Where-Object Name -eq 'FlyingSword'
     $hit = $sword.Methods | Where-Object Name -eq 'Hit'
-    $before = @($hit.Body.Instructions | Where-Object { $null -ne $_.Operand -and $_.Operand.ToString() -match 'FlyingSword::BeforeHit' })
-    $damage = @($hit.Body.Instructions | Where-Object { $null -ne $_.Operand -and $_.Operand.ToString() -match 'Creature::Violence' })
+    $callback = @($hit.Body.Instructions | Where-Object {
+        $_.OpCode.Name -eq 'ldftn' -and $_.Operand.Name -like '*ApplyHit*'
+    })
+    $scopeUse = @($hit.Body.Instructions | Where-Object { $null -ne $_.Operand -and $_.Operand.ToString() -match 'FlyingSword::HitScope' })
+    if ($callback.Count -ne 1 -or $scopeUse.Count -eq 0) { throw 'FlyingSword.Hit must execute the skill callback through its bounded hit scope.' }
+    $applyHit = $callback[0].Operand.Resolve()
+    $before = @($applyHit.Body.Instructions | Where-Object { $null -ne $_.Operand -and $_.Operand.ToString() -match 'FlyingSword::BeforeHit' })
+    $damage = @($applyHit.Body.Instructions | Where-Object { $null -ne $_.Operand -and $_.Operand.ToString() -match 'Creature::Violence' })
     if ($before.Count -ne 1 -or $damage.Count -ne 1 -or $before[0].Offset -ge $damage[0].Offset) {
-        throw 'Skill infection must be invoked in FlyingSword.Hit before any virtual native Violence override can kill the target.'
+        throw 'Skill infection must precede virtual native Violence, including overrides that kill the target.'
     }
-    'PASS native contract: skill marks infection before virtual damage'
+    'PASS native contract: scoped skill callback precedes virtual damage'
     $native = $assembly.MainModule.Types | Where-Object Name -eq 'PlagueNativePolicy'
     if (!$native) { throw 'Missing per-host native policy: shared static relationships and quantified identity are not isolated.' }
     $clone = $native.Methods | Where-Object Name -eq 'CloneTemplate'
     $cloneOps = @($clone.Body.Instructions | Where-Object { $null -ne $_.Operand } | ForEach-Object { $_.Operand.ToString() })
-    if (!($cloneOps -match 'CreatureTemplate::.ctor') -or !($cloneOps -match 'CreatureTemplate::quantified') -or !($cloneOps -match 'CreatureTemplate::relationships')) {
+    if (!($cloneOps -match 'PlagueNativePolicy::CloneMethod') -or !($cloneOps -match 'CreatureTemplate::quantified') -or !($cloneOps -match 'CreatureTemplate::relationships')) {
         throw 'Infected template must be a private copy with its own relationship table and preserved individual identity.'
     }
     'PASS native contract: per-host template isolation and quantified identity'
@@ -46,7 +52,7 @@ try {
     'PASS native contract: shock attribution and update handlers attach/detach symmetrically'
     $apply = $system.Methods | Where-Object Name -eq 'ApplyRelationship'
     if (!($apply.Body.Instructions | Where-Object { $null -ne $_.Operand -and $_.Operand.ToString() -match 'taggedViolenceType' })) {
-        throw 'Infected scavengers need native lethal intent, not just an Attacks label.'
+        throw 'Heavy scavengers must clear native violent intent toward Radiance.'
     }
     $game = [Mono.Cecil.AssemblyDefinition]::ReadAssembly('D:\SteamLibrary\steamapps\common\Rain World\RainWorld_Data\Managed\Assembly-CSharp.dll')
     try {
@@ -65,7 +71,7 @@ try {
         if (!($nativeOps -match 'UnderwaterShock::poTagHolder') -or !($nativeOps -match 'Creature::Violence') -or
             !($nativeOps -match 'Creature/DamageType::Electric')) { throw 'Native shock damage/attribution contract changed.' }
     } finally { $game.Dispose() }
-    'PASS native contract: scavenger lethal intent and native swallow cleanup layout'
+    'PASS native contract: scavenger Radiance suppression and native swallow cleanup layout'
     'PASS native contract: shock constructor delegation and attributed electric damage'
 
 } finally { $assembly.Dispose() }

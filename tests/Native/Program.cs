@@ -35,6 +35,11 @@ internal static class Program
                     () => Equal(1, f.Hit(f.Owner, null, Creature.DamageType.Electric)));
                 Equal(1, flight.HitLocked ? 1 : 0);
             }),
+            ("Light direct attacks and water shocks retain native damage", () => {
+                var f = new Fixture(heavy: false);
+                Equal(1, f.Hit(f.Owner, f.Attacker.mainBodyChunk, Creature.DamageType.Blunt));
+                f.ShockUpdate(f.Shock(f.Attacker), () => Equal(1, f.Hit(f.Owner, null, Creature.DamageType.Electric)));
+            }),
             ("Direct infected attacks remain blocked only for Radiance", () => {
                 var f = new Fixture();
                 Equal(0, f.Hit(f.Owner, f.Attacker.mainBodyChunk, Creature.DamageType.Blunt));
@@ -101,7 +106,7 @@ internal static class Program
                 Equal(1, f.Hit(f.Owner, null, Creature.DamageType.Electric));
             }),
             ("DOT damages a HealthState host across ripple layers and retains kill tag", () => {
-                var f = new Fixture();
+                var f = new Fixture(heavy: false);
                 f.Owner.abstractCreature.rippleLayer = 1;
                 f.Pulse();
                 Near(0.75f, ((HealthState)f.Attacker.State).health);
@@ -109,7 +114,7 @@ internal static class Program
                 Near(1, f.Recovered);
             }),
             ("DOT accumulates stateless poison across layers rather than empty rewards", () => {
-                var f = new Fixture(false);
+                var f = new Fixture(false, false);
                 f.Owner.abstractCreature.rippleLayer = 1;
                 f.Pulse(); f.Pulse();
                 Equal(2, f.Attacker.AcceptedHits);
@@ -118,7 +123,7 @@ internal static class Program
                 Near(2, f.Recovered);
             }),
             ("DOT works without a realized owner and preserves abstract attribution", () => {
-                var f = new Fixture();
+                var f = new Fixture(heavy: false);
                 f.Owner.abstractCreature.realizedCreature = null;
                 f.Pulse();
                 Near(0.75f, ((HealthState)f.Attacker.State).health);
@@ -126,7 +131,7 @@ internal static class Program
                 Near(0, f.Recovered);
             }),
             ("Same-layer DOT also has no physical attacker", () => {
-                var f = new Fixture();
+                var f = new Fixture(heavy: false);
                 f.Pulse();
                 Same(null, f.Attacker.LastSource);
                 Near(0.75f, ((HealthState)f.Attacker.State).health);
@@ -150,6 +155,7 @@ internal static class Program
         cases = cases.Concat(ProgressionBoundaryCases.Cases).ToArray();
         cases = cases.Concat(SwordVolleyBoundaryCases.Cases).ToArray();
         cases = cases.Concat(SwordTrajectoryBoundaryCases.Cases).ToArray();
+        cases = cases.Concat(PlagueSeverityBoundaryCases.Cases).ToArray();
         int total = 0, failed = 0;
         foreach (var test in cases) {
             if (args.Length > 0 && test.Name.IndexOf(args[0], StringComparison.OrdinalIgnoreCase) < 0) continue;
@@ -208,7 +214,7 @@ internal static class Program
         internal readonly IDictionary Hosts;
         internal double Recovered;
 
-        internal Fixture(bool health = true)
+        internal Fixture(bool health = true, bool heavy = true)
         {
             system = Activator.CreateInstance(SystemType, PrivateInstance, null, new object[] {
                 new Func<Player, bool>(player => ReferenceEquals(player, Owner)),
@@ -217,16 +223,18 @@ internal static class Program
             }, null);
             Hosts = (IDictionary)SystemType.GetField("hosts", PrivateInstance).GetValue(system);
             Attacker = Creature(health);
-            host = Register(Attacker);
+            host = Register(Attacker, heavy);
         }
 
-        internal object Register(ProbeCreature creature)
+        internal object Register(ProbeCreature creature, bool heavy = true)
         {
             Type hostType = SystemType.GetNestedType("Host", BindingFlags.NonPublic);
             object value = Activator.CreateInstance(hostType, true);
             hostType.GetField("Creature", PrivateInstance).SetValue(value, creature.abstractCreature);
             hostType.GetField("Owner", PrivateInstance).SetValue(value, Owner.abstractCreature);
             Hosts.Add(creature.abstractCreature, value);
+            object state = hostType.GetField("State", PrivateInstance).GetValue(value);
+            if (heavy) state.GetType().GetMethod("TryUpgradeToHeavy", PrivateInstance).Invoke(state, null);
             return value;
         }
 

@@ -6,6 +6,8 @@ try {
     $system = $assembly.MainModule.Types | Where-Object Name -eq 'PlagueSystem'
     $tick = $system.Methods | Where-Object Name -eq 'PlayerTick'
     $death = $system.Methods | Where-Object Name -eq 'ProcessDeath'
+    $spread = $system.Methods | Where-Object Name -eq 'SpreadInfection'
+    $burst = $system.Methods | Where-Object Name -eq 'EmitBurst'
     function Calls($method, $name) { @($method.Body.Instructions | Where-Object {
         $_.Operand -is [Mono.Cecil.MethodReference] -and $_.Operand.Name -eq $name
     }) }
@@ -15,7 +17,7 @@ try {
         $path.Count -ne 1 -or $infect[0].Offset -ge $path[0].Offset) {
         throw 'Meditation must filter by range, infect, then independently check terrain before physical repulsion.'
     }
-    if ((Calls $death 'InInfectionRange').Count -ne 1 -or (Calls $death 'ClearPath').Count -ne 0) {
+    if ((Calls $death 'SpreadInfection').Count -ne 1 -or (Calls $spread 'InInfectionRange').Count -ne 1 -or (Calls $spread 'ClearPath').Count -ne 0) {
         throw 'Death spread must use the same range/layer policy without a terrain visibility requirement.'
     }
     if ((Calls $tick 'UpdateAuraRing').Count -ne 1) { throw 'Meditation must maintain the ring on every player tick, not only on infection pulses.' }
@@ -23,13 +25,13 @@ try {
         $method = $system.Methods | Where-Object Name -eq $name
         if ((Calls $method 'ClearRings').Count -ne 1) { throw "$name must clear every owned range marker." }
     }
-    if ((Calls $death 'TrackRing').Count -ne 1) { throw 'Death markers need ownership until they expire or the plugin detaches.' }
+    if ((Calls $death 'EmitBurst').Count -ne 1 -or (Calls $burst 'TrackRing').Count -ne 1) { throw 'Death markers need ownership until they expire or the plugin detaches.' }
     $update = $system.Methods | Where-Object Name -eq 'GameUpdate'
     if ((Calls $update 'PruneRings').Count -ne 1) { throw 'Expired markers must release tracked references during normal simulation.' }
     $plugin = $assembly.MainModule.Types | Where-Object Name -eq 'Plugin'
     $enable = $plugin.Methods | Where-Object Name -eq 'OnEnable'
     if ((Calls $enable 'ConfigureRingArt').Count -ne 1) { throw 'Plugin configuration must reach the plague ring style.' }
-    foreach ($entry in @(@('UpdateAuraRing','PlagueRing'), @('ProcessDeath','PlagueBurst'))) {
+    foreach ($entry in @(@('UpdateAuraRing','PlagueRing'), @('EmitBurst','PlagueBurst'))) {
         $method = $system.Methods | Where-Object Name -eq $entry[0]
         $constructors = @($method.Body.Instructions | Where-Object {
             $_.Operand -is [Mono.Cecil.MethodReference] -and $_.Operand.Name -eq '.ctor' -and

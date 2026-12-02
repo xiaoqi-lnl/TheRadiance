@@ -9,6 +9,7 @@ internal sealed class FlyingSword : CosmeticSprite, SharedPhysics.IProjectileTra
     internal const float LockRange = 800f;
     internal static Func<Creature, Player, bool?> TargetOverride;
     internal static Action<Creature, Player> BeforeHit;
+    internal static Action<Creature, Player, Action> HitScope;
     internal const float BaseSpeed = 20f;
     private const float HitRadius = 3f;
     private const int Lifetime = 120;
@@ -174,9 +175,14 @@ internal sealed class FlyingSword : CosmeticSprite, SharedPhysics.IProjectileTra
     {
         if (chunk.owner is Creature creature && IsTarget(creature, owner))
         {
-            BeforeHit?.Invoke(creature, owner);
-            creature.SetKillTag(owner.abstractCreature);
-            creature.Violence(owner.mainBodyChunk, vel.normalized * 4f, chunk, null, Creature.DamageType.Stab, damage, 20f);
+            void ApplyHit()
+            {
+                BeforeHit?.Invoke(creature, owner);
+                creature.SetKillTag(owner.abstractCreature);
+                creature.Violence(owner.mainBodyChunk, vel.normalized * 4f, chunk, null, Creature.DamageType.Stab, damage, 20f);
+            }
+            if (HitScope != null) HitScope(creature, owner, ApplyHit);
+            else ApplyHit();
             reportHit?.Invoke($"Flying sword hit {creature.Template.type}: damage={damage}.");
         }
         Impact(true);
