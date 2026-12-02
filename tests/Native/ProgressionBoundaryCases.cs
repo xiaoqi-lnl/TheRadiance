@@ -63,13 +63,13 @@ internal static class ProgressionBoundaryCases
             foreach (int karma in new[] { 0, 4 }) {
                 var f = Story(karma, false); string during = null;
                 On.SaveState.orig_SessionEnded orig = (self, game, survived, malnourished) => {
-                    On.DeathPersistentSaveData.orig_SaveToString saveOrig = (data, died, quit) => "KARMA=" + (died ? Math.Max(0, data.karma - 1) : data.karma);
+                    On.DeathPersistentSaveData.orig_SaveToString saveOrig = (data, died, quit) => "KARMA=" + (died ? data.karma - 1 : data.karma);
                     during = (string)CallHook("DeathPersistentDataToString", saveOrig, self.deathPersistentSaveData, true, false);
                 };
                 CallHook("SessionEnded", orig, f.Save, f.Game, false, false);
                 Equal(karma == 0 ? "KARMA=0" : "KARMA=3", during);
                 Equal(karma, f.Data.karma);
-                On.DeathPersistentSaveData.orig_SaveToString laterOrig = (data, died, quit) => "KARMA=" + (died ? Math.Max(0, data.karma - 1) : data.karma);
+                On.DeathPersistentSaveData.orig_SaveToString laterOrig = (data, died, quit) => "KARMA=" + (died ? data.karma - 1 : data.karma);
                 Equal(during, (string)CallHook("DeathPersistentDataToString", laterOrig, f.Data, true, false));
                 var next = Story(0, false);
                 StoryGameSession reused = Program.Bare<StoryGameSession>();
@@ -80,13 +80,49 @@ internal static class ProgressionBoundaryCases
                 Equal(karma == 0 ? "KARMA=0" : "KARMA=2", nextDeath);
             }
         }),
+        ("Radiance story-session normalization runs before game.session is assigned", () => {
+            var f = Story(4, false);
+            On.SaveState.orig_SessionEnded deathOrig = (self, game, survived, malnourished) => {
+                On.DeathPersistentSaveData.orig_SaveToString saveOrig = (data, died, quit) => "KARMA=" + (died ? data.karma - 1 : data.karma);
+                Equal("KARMA=3", (string)CallHook("DeathPersistentDataToString", saveOrig, self.deathPersistentSaveData, true, true));
+            };
+            CallHook("SessionEnded", deathOrig, f.Save, f.Game, false, false);
+            RainWorldGame nextGame = Program.Bare<RainWorldGame>();
+            FieldInfo sessionField = typeof(RainWorldGame).GetField("session", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)!;
+            sessionField.SetValue(nextGame, null);
+            StoryGameSession nextSession = Program.Bare<StoryGameSession>();
+            On.StoryGameSession.orig_ctor ctorOrig = (self, slugcat, game) => {
+                if (sessionField.GetValue(game) != null) throw new Exception("game.session was assigned before ctor hook returned");
+                self.saveState = f.Save;
+                On.DeathPersistentSaveData.orig_SaveToString saveOrig = (data, died, quit) => "KARMA=" + (died ? data.karma - 1 : data.karma);
+                Equal("KARMA=3", (string)CallHook("DeathPersistentDataToString", saveOrig, f.Data, true, true));
+            };
+            CallHook("StorySessionCtor", ctorOrig, nextSession, new SlugcatStats.Name("Radiance", false), nextGame);
+            sessionField.SetValue(nextGame, nextSession);
+            Equal(3, f.Data.karma);
+            var next = Story(0, false);
+            On.SaveState.orig_SessionEnded nextDeathOrig = (self, game, survived, malnourished) => {
+                On.DeathPersistentSaveData.orig_SaveToString saveOrig = (data, died, quit) => "KARMA=" + (died ? data.karma - 1 : data.karma);
+                Equal("KARMA=2", (string)CallHook("DeathPersistentDataToString", saveOrig, self.deathPersistentSaveData, true, false));
+            };
+            CallHook("SessionEnded", nextDeathOrig, f.Save, next.Game, false, false);
+            On.DeathPersistentSaveData.orig_SaveToString later = (data, died, quit) => "KARMA=" + (died ? data.karma - 1 : data.karma);
+            Equal("KARMA=2", (string)CallHook("DeathPersistentDataToString", later, f.Data, true, false));
+        }),
+        ("Radiance-owned karma zero is bounded outside an active death context", () => {
+            var f = Story(0, false);
+            On.SaveState.orig_SaveToString saveOrig = self => "SAVE";
+            CallHook("SaveToString", saveOrig, f.Save);
+            On.DeathPersistentSaveData.orig_SaveToString dpOrig = (data, died, quit) => "KARMA=" + (died ? data.karma - 1 : data.karma);
+            Equal("KARMA=0", (string)CallHook("DeathPersistentDataToString", dpOrig, f.Data, true, false));
+        }),
         ("Malnourished Radiance hibernation routes native death save and preserves disk rank", () => {
             foreach (int karma in new[] { 0, 4 }) {
                 var f = Story(karma, true); RecordShelterClose(f.Game); string serialized = null; int routing = 0;
                 On.SaveState.orig_SessionEnded orig = (self, game, survived, malnourished) => {
                     Equal(true, survived); Equal(true, malnourished); self.deathPersistentSaveData.karma++; self.deathPersistentSaveData.reinforcedKarma = false;
                     routing++;
-                    On.DeathPersistentSaveData.orig_SaveToString saveOrig = (data, died, quit) => "KARMA=" + (died ? Math.Max(0, data.karma - 1) : data.karma);
+                    On.DeathPersistentSaveData.orig_SaveToString saveOrig = (data, died, quit) => "KARMA=" + (died ? data.karma - 1 : data.karma);
                     serialized = (string)CallHook("DeathPersistentDataToString", saveOrig, self.deathPersistentSaveData, true, false);
                 };
                 CallHook("SessionEnded", orig, f.Save, f.Game, true, true);
@@ -100,7 +136,7 @@ internal static class ProgressionBoundaryCases
                 int mapTarget = reinforced ? packageKarma : Math.Max(0, Math.Min(packageKarma - 1, self.deathPersistentSaveData.karmaCap));
                 int ladderTarget = packageKarma - (reinforced ? 0 : 1);
                 Equal(4, packageKarma); Equal(false, reinforced); Equal(3, mapTarget); Equal(3, ladderTarget);
-                On.DeathPersistentSaveData.orig_SaveToString saveOrig = (data, died, quit) => "KARMA=" + (died ? Math.Max(0, data.karma - 1) : data.karma);
+                On.DeathPersistentSaveData.orig_SaveToString saveOrig = (data, died, quit) => "KARMA=" + (died ? data.karma - 1 : data.karma);
                 Equal("KARMA=3", (string)CallHook("DeathPersistentDataToString", saveOrig, self.deathPersistentSaveData, true, false));
             };
             CallHook("SessionEnded", orig, f.Save, f.Game, false, false); Equal(4, f.Data.karma);
@@ -144,7 +180,8 @@ internal static class ProgressionBoundaryCases
             };
             CallHook("IncreaseKarmaCapOneStep", orig, f.Save);
             Equal(3, f.Data.karma); Equal(9, f.Data.karmaCap);
-        }),        ("Ordinary Radiance saves migrate cap without changing karma; other cats remain native", () => {
+        }),
+        ("Ordinary Radiance saves migrate cap without changing karma; other cats remain native", () => {
             var f = Story(4, false);
             On.SaveState.orig_SaveToString orig = self => $"karma={self.deathPersistentSaveData.karma};cap={self.deathPersistentSaveData.karmaCap}";
             string serialized = (string)CallHook("SaveToString", orig, f.Save);
@@ -154,7 +191,8 @@ internal static class ProgressionBoundaryCases
             other.deathPersistentSaveData = new DeathPersistentSaveData(SlugcatStats.Name.White) { karma = 2, karmaCap = 4 };
             string untouched = (string)CallHook("SaveToString", orig, other);
             Equal("karma=2;cap=4", untouched); Equal(2, other.deathPersistentSaveData.karma); Equal(4, other.deathPersistentSaveData.karmaCap);
-        }),        ("Radiance endgame hook serializes unchanged karma and migrated cap", () => {
+        }),
+        ("Radiance endgame hook serializes unchanged karma and migrated cap", () => {
             var f = Story(4, false);
             string saved = null;
             On.SaveState.orig_ApplyCustomEndGame orig = (self, game, addFiveCycles) => {
