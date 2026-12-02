@@ -145,13 +145,15 @@ internal static class Program
                 True(ring.slatedForDeletetion); Equal(0,f.OwnedRingCount);
             })
         };
-        int failed=0;
+        int total=0,failed=0;
         foreach(var test in cases) {
+            if(args.Length>0 && test.Item1.IndexOf(args[0],StringComparison.OrdinalIgnoreCase)<0) continue;
+            total++;
             try { test.Item2(); Console.WriteLine("PASS "+test.Item1); }
             catch(Exception e) { failed++; Console.WriteLine("FAIL "+test.Item1+": "+e.GetBaseException()); }
         }
-        Console.WriteLine($"{cases.Length-failed}/{cases.Length} native range/render tests passed");
-        return failed==0?0:1;
+        Console.WriteLine($"{total-failed}/{total} native range/render tests passed");
+        return failed==0 && total>0?0:1;
     }
     private static object Call(object target,string method,params object[] args)
     {
