@@ -7,6 +7,8 @@ namespace TheRadiance;
 internal sealed class FlyingSword : CosmeticSprite, SharedPhysics.IProjectileTracer
 {
     internal const float LockRange = 800f;
+    internal static Func<Creature, Player, bool?> TargetOverride;
+    internal static Action<Creature, Player> BeforeHit;
     private const float Speed = 20f;
     private const float HitRadius = 3f;
     private const int Lifetime = 120;
@@ -38,13 +40,19 @@ internal sealed class FlyingSword : CosmeticSprite, SharedPhysics.IProjectileTra
             creature is Player || creature.dead || !creature.canBeHitByWeapons) return false;
         if (owner.abstractPhysicalObject.rippleLayer != creature.abstractPhysicalObject.rippleLayer &&
             !owner.abstractPhysicalObject.rippleBothSides && !creature.abstractPhysicalObject.rippleBothSides) return false;
+        bool? infectionPolicy = TargetOverride?.Invoke(creature, owner);
+        return infectionPolicy ?? IsHostileTo(creature, owner.abstractCreature);
+    }
+
+    internal static bool IsHostileTo(Creature creature, AbstractCreature owner)
+    {
         ArtificialIntelligence ai = creature.abstractCreature.abstractAI?.RealAI;
-        SocialMemory.Relationship friendship = creature.abstractCreature.state.socialMemory?.GetRelationship(owner.abstractCreature.ID);
-        if (SwordMath.IsCompanion(ai?.friendTracker?.friend == owner, friendship?.like ?? 0f, friendship?.tempLike ?? 0f))
+        SocialMemory.Relationship friendship = creature.abstractCreature.state.socialMemory?.GetRelationship(owner.ID);
+        if (SwordMath.IsCompanion(ai?.friendTracker?.friend?.abstractCreature == owner, friendship?.like ?? 0f, friendship?.tempLike ?? 0f))
             return false;
         CreatureTemplate.Relationship relationship = ai?.tracker != null
-            ? ai.DynamicRelationship(owner.abstractCreature)
-            : creature.Template.CreatureRelationship(owner.Template);
+            ? ai.DynamicRelationship(owner)
+            : creature.Template.CreatureRelationship(owner.creatureTemplate);
         var type = relationship.type;
         bool hostile = relationship.intensity > 0f && (type == CreatureTemplate.Relationship.Type.Eats ||
             type == CreatureTemplate.Relationship.Type.Attacks ||
@@ -79,7 +87,7 @@ internal sealed class FlyingSword : CosmeticSprite, SharedPhysics.IProjectileTra
         return ClearPath(room, contact, chunk.pos);
     }
 
-    private static bool ClearPath(Room room, Vector2 from, Vector2 to) =>
+    internal static bool ClearPath(Room room, Vector2 from, Vector2 to) =>
         SwordMath.CanSee(room.VisualContact(from, to),
             SharedPhysics.RayTraceTilesForTerrainReturnFirstSolid(room, from, to).HasValue);
 
@@ -140,6 +148,7 @@ internal sealed class FlyingSword : CosmeticSprite, SharedPhysics.IProjectileTra
     {
         if (chunk.owner is Creature creature && IsTarget(creature, owner))
         {
+            BeforeHit?.Invoke(creature, owner);
             creature.SetKillTag(owner.abstractCreature);
             creature.Violence(owner.mainBodyChunk, vel.normalized * 4f, chunk, null, Creature.DamageType.Stab, damage, 20f);
             reportHit?.Invoke($"Flying sword hit {creature.Template.type}: damage={damage}.");

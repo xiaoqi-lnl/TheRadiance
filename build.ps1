@@ -12,12 +12,13 @@ foreach ($project in @('tests\FaithTests.csproj', 'src\Radiance.csproj')) {
 if ($LASTEXITCODE -ne 0) { throw 'Faith tests failed' }
 & dotnet build (Join-Path $root 'src\Radiance.csproj') -c Release --no-restore
 if ($LASTEXITCODE -ne 0) { throw 'Plugin build failed' }
+& (Join-Path $root 'tests\VerifyPlagueIntegration.ps1')
 $mod = Join-Path $root 'mod'
 $dlls = @(Get-ChildItem -LiteralPath $mod -Recurse -File -Filter '*.dll')
 if ($dlls.Count -ne 1 -or $dlls[0].Name -ne 'TheRadiance.dll') { throw 'Unexpected DLLs in distribution' }
 $artifactDir = Join-Path $root 'artifacts'
 New-Item -ItemType Directory -Path $artifactDir -Force | Out-Null
-$zip = Join-Path $artifactDir 'TheRadiance-0.3.1.zip'
+$zip = Join-Path $artifactDir 'TheRadiance-0.4.0.zip'
 Compress-Archive -Path "$mod\*" -DestinationPath $zip -Force
 Write-Output "Package: $zip"
 if ($Deploy) {

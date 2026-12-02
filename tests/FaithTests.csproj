@@ -1,4 +1,4 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable></PropertyGroup>
-  <ItemGroup><Compile Include="..\src\FaithState.cs" Link="FaithState.cs" Condition="Exists('..\src\FaithState.cs')" /><Compile Include="..\src\JumpTuning.cs" Link="JumpTuning.cs" /><Compile Include="..\src\SwordAttackState.cs" Link="SwordAttackState.cs" /><Compile Include="..\src\SwordMath.cs" Link="SwordMath.cs" /></ItemGroup>
+  <ItemGroup><Compile Include="..\src\FaithState.cs" Link="FaithState.cs" Condition="Exists('..\src\FaithState.cs')" /><Compile Include="..\src\JumpTuning.cs" Link="JumpTuning.cs" /><Compile Include="..\src\SwordAttackState.cs" Link="SwordAttackState.cs" /><Compile Include="..\src\SwordMath.cs" Link="SwordMath.cs" /><Compile Include="..\src\PlagueState.cs" Link="PlagueState.cs" /></ItemGroup>
 </Project>

@@ -9,7 +9,7 @@ using UnityEngine;
 
 namespace TheRadiance;
 
-[BepInPlugin(ModId, "The Radiance", "0.3.1")]
+[BepInPlugin(ModId, "The Radiance", "0.4.0")]
 [BepInDependency("slime-cubed.slugbase")]
 public sealed class Plugin : BaseUnityPlugin
 {
@@ -26,6 +26,7 @@ public sealed class Plugin : BaseUnityPlugin
     private ConfigEntry<double> swordCost;
     private ConfigEntry<double> swordCooldown;
     private ConfigEntry<float> swordDamage;
+    private PlagueSystem plague;
     private readonly ConditionalWeakTable<AbstractCreature, SwordAttackState> swordStates = new();
     private readonly ConditionalWeakTable<Player, LightSource> meditationLights = new();
 
@@ -47,6 +48,17 @@ public sealed class Plugin : BaseUnityPlugin
             new ConfigDescription("Simulation seconds between swords while held.", new AcceptableValueRange<double>(0.1, 5)));
         swordDamage = Config.Bind("FlyingSword", "Damage", SwordAttackState.DefaultDamage,
             new ConfigDescription("Stab damage per sword.", new AcceptableValueRange<float>(0.1f, 20f)));
+        var plagueDamage = Config.Bind("Plague", "DamagePerSecond", 0.25f,
+            new ConfigDescription("Base infection damage each simulated second; native resistances still apply.", new AcceptableValueRange<float>(0, 10)));
+        var plagueFaith = Config.Bind("Plague", "FaithPerDamageTick", 1d,
+            new ConfigDescription("Faith from a successful infection damage tick.", new AcceptableValueRange<double>(0, 20)));
+        var plagueDeathFaith = Config.Bind("Plague", "FaithOnDeath", 5d,
+            new ConfigDescription("Faith from each infected death, only once.", new AcceptableValueRange<double>(0, 100)));
+        var plagueBurstRadius = Config.Bind("Plague", "BurstRadius", 120f,
+            new ConfigDescription("Death-spore infection radius in pixels, blocked by solid terrain.", new AcceptableValueRange<float>(20, 500)));
+        plague = new PlagueSystem(IsRadiance, RecoverFaith, plagueDamage.Value, plagueFaith.Value,
+            plagueDeathFaith.Value, plagueBurstRadius.Value, message => Logger.LogInfo(message));
+        plague.Attach();
         On.Player.Jump += PlayerJump;
         On.Player.CanIPickThisUp += CanPickUp;
         On.Player.ctor += PlayerCtor;
@@ -63,6 +75,7 @@ public sealed class Plugin : BaseUnityPlugin
 
     private void OnDisable()
     {
+        plague?.Detach();
         On.Player.Jump -= PlayerJump;
         On.Player.CanIPickThisUp -= CanPickUp;
         On.Player.ctor -= PlayerCtor;
@@ -82,6 +95,15 @@ public sealed class Plugin : BaseUnityPlugin
 
     private FaithState StateFor(Player player) => states.GetValue(player.abstractCreature,
         _ => new FaithState(initialFaith.Value, passiveDecay.Value));
+
+    private double RecoverFaith(Player player, double amount)
+    {
+        if (!IsRadiance(player) || player.dead) return 0;
+        FaithState state = StateFor(player);
+        double gained = state.Recover(amount);
+        MirrorFood(player, state);
+        return gained;
+    }
 
     private void PlayerCtor(On.Player.orig_ctor orig, Player self, AbstractCreature creature, World world)
     {
@@ -129,6 +151,7 @@ public sealed class Plugin : BaseUnityPlugin
             Logger.LogInfo($"Meditation {(state.IsMeditating ? "started" : "stopped")}: faith={state.Remaining:F2}.");
         MirrorFood(self, state);
         UpdateMeditationLight(self, state.IsMeditating);
+        plague.PlayerTick(self, state.IsMeditating, canAttack);
         if (depleted)
         {
             Logger.LogInfo("Radiance faith depleted: triggering death.");
