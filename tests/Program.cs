@@ -52,6 +52,15 @@ var cases = new (string, Action)[] {
     ("Dialog freeze and game pause freeze sword simulation", () => { True(SwordMath.IsSimulationPaused(false,true,false)); True(SwordMath.IsSimulationPaused(false,false,true)); False(SwordMath.IsSimulationPaused(false,false,false)); }),
     ("Map lock sleeping and scripted controller block real attack input", () => { False(SwordMath.CanUseInput(false,true,false)); False(SwordMath.CanUseInput(true,false,false)); False(SwordMath.CanUseInput(false,false,true)); True(SwordMath.CanUseInput(false,false,false)); }),
     ("Precise terrain block rejects approximate visibility", () => { False(SwordMath.CanSee(true,true)); False(SwordMath.CanSee(false,false)); True(SwordMath.CanSee(true,false)); }),
+    ("Flight starts from an airborne jump press", () => { var f=new FlightState(); True(f.UpdateToggle(true,true,true,true,true)); True(f.IsFlying); }),
+    ("Second airborne jump press toggles flight off", () => { var f=new FlightState(); f.UpdateToggle(true,true,true,true,true); f.UpdateToggle(false,false,true,true,true); True(f.UpdateToggle(true,true,true,true,true)); False(f.IsFlying); }),
+    ("Ground contact always cancels flight", () => { var f=new FlightState(); f.UpdateToggle(true,true,true,true,true); True(f.UpdateToggle(false,false,false,true,true)); False(f.IsFlying); }),
+    ("Ground jump frame cannot accidentally enable flight", () => { var f=new FlightState(); False(f.UpdateToggle(true,true,true,true,false)); False(f.IsFlying); }),
+    ("Hit cancels flight and blocks same held jump from reopening it", () => { var f=new FlightState(); f.UpdateToggle(true,true,true,true,true); True(f.CancelFromHit()); False(f.IsFlying); False(f.UpdateToggle(true,true,true,true,true)); False(f.IsFlying); }),
+    ("Hit lock clears after jump is released", () => { var f=new FlightState(); f.UpdateToggle(true,true,true,true,true); f.CancelFromHit(); f.UpdateToggle(false,false,true,true,true); True(f.UpdateToggle(true,true,true,true,true)); True(f.IsFlying); }),
+    ("Flight keeps configured gravity while idle", () => { float x=0,y=-0.9f; FlightMath.Apply(0.9f,0.22f,0,0,6,0.22f,0.92f,ref x,ref y); NearFloat(-0.198f,y); }),
+    ("Flight steering normalizes diagonal input", () => { float x=0,y=0; FlightMath.Apply(0,0.22f,1,1,6,0.5f,1f,ref x,ref y); NearFloat(2.1213202f,x); NearFloat(2.1213202f,y); }),
+    ("Flight idle drag slows horizontal drift", () => { float x=4,y=-0.9f; FlightMath.Apply(0.9f,0.22f,0,0,6,0.22f,0.92f,ref x,ref y); NearFloat(3.68f,x); NearFloat(-0.198f,y); }),
     ("Default flying sword damage is ten", () => NearFloat(10,SwordAttackState.DefaultDamage)),
 };
 int failed = 0;
