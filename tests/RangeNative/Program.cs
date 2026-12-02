@@ -358,15 +358,14 @@ var cases = new (string, Action)[] {
         Type physicalInput=Plugin.GetType("TheRadiance.FaceLaserInput",true);FieldInfo releaseReader=physicalInput.GetField("ThrowReleaseReader",Hidden);object oldRelease=releaseReader.GetValue(null);bool throwReleased=false;releaseReader.SetValue(null,new Func<Player,bool>(_=>throwReleased));
         bool held=false,throwHeld=false;typeof(TheRadiance.Plugin).GetProperty("PhysicalSkillKeyOverride",Hidden).SetValue(null,new Func<Player,KeyCode,bool>((p,k)=>held),null);
         typeof(TheRadiance.Plugin).GetProperty("PhysicalThrowOverride",Hidden).SetValue(null,new Func<Player,bool>(p=>throwHeld),null);
-        // Press Throw while Orb is charging, then pause before releasing L.
-        input.GetType().GetMethod("Step",Hidden).Invoke(input,new object[]{true,false,true,0f,0f,0f,0f,.1d,true,true,true,true,true,.35d,true,true,true,true,true});throwHeld=true;
+        // Begin Orb charge before pause; Throw will be pressed only while frozen.
         Set(f.Room.game.session,"Players",new List<AbstractCreature>{f.Owner.abstractCreature});Set(f.Room.game,"paused",true);Set(f.Room.game,"pauseUpdate",true);
         On.RainWorldGame.orig_Update orig=_=>{};
-        typeof(TheRadiance.Plugin).GetMethod("RainWorldGameUpdate",Hidden).Invoke(plugin,new object[]{orig,f.Room.game});
+        held=true;typeof(TheRadiance.Plugin).GetMethod("RainWorldGameUpdate",Hidden).Invoke(plugin,new object[]{orig,f.Room.game});
+        throwHeld=true;typeof(TheRadiance.Plugin).GetMethod("RainWorldGameUpdate",Hidden).Invoke(plugin,new object[]{orig,f.Room.game});
+        // The physical L release is observed by the frozen-game hook while Throw stays held.
+        held=false;typeof(TheRadiance.Plugin).GetMethod("RainWorldGameUpdate",Hidden).Invoke(plugin,new object[]{orig,f.Room.game});
         True(input.GetType().GetProperty("Gesture",Hidden).GetValue(input).ToString()=="Consumed");
-        // Throw is pressed during the no-direction L charge, then the physical
-        // L release is observed by the frozen-game hook while Throw stays held.
-        held=false;throwHeld=true;typeof(TheRadiance.Plugin).GetMethod("RainWorldGameUpdate",Hidden).Invoke(plugin,new object[]{orig,f.Room.game});
         True((bool)input.GetType().GetProperty("ThrowSuppressed",Hidden).GetValue(input));
         held=true;typeof(TheRadiance.Plugin).GetMethod("RainWorldGameUpdate",Hidden).Invoke(plugin,new object[]{orig,f.Room.game});
         Set(f.Room.game,"paused",false);Set(f.Room.game,"pauseUpdate",false);

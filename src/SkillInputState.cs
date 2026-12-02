@@ -36,6 +36,8 @@ internal sealed class SkillInputState
     // Called from RainWorldGame.Update while simulation is frozen: observes physical releases only.
     internal void ObserveFrozen(bool lHeld, bool iHeld, bool throwHeld, bool throwReleaseObserved = true)
     {
+        bool throwPressed=throwHeld&&!previousThrow;
+        if(throwPressed&&(casting||gesture!=SkillGesture.None))suppressThrow=true;
         if (!lHeld) { if (gesture==SkillGesture.Orb) { gesture=SkillGesture.Consumed; heldSeconds=0; } else if (gesture==SkillGesture.Laser) gesture=SkillGesture.None; }
         if (!iHeld && (gesture==SkillGesture.GroundSpikes || gesture==SkillGesture.SwordRain)) gesture=SkillGesture.None;
         if (!throwHeld && throwReleaseObserved) { suppressThrow=false; previousThrow=false; }
@@ -74,6 +76,11 @@ internal sealed class SkillInputState
 
         SkillIntent intent=SkillIntent.None;
         bool gestureStarted=false;
+        // A completed/rejected one-shot gesture owns only its own physical key.
+        // A fresh edge on the other skill key can take over immediately; the
+        // still-held key cannot repeat because its previous edge remains latched.
+        if(!casting&&gesture==SkillGesture.Consumed&&((lPressed&&iHeld)||(iPressed&&lHeld)))
+        {gesture=SkillGesture.None;heldSeconds=0;}
         if (casting)
         {
             if (throwPressed) suppressThrow=true;
