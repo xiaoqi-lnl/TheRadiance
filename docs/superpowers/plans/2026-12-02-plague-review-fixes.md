@@ -26,3 +26,9 @@ Harness note: `COMPlus_JitMinOpts=1` prevents the desktop CLR from inlining Unit
 Final pipeline: 65/65 logic tests, 12/12 native-boundary tests, 6/6 native contracts, both builds 0 warnings/errors. Package inventory: TheRadiance.dll (49152 bytes), radiance.json, modinfo.json; no game or third-party DLLs. Native visuals and real combat remain live checks, not covered by this harness.
 
 Independent read-only review found no material issues. Source is in this checkout; `artifacts/PR2-review-fixes.patch` is a local handoff artifact against PR #2's original head. The user subsequently authorized committing and pushing to the existing PR #2 branch, retaining draft status; merge, deployment and game launch remain outside this handoff.
+
+## Follow-up: resolve conflicts after PR #1 merged into main
+- Merge `origin/main` at `e58ca66` into PR #2 head `f0378ec`; preserve both features, shared 0.4.0 version, all test groups and native hooks. Do not merge PR #2 into main or deploy it.
+- Resolve the five conflicts as unions, updating the README's feature inventory and live-check numbering rather than accepting either branch wholesale.
+- The two damage hooks share `PlagueSystem.BlocksDamage` so protected infection attacks cannot impose the flight hit lock. Three native-boundary interaction cases went from 1/3 RED to 3/3 GREEN.
+- Integrated pipeline passed: 85/85 logic tests, 15/15 native-boundary tests and six native contracts, both builds 0 warnings/errors. Push only to the existing `codex/plague-infection` branch after reviewing the resolved merge.

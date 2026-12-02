@@ -148,14 +148,21 @@ internal sealed class PlagueSystem
         hosts.TryGetValue(creature.abstractCreature, out Host host) && host.Owner == owner.abstractCreature
             ? host.OriginallyHostile : (bool?)null;
 
+    private static Creature DamageAttacker(BodyChunk source) =>
+        source?.owner is Weapon weapon ? weapon.thrownBy : source?.owner as Creature;
+
+    internal bool BlocksDamage(Creature self, BodyChunk source, Creature.DamageType type)
+    {
+        if (self is not Player target || !isRadiance(target)) return false;
+        return Infected(DamageAttacker(source)?.abstractCreature) ||
+            (source == null && type == Creature.DamageType.Electric && infectedShockUpdate);
+    }
+
     private void Violence(On.Creature.orig_Violence orig, Creature self, BodyChunk source, Vector2? momentum,
         BodyChunk hitChunk, PhysicalObject.Appendage.Pos appendage, Creature.DamageType type, float damage, float stun)
     {
-        Creature attacker = source?.owner as Creature;
-        if (source?.owner is Weapon weapon) attacker = weapon.thrownBy;
-        if (self is Player target && isRadiance(target) &&
-            (Infected(attacker?.abstractCreature) ||
-             (source == null && type == Creature.DamageType.Electric && infectedShockUpdate))) return;
+        if (BlocksDamage(self, source, type)) return;
+        Creature attacker = DamageAttacker(source);
         // Register BEFORE native damage/Die: even a ten-damage killing sword must spread the plague.
         if (attacker is Player owner && isRadiance(owner) && damage > 0f && self.room != null &&
             owner.room != null && owner.room.game == self.room.game && SameLayer(self, owner))

@@ -142,3 +142,37 @@
 - Native-boundary tests run the actual production handlers plus the installed game's `RippleViolenceCheck` and `SetKillTag`; controlled delegates replace the effect loop and species damage receiver. Unity gameplay, visuals and real species resistance/combat outcomes still require the two new README live checks.
 - User authorized committing and pushing this repair to PR #2's existing `codex/plague-infection` branch, retaining its draft status. No merge, deployment, game or campaign launch is included. Build evidence: `artifacts/build-review-fixes.txt`; original failing regression output: `artifacts/native-regressions-red.txt`.
 - Independent read-only review of the candidate, native owning code, tests and build evidence found no material issues. Actual hook execution and underwater/species gameplay remain live acceptance checks.
+
+## 0.4.0 toggle-flight implementation (PR source)
+- Airborne fresh Jump presses toggle flight on/off. The ground-jump frame is ignored so ordinary takeoff does not accidentally enable flight.
+- Ground contact cancels flight. Positive-damage or positive-stun `Creature.Violence` events cancel flight and suppress re-toggle until Jump is released, matching the requested "hit closes flight" rule rather than only listening for `Player.Stun`.
+- Flight retains gravity by default. Defaults: `GravityScale=0.22`, `MaxSpeed=6`, `Steering=0.22`, `IdleDrag=0.92`; the allowed scale `0` removes flight gravity. Steering/drag and compensation for the removed gravity fraction now run before native body-chunk integration (see the P2 correction below).
+- Directional input is normalized so diagonals do not gain extra speed. Flight and meditation are mutually exclusive.
+- Light wings remain part of the existing Radiance arm artwork; this change adds no independent wing sprite, atlas or render layer.
+- Added pure flight state/math regression cases and bumped source/mod/package version to 0.4.0.
+- The original PR authoring environment lacked the .NET SDK and Rain World runtime assemblies. The Windows review-fix verification is recorded below; README live checks remain pending.
+
+
+## 0.4.0 P1 grounding correction
+- Review against head 7dfc010 found that `player.standing` is a posture flag, not a reliable ground-contact signal. This could block flight after an ordinary jump and cancel flight when upward input makes vanilla set `standing=true`.
+- Removed `player.standing` from flight grounding. Flight now treats the player as grounded only when a body chunk reports downward contact (`ContactPoint.y < 0`).
+- Added regression coverage for post-jump activation after contact clears and for upward flight remaining active with no body contact.
+- Previous reviewer reported 61/61 tests and 0-warning/0-error compile on 7dfc010 before this correction. The original authoring environment did not compile this correction; the Windows review-fix verification below includes it.
+
+## 0.4.0 P2 input-release and integration corrections (2026-12-02)
+- Scope: PR #1, based on `00095d3`, updating `feature/flight-mode`; no merge or game deployment.
+- Input RED: a held-Jump trace through synthetic zero input during stun cleared the lock (64/65 passed). `FlightState.UpdateToggle` now takes an explicit `jumpReleased` observation instead of interpreting processed `jmp=false` as release. Its caller uses the current player's public `Options.ControlSetup.GetButton(0)`, the same remapped Jump action used by native `RWInput.PlayerInputLogic`; inactive controls are not treated as release. A real release during stun or while grounded still clears the lock. Input GREEN: 67/67.
+- Physics RED: continuous native-order integration tests caught nonzero displacement at scale 0, a full-gravity mismatch, and an extra gravity step during upward steering (67/70 passed).
+- Flight toggles now run immediately after native `Player.checkInput`, before body physics. Steering/drag and gravity compensation run before each native `BodyChunk.Update`. Native gravity subtraction, air/water friction, position integration and collision resolution remain in place; no position rewind or shared gravity mutation is used. Grounded takeoff is still excluded, and post-update contact still cancels flight.
+- Continuous-frame checks: zero gravity from rest has exactly 0 vertical displacement over 100 ticks; scale 1 with idle drag 1 matches native falling displacement; default scale yields approximately -216.6841 units and full upward steering approximately +579.6198 units over 100 ticks in the isolated gravity/friction model (`g=0.9`, air friction `0.999`). These are model results, not live gameplay measurements.
+- Local verification: 72/72 behavior/regression tests pass; plugin builds against the installed non-publicized runtime assembly with 0 warnings and 0 errors. Direct `RWInput` access failed compilation because its class is internal; using its public control-setup source resolved the access issue without reflection or publicized assemblies.
+- Full `.\build.ps1` passed and produced `artifacts/TheRadiance-0.4.0.zip`; its inventory contains only `TheRadiance.dll`, `modinfo.json` and `slugbase/radiance.json`. Independent read-only review checked native control mappings and update order, paired hooks, and the complete candidate diff; no actionable findings.
+- No game launched. Live held-Jump hit recovery, flight feel and terrain collision remain for user testing using the updated README checks.
+
+## PR #2 synchronization with main (2026-12-02)
+- GitHub reported PR #2 head `f0378ec` conflicting with `main` at `e58ca66`, which merged PR #1's flight implementation and review fixes. Integrated that main commit into the PR branch without rebasing or force-pushing.
+- Resolved README, progress log, mod metadata, Plugin and test-project conflicts by preserving both flight and plague. Retained the native pre-integration flight physics and physical Jump-release correction, the plague lifecycle/configuration, and the water-shock/cross-layer DOT fixes. README and metadata now describe both features; shared version remains 0.4.0.
+- Interaction RED: composing the real Plugin flight-hit handler outside the infection filter incorrectly set the hit lock on protected direct attacks and protected water shocks (1/3 passing). Extracted the existing protection rule into `PlagueSystem.BlocksDamage`, used by both damage hooks, so flight behavior no longer depends on their subscription order. The unprotected-damage control still sets the hit lock.
+- Full `build.ps1` after integration passed: 85/85 logic tests, 15/15 native-boundary regressions, 6/6 integration contracts; both builds 0 warnings/errors. Evidence: `artifacts/build-main-merge.txt` and `artifacts/merge-flight-hit-red.txt`.
+- Independent read-only merge review found no material issues; both parents' functionality and the shared damage guard were preserved. The interaction fixture verifies the hit-lock state with flight initially inactive, not live active-flight gameplay.
+- This synchronization updates only the existing PR #2 branch. No PR merge, deployment or game launch; live flight/infection gameplay acceptance remains as listed in README.

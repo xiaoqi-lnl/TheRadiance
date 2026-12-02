@@ -12,6 +12,27 @@ internal static class Program
     private static int Main(string[] args)
     {
         var cases = new (string Name, Action Test)[] {
+            ("Infection-protected direct hit does not apply flight hit lock", () => {
+                var f = new Fixture();
+                var flight = new FlightProbe(f);
+                flight.Hit(f.Attacker.mainBodyChunk, Creature.DamageType.Blunt,
+                    () => Equal(0, f.Hit(f.Owner, f.Attacker.mainBodyChunk, Creature.DamageType.Blunt)));
+                Equal(0, flight.HitLocked ? 1 : 0);
+            }),
+            ("Infection-protected water shock does not apply flight hit lock", () => {
+                var f = new Fixture();
+                var flight = new FlightProbe(f);
+                f.ShockUpdate(f.Shock(f.Attacker), () => flight.Hit(null, Creature.DamageType.Electric,
+                    () => Equal(0, f.Hit(f.Owner, null, Creature.DamageType.Electric))));
+                Equal(0, flight.HitLocked ? 1 : 0);
+            }),
+            ("Unprotected damage still applies flight hit lock", () => {
+                var f = new Fixture();
+                var flight = new FlightProbe(f);
+                flight.Hit(null, Creature.DamageType.Electric,
+                    () => Equal(1, f.Hit(f.Owner, null, Creature.DamageType.Electric)));
+                Equal(1, flight.HitLocked ? 1 : 0);
+            }),
             ("Direct infected attacks remain blocked only for Radiance", () => {
                 var f = new Fixture();
                 Equal(0, f.Hit(f.Owner, f.Attacker.mainBodyChunk, Creature.DamageType.Blunt));
@@ -126,11 +147,42 @@ internal static class Program
     private static void Near(double expected, double actual) { if (Math.Abs(expected - actual) > 0.00001) throw new Exception($"expected {expected}, got {actual}"); }
     private static void Same(object expected, object actual) { if (!ReferenceEquals(expected, actual)) throw new Exception("wrong source or kill attribution"); }
 
+    private sealed class FlightProbe
+    {
+        private readonly TheRadiance.Plugin plugin = Bare<TheRadiance.Plugin>();
+        private readonly object flight;
+        private readonly Type flightType = typeof(TheRadiance.Plugin).Assembly.GetType("TheRadiance.FlightState", true);
+        private readonly Player owner;
+        private const BindingFlags PrivateInstance = BindingFlags.Instance | BindingFlags.NonPublic;
+
+        internal FlightProbe(Fixture fixture)
+        {
+            owner = fixture.Owner;
+            owner.SlugCatClass = new SlugcatStats.Name("Radiance");
+            flight = Activator.CreateInstance(flightType, true);
+            var field = typeof(TheRadiance.Plugin).GetField("flightStates", PrivateInstance);
+            object table = Activator.CreateInstance(field.FieldType);
+            field.FieldType.GetMethod("Add").Invoke(table, new[] { owner.abstractCreature, flight });
+            field.SetValue(plugin, table);
+            typeof(TheRadiance.Plugin).GetField("plague", PrivateInstance).SetValue(plugin, fixture.Plague);
+        }
+
+        internal bool HitLocked => (bool)flightType.GetProperty("SuppressToggleUntilJumpRelease", PrivateInstance).GetValue(flight);
+        internal void Hit(BodyChunk source, Creature.DamageType type, Action next)
+        {
+            // Flight is the outer hook here; protection must not depend on subscription order.
+            On.Creature.orig_Violence orig = (self, from, momentum, chunk, appendage, damageType, damage, stun) => next();
+            typeof(TheRadiance.Plugin).GetMethod("CreatureViolence", PrivateInstance).Invoke(plugin,
+                new object[] { orig, owner, source, null, owner.mainBodyChunk, null, type, 1f, 30f });
+        }
+    }
+
     private sealed class Fixture
     {
         private static readonly Type SystemType = Assembly.Load("TheRadiance").GetType("TheRadiance.PlagueSystem", true);
         private const BindingFlags PrivateInstance = BindingFlags.Instance | BindingFlags.NonPublic;
         private readonly object system;
+        internal object Plague => system;
         private readonly object host;
         internal readonly Player Owner = Create<Player>();
         internal readonly ProbeCreature Attacker;
