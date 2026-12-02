@@ -110,3 +110,13 @@
 
 - GREEN52/52; runtime build0warnings/errors. Actual compiled PlayerUpdate reads Player.InputPackage.thrw; independent swordKey field absent.0.3.1 packaged and deployed DLL/metadata only, migrated installed Damage=10 and removed only obsolete FlyingSword.Key (F meditation preserved). All other parsed config values unchanged; user role/skin files not touched.
 - Previous live DLL/config/metadata backed up at D:\Rain World Mods\TheRadiance\artifacts\pre-sword-0.3.1-live-20261201-215453. No game launched in this update; throw remapping and10-damage feel pending user live confirmation.
+
+
+## 0.4.0 toggle-flight implementation (PR source)
+- Airborne fresh Jump presses toggle flight on/off. The ground-jump frame is ignored so ordinary takeoff does not accidentally enable flight.
+- Ground contact cancels flight. Positive-damage or positive-stun `Creature.Violence` events cancel flight and suppress re-toggle until Jump is released, matching the requested "hit closes flight" rule rather than only listening for `Player.Stun`.
+- Flight retains gravity instead of becoming zero-G. Defaults: `GravityScale=0.22`, `MaxSpeed=6`, `Steering=0.22`, `IdleDrag=0.92`. Vertical physics reconstructs the pre-gravity speed after vanilla update, applies steering/drag, then reapplies only the configured gravity fraction.
+- Directional input is normalized so diagonals do not gain extra speed. Flight and meditation are mutually exclusive.
+- Light wings remain part of the existing Radiance arm artwork; this change adds no independent wing sprite, atlas or render layer.
+- Added pure flight state/math regression cases and bumped source/mod/package version to 0.4.0.
+- Current ChatGPT execution environment has no .NET SDK or Rain World runtime assemblies, so this PR is source-reviewed but not compiled here. Run `.\build.ps1` on the Windows Rain World development environment before merge/deploy and complete the README live checks.
