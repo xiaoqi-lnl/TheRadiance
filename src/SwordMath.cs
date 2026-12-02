@@ -17,4 +17,6 @@ internal static class SwordMath
     internal static bool CanSee(bool visualContact, bool solidBetween) => visualContact && !solidBetween;
 
     internal static bool CanTarget(bool isPlayer, bool dead, bool companion) => !isPlayer && !dead && !companion;
+    internal static bool ShouldTarget(bool companion, bool? infectionSnapshot, bool currentlyEligible) =>
+        !companion && (infectionSnapshot ?? currentlyEligible);
 }

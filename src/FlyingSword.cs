@@ -40,17 +40,15 @@ internal sealed class FlyingSword : CosmeticSprite, SharedPhysics.IProjectileTra
             creature is Player || creature.dead || !creature.canBeHitByWeapons) return false;
         if (owner.abstractPhysicalObject.rippleLayer != creature.abstractPhysicalObject.rippleLayer &&
             !owner.abstractPhysicalObject.rippleBothSides && !creature.abstractPhysicalObject.rippleBothSides) return false;
-        if (IsCompanion(creature, owner.abstractCreature)) return false;
+        bool companion = IsCompanion(creature, owner.abstractCreature);
         bool? infectionPolicy = TargetOverride?.Invoke(creature, owner);
-        return infectionPolicy ?? IsAttackable(creature, owner.abstractCreature);
+        return SwordMath.ShouldTarget(companion, infectionPolicy, IsAttackable(creature, owner.abstractCreature));
     }
 
     internal static bool IsCompanion(Creature creature, AbstractCreature owner)
     {
         ArtificialIntelligence ai = creature.abstractCreature.abstractAI?.RealAI;
         SocialMemory.Relationship friendship = creature.abstractCreature.state.socialMemory?.GetRelationship(owner.ID);
-        if (SwordMath.IsCompanion(ai?.friendTracker?.friend?.abstractCreature == owner, friendship?.like ?? 0f, friendship?.tempLike ?? 0f))
-            return false;
         return SwordMath.IsCompanion(ai?.friendTracker?.friend?.abstractCreature == owner,
             friendship?.like ?? 0f, friendship?.tempLike ?? 0f);
     }
