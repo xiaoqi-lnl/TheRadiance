@@ -17,6 +17,7 @@ internal sealed class FlyingSword : CosmeticSprite, SharedPhysics.IProjectileTra
     private readonly Player owner;
     private readonly float damage;
     private readonly float speed;
+    private readonly SwordTrajectory trajectory;
     private readonly Action<string> reportHit;
     private readonly Vector2[] trail = new Vector2[TrailCount];
     private Creature target;
@@ -34,6 +35,7 @@ internal sealed class FlyingSword : CosmeticSprite, SharedPhysics.IProjectileTra
         this.target = target;
         this.damage = damage;
         this.speed = speed;
+        trajectory = new SwordTrajectory(initialAngleOffset);
         this.reportHit = reportHit;
         pos = lastPos = owner.mainBodyChunk.pos;
         Vector2 initialVelocity = Custom.DirVec(pos, target.mainBodyChunk.pos) * speed;
@@ -130,11 +132,7 @@ internal sealed class FlyingSword : CosmeticSprite, SharedPhysics.IProjectileTra
         if (target != null)
         {
             Vector2 aim = target.mainBodyChunk.pos - pos;
-            if (aim.sqrMagnitude > 0.01f)
-            {
-                double angle = SwordMath.TurnTowards(Math.Atan2(vel.y, vel.x), Math.Atan2(aim.y, aim.x), 25d * Math.PI / 180d);
-                vel = new Vector2((float)Math.Cos(angle), (float)Math.Sin(angle)) * speed;
-            }
+            vel = trajectory.Steer(vel, aim, speed);
         }
         for (int i = trail.Length - 1; i > 0; i--) trail[i] = trail[i - 1];
         trail[0] = pos;
