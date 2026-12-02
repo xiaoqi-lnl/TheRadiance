@@ -8,6 +8,7 @@ namespace TheRadiance;
 
 internal sealed class PlagueSystem
 {
+    internal const float MeditationRadius = 85f;
     private sealed class Host
     {
         internal AbstractCreature Creature, Owner;
@@ -32,6 +33,7 @@ internal sealed class PlagueSystem
     private readonly Dictionary<AbstractCreature, Host> hosts = new();
     private readonly Queue<Death> deaths = new();
     private readonly ConditionalWeakTable<AbstractCreature, AuraClock> auras = new();
+    private readonly Dictionary<Player, PlagueRing> auraRings = new();
     private readonly List<Host> stepHosts = new();
     private readonly Func<Player, bool> isRadiance;
     private readonly Func<Player, double, double> recover;
@@ -89,6 +91,8 @@ internal sealed class PlagueSystem
         On.RelationshipTracker.SortCreatureIntoModule -= SortRelationship;
         FlyingSword.TargetOverride = null;
         FlyingSword.BeforeHit = null;
+        foreach (PlagueRing ring in auraRings.Values) ring.Destroy();
+        auraRings.Clear();
         foreach (Host host in hosts.Values) RestoreHost(host);
         hosts.Clear();
         deaths.Clear();
@@ -170,6 +174,7 @@ internal sealed class PlagueSystem
 
     internal void PlayerTick(Player player, bool meditating, bool active)
     {
+        UpdateAuraRing(player, meditating && active);
         AuraClock clock = auras.GetValue(player.abstractCreature, _ => new AuraClock());
         if (!active) return;
         if (clock.Remaining > 0) clock.Remaining--;
@@ -180,12 +185,10 @@ internal sealed class PlagueSystem
         foreach (AbstractCreature abs in new List<AbstractCreature>(room.abstractRoom.creatures))
         {
             Creature creature = abs.realizedCreature;
-            if (creature == null || !PlagueRules.CanInfect(creature is Player, creature.dead) ||
-                creature.room != room || creature.slatedForDeletetion || creature.bodyChunks == null ||
-                creature.bodyChunks.Length == 0 || !SameLayer(player, creature) ||
-                (creature.mainBodyChunk.pos - center).sqrMagnitude > 85f * 85f ||
-                !FlyingSword.ClearPath(room, center, creature.mainBodyChunk.pos)) continue;
+            if (!InInfectionRange(creature, room, player.abstractCreature, center, MeditationRadius)) continue;
             Infect(creature, player.abstractCreature);
+            // Infection travels through terrain; physical repulsion still requires a clear path.
+            if (!FlyingSword.ClearPath(room, center, creature.mainBodyChunk.pos)) continue;
             foreach (BodyChunk body in creature.bodyChunks)
             {
                 Vector2 away = body.pos - center;
@@ -193,6 +196,27 @@ internal sealed class PlagueSystem
             }
             creature.Stun(8);
         }
+    }
+
+    private static bool InInfectionRange(Creature creature, Room room, AbstractCreature source, Vector2 center, float radius) =>
+        creature != null && PlagueRules.CanInfect(creature is Player, creature.dead) &&
+        creature.room == room && !creature.slatedForDeletetion && creature.bodyChunks != null &&
+        creature.bodyChunks.Length > 0 && SameLayer(source, creature.abstractCreature) &&
+        (creature.mainBodyChunk.pos - center).sqrMagnitude <= radius * radius;
+
+    private void UpdateAuraRing(Player player, bool meditating)
+    {
+        auraRings.TryGetValue(player, out PlagueRing ring);
+        if (ring != null && (ring.slatedForDeletetion || ring.room != player.room || !meditating || player.dead))
+        {
+            ring.Destroy();
+            auraRings.Remove(player);
+            ring = null;
+        }
+        if (!meditating || player.dead || player.room == null || ring != null) return;
+        ring = new PlagueRing(player, MeditationRadius);
+        player.room.AddObject(ring);
+        auraRings.Add(player, ring);
     }
 
     private void EnsureLeechSchool(Host host, Leech leech)
@@ -430,10 +454,7 @@ internal sealed class PlagueSystem
             foreach (AbstractCreature abs in new List<AbstractCreature>(death.Room.abstractRoom.creatures))
             {
                 Creature other = abs.realizedCreature;
-                if (other == null || other.room != death.Room || !PlagueRules.CanInfect(other is Player, other.dead) ||
-                    other.slatedForDeletetion || other.bodyChunks == null || other.bodyChunks.Length == 0 ||
-                    !SameLayer(host.Creature, other.abstractCreature) || (other.mainBodyChunk.pos - death.Pos).sqrMagnitude > burstRadius * burstRadius ||
-                    !FlyingSword.ClearPath(death.Room, death.Pos, other.mainBodyChunk.pos)) continue;
+                if (!InInfectionRange(other, death.Room, host.Creature, death.Pos, burstRadius)) continue;
                 Infect(other, host.Owner);
             }
         }
@@ -466,6 +487,12 @@ internal sealed class PlagueSystem
 
     private void Shutdown(On.RainWorldGame.orig_ShutDownProcess orig, RainWorldGame self)
     {
+        foreach (Player player in new List<Player>(auraRings.Keys))
+            if (auraRings[player].room?.game == self)
+            {
+                auraRings[player].Destroy();
+                auraRings.Remove(player);
+            }
         foreach (Host host in new List<Host>(hosts.Values))
             if (host.Game == self) { RestoreHost(host); hosts.Remove(host.Creature); }
         int pending = deaths.Count;
