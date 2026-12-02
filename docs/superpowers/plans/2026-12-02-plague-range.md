@@ -18,8 +18,8 @@ Final base 17fa996 matches newly installed method IL (earlier installed bases we
 5. A concurrent live-plugin update must stop deployment, not overwrite it.
 
 ### Task 1: Range behavior and hollow-ring visuals
-- [ ] Write behavioral/native-boundary tests for wall infection, exclusions and ring lifecycle, plus render geometry/alpha and 22-tick expiration; observe RED.
-- [ ] Separate infection from ClearPath knockback; change death spreading only; implement shared hollow ring drawing and meditation lifecycle; establish GREEN.
-- [ ] Inspect a render generated from actual mesh data, update usage docs and package metadata to 0.4.1; build/package using established entry point.
-- [ ] Independent read-only review, resolve material findings with focused regression tests, record evidence and local commit.
-- [ ] Recheck live plugin against original IL; if unchanged and game closed, back up DLL/metadata and deploy only these two files; inspect effective DLL and preservation of config/JSON/skins. If another update/game is active, retain package and report the specific dependency.
+- [x] Write behavioral/native-boundary tests for wall infection, exclusions and ring lifecycle, plus render geometry/alpha and 22-tick expiration; observe RED.
+- [x] Separate infection from ClearPath knockback; change death spreading only; implement shared hollow ring drawing and meditation lifecycle; establish GREEN.
+- [x] Inspect a render generated from actual mesh data, update usage docs and package metadata to 0.4.1; build/package using established entry point.
+- [x] Independent read-only review, resolve material findings with focused regression tests, record evidence and local commit.
+- [x] Recheck live plugin against original IL; if unchanged and game closed, back up DLL/metadata and deploy only these two files; inspect effective DLL and preservation of config/JSON/skins. If another update/game is active, retain package and report the specific dependency.
