@@ -32,6 +32,8 @@ internal sealed class PlagueSystem
     private readonly Dictionary<AbstractCreature, Host> hosts = new();
     private readonly Queue<Death> deaths = new();
     private readonly ConditionalWeakTable<AbstractCreature, AuraClock> auras = new();
+    private readonly ConditionalWeakTable<UnderwaterShock, object> infectedShocks = new();
+    private bool infectedShockUpdate;
     private readonly List<Host> stepHosts = new();
     private readonly Func<Player, bool> isRadiance;
     private readonly Func<Player, double, double> recover;
@@ -54,6 +56,8 @@ internal sealed class PlagueSystem
     internal void Attach()
     {
         On.Creature.Violence += Violence;
+        On.UnderwaterShock.ctor_Room_PhysicalObject_Vector2_int_float_float_PhysicalObject_Color += ShockCreated;
+        On.UnderwaterShock.Update += ShockUpdate;
         On.Creature.Die += Die;
         On.Creature.Grab += Grab;
         On.Leech.Update += LeechUpdate;
@@ -74,6 +78,8 @@ internal sealed class PlagueSystem
     internal void Detach()
     {
         On.Creature.Violence -= Violence;
+        On.UnderwaterShock.ctor_Room_PhysicalObject_Vector2_int_float_float_PhysicalObject_Color -= ShockCreated;
+        On.UnderwaterShock.Update -= ShockUpdate;
         On.Creature.Die -= Die;
         On.Creature.Grab -= Grab;
         On.Leech.Update -= LeechUpdate;
@@ -147,12 +153,35 @@ internal sealed class PlagueSystem
     {
         Creature attacker = source?.owner as Creature;
         if (source?.owner is Weapon weapon) attacker = weapon.thrownBy;
-        if (self is Player target && isRadiance(target) && Infected(attacker?.abstractCreature)) return;
+        if (self is Player target && isRadiance(target) &&
+            (Infected(attacker?.abstractCreature) ||
+             (source == null && type == Creature.DamageType.Electric && infectedShockUpdate))) return;
         // Register BEFORE native damage/Die: even a ten-damage killing sword must spread the plague.
         if (attacker is Player owner && isRadiance(owner) && damage > 0f && self.room != null &&
             owner.room != null && owner.room.game == self.room.game && SameLayer(self, owner))
             Infect(self, owner.abstractCreature);
         orig(self, source, momentum, hitChunk, appendage, type, damage, stun);
+    }
+
+    private void ShockCreated(On.UnderwaterShock.orig_ctor_Room_PhysicalObject_Vector2_int_float_float_PhysicalObject_Color orig,
+        UnderwaterShock self, Room room, PhysicalObject exempt, Vector2 pos, int lifeTime, float radius,
+        float damage, PhysicalObject owner, Color color)
+    {
+        orig(self, room, exempt, pos, lifeTime, radius, damage, owner, color);
+        // Keep attribution for the effect's lifetime, even if its host dies before the first update.
+        if (owner is Creature creature && Infected(creature.abstractCreature))
+            infectedShocks.GetValue(self, _ => new object());
+    }
+
+    private void ShockUpdate(On.UnderwaterShock.orig_Update orig, UnderwaterShock self, bool eu)
+    {
+        if (Infected((self.poTagHolder as Creature)?.abstractCreature) || Infected(self.killTagHolder?.abstractCreature))
+            infectedShocks.GetValue(self, _ => new object());
+        bool previous = infectedShockUpdate;
+        infectedShockUpdate = infectedShocks.TryGetValue(self, out _);
+        // Native UnderwaterShock uses Violence(null, ..., Electric). Scope this exception to its update.
+        try { orig(self, eu); }
+        finally { infectedShockUpdate = previous; }
     }
 
     private void Die(On.Creature.orig_Die orig, Creature self)
@@ -385,9 +414,10 @@ internal sealed class PlagueSystem
         float before = health?.health ?? 0f;
         float damage = health == null ? (float)host.State.AccumulateStatelessDamage(damagePerSecond) : damagePerSecond;
         creature.SetKillTag(host.Owner);
-        BodyChunk source = (host.Owner.realizedCreature as Player)?.mainBodyChunk;
         BodyChunk victim = creature.bodyChunks.Length > 1 ? creature.bodyChunks[1] : creature.mainBodyChunk;
-        creature.Violence(source, null, victim, null, Creature.DamageType.Blunt, damage, 0f);
+        // Infection is internal damage; the owner's current ripple layer must not reject an existing DOT.
+        // SetKillTag above retains credit without supplying a physical cross-layer attacker.
+        creature.Violence(null, null, victim, null, Creature.DamageType.Blunt, damage, 0f);
         if (health == null || health.health < before)
         {
             GiveFaith(host, pulseFaith, creature.room, creature.mainBodyChunk.pos, 2);
