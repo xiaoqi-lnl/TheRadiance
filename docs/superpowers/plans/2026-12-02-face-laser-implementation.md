@@ -24,4 +24,3 @@
 ## Integrated four-skill candidate
 
 The original laser-only notes above describe the standalone producer candidate. In the current `codex/five-skills-20261202` integration, `SkillInputState` is the sole owner of physical L/I/Throw edges, I > L priority, gesture consumption, and true throw-release locks. `FaceLaserState` now owns only the laser telegraph/flash/cooldown timeline; its former input `Step`, throw-lock, and physical-key methods were removed. The accepted `FaceLaser` beam/hit/render implementation remains reused. L is shared: directional L selects Laser, while directionless L selects Orb immediately and blocks new sword input from gesture start. See the five-skill section in `docs/progress.md` and `README.md` for integrated controls, configs, and current verification.
-

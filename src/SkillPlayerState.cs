@@ -21,4 +21,3 @@ internal sealed class SkillPlayerState
     internal void ClearCast()
     { Warning?.Destroy();Warning=null;Cast=SkillIntent.None;CastRemaining=0;CastRoom=null;Input.SetCasting(false); }
 }
-

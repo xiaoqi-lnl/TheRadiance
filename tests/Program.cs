@@ -220,5 +220,3 @@ static void Equal(int expected, int actual) { if (expected!=actual) throw new Ex
 static void True(bool value) { if (!value) throw new Exception("expected true"); }
 static void False(bool value) { if (value) throw new Exception("expected false"); }
 static void NearFloat(double expected,float actual) { if(Math.Abs(expected-actual)>0.00001) throw new Exception($"expected {expected}, got {actual}"); }
-
-

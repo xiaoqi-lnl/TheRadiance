@@ -154,15 +154,3 @@ internal sealed class SwordRainEffect : CosmeticSprite
       public override void InitiateSprites(RoomCamera.SpriteLeaser l,RoomCamera c){var triangles=new TriangleMesh.Triangle[lanes.Length*3];for(int i=0;i<lanes.Length;i++){int v=i*5,t=i*3;triangles[t]=new TriangleMesh.Triangle(v,v+1,v+2);triangles[t+1]=new TriangleMesh.Triangle(v,v+2,v+3);triangles[t+2]=new TriangleMesh.Triangle(v,v+3,v+4);}l.sprites=new FSprite[]{new TriangleMesh("Futile_White",triangles,false,false){color=new Color(1f,.9f,.58f)}};AddToContainer(l,c,null);}
       public override void DrawSprites(RoomCamera.SpriteLeaser l,RoomCamera c,float ts,Vector2 cam){base.DrawSprites(l,c,ts,cam);if(slatedForDeletetion||room!=c.room)return;float y=room.PixelHeight*(1f-(age+ts)/travelTicks)-cam.y;var mesh=(TriangleMesh)l.sprites[0];float half=laneWidth*.5f,point=Mathf.Min(12f,40f);for(int i=0;i<lanes.Length;i++){int v=i*5;float x=lanes[i]-cam.x;mesh.MoveVertice(v,new Vector2(x-half,y+40));mesh.MoveVertice(v+1,new Vector2(x+half,y+40));mesh.MoveVertice(v+2,new Vector2(x+half,y-40+point));mesh.MoveVertice(v+3,new Vector2(x,y-40));mesh.MoveVertice(v+4,new Vector2(x-half,y-40+point));}}
 }
-
-
-
-
-
-
-
-
-
-
-
-

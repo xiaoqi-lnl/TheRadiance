@@ -564,4 +564,3 @@ internal sealed class PlagueSystem
         orig(self);
     }
 }
-
