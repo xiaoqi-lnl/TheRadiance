@@ -19,6 +19,7 @@ internal static class Program
             ("Beam tile brushing without attachment preserves flight", FlightBeamTests.BrushingDoesNotCancel),
             ("Face laser priority, exact spend, cooldown and true throw release run through Plugin.PlayerUpdate", FaceLaserPluginTests.ValidIntentAndLowFaithBlockSwordThroughPlayerUpdate),
             ("Curved feather mesh preserves artwork geometry", FeatherGraphicsTests.Run),
+            ("Meditation closed-eye draw uses production graphics hook and restores native state", MeditationEyesTests.Run),
 #if HAS_DMS
             ("DMS default registration preserves choices through the real DMS merge", DmsDefaultSkinBindingTests.Run),
 #endif

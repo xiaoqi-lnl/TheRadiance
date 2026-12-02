@@ -158,6 +158,7 @@ public sealed class Plugin : BaseUnityPlugin
         On.Player.Update += PlayerUpdate;
         On.RainWorldGame.Update += RainWorldGameUpdate;
         On.RainWorldGame.ShutDownProcess += RainWorldGameShutDownProcess;
+        On.PlayerGraphics.DrawSprites += PlayerGraphicsDrawSprites;
         On.Player.checkInput += PlayerCheckInput;
         On.BodyChunk.Update += BodyChunkUpdate;
         On.Player.AddFood += AddFood;
@@ -194,6 +195,7 @@ public sealed class Plugin : BaseUnityPlugin
         On.Player.Update -= PlayerUpdate;
         On.RainWorldGame.Update -= RainWorldGameUpdate;
         On.RainWorldGame.ShutDownProcess -= RainWorldGameShutDownProcess;
+        On.PlayerGraphics.DrawSprites -= PlayerGraphicsDrawSprites;
         On.Player.checkInput -= PlayerCheckInput;
         On.BodyChunk.Update -= BodyChunkUpdate;
         On.Player.AddFood -= AddFood;
@@ -465,6 +467,25 @@ public sealed class Plugin : BaseUnityPlugin
     private static Vector2 FaceLaserHeadOrigin(Player player, Vector2 direction)
         => FaceLaser.HeadOrigin(player,direction);
 
+    private void PlayerGraphicsDrawSprites(On.PlayerGraphics.orig_DrawSprites orig, PlayerGraphics self,
+        RoomCamera.SpriteLeaser sLeaser, RoomCamera rCam, float timeStacker, Vector2 camPos)
+    {
+        Player player = self?.owner as Player;
+        if (player == null || !IsRadiance(player) || player.dead || !player.Consious
+            || !states.TryGetValue(player.abstractCreature, out FaithState state) || !state.IsMeditating)
+        {
+            orig(self, sLeaser, rCam, timeStacker, camPos);
+            return;
+        }
+
+        // Native PlayerGraphics.DefaultFaceSprite selects the B (closed-eye) family when
+        // eyesClosedTime > 0. DMS captures that native frame name inside DrawSprites and
+        // maps FaceB through the active skin atlas, so no skin or input override is needed.
+        int previousEyesClosedTime = player.eyesClosedTime;
+        player.eyesClosedTime = Math.Max(previousEyesClosedTime, 2);
+        try { orig(self, sLeaser, rCam, timeStacker, camPos); }
+        finally { player.eyesClosedTime = previousEyesClosedTime; }
+    }
     private void CreatureViolence(On.Creature.orig_Violence orig, Creature self, BodyChunk source,
         Vector2? directionAndMomentum, BodyChunk hitChunk, PhysicalObject.Appendage.Pos hitAppendage,
         Creature.DamageType type, float damage, float stunBonus)
