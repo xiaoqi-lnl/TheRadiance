@@ -9,6 +9,8 @@ namespace TheRadiance;
 // DrawSprites only renders and never applies damage or advances time.
 internal sealed class FaceLaser : CosmeticSprite
 {
+    internal const float WarningLength = 144f;
+    private const float FiredLengthMultiplier = 3f;
     private static readonly Color Gold = new(1f, 0.78f, 0.28f);
     private static readonly Color White = new(1f, 0.96f, 0.78f);
     private readonly Player owner;
@@ -35,7 +37,7 @@ internal sealed class FaceLaser : CosmeticSprite
         fired = true;
         origin = lockedOrigin;
         beamWidth = Mathf.Max(1f, width);
-        length = RoomRayLength(owner.room, origin, direction);
+        length = RoomRayLength(owner.room, origin, direction) * FiredLengthMultiplier;
         var hit = new HashSet<Creature>();
         foreach (AbstractCreature abs in owner.room.abstractRoom.creatures)
         {
@@ -62,8 +64,8 @@ internal sealed class FaceLaser : CosmeticSprite
     internal void AdvanceVisual(float dt, bool simulationActive, Vector2 headOrigin)
     {
         if (!simulationActive || finished) return;
-        if (!fired) origin = headOrigin;
-        else if ((elapsed += Mathf.Max(0f, dt)) >= flashSeconds) { finished = true; Destroy(); }
+        origin = headOrigin;
+        if (fired && (elapsed += Mathf.Max(0f, dt)) >= flashSeconds) { finished = true; Destroy(); }
     }
 
     public override void Update(bool eu)
@@ -90,7 +92,7 @@ internal sealed class FaceLaser : CosmeticSprite
         base.DrawSprites(sLeaser, rCam, timeStacker, camPos);
         if (finished || owner.room != rCam.room) { sLeaser.sprites[0].isVisible = sLeaser.sprites[1].isVisible = false; return; }
         Vector2 start = origin;
-        Vector2 end = fired ? origin + direction * length : origin + direction * 48f;
+        Vector2 end = fired ? origin + direction * length : origin + direction * WarningLength;
         Vector2 mid = (start + end) * 0.5f - camPos;
         // FNode.UpdateMatrix applies the negated rotation to vertices in world space.
         // Negate here so the rendered beam points along the same ray as hit testing.

@@ -21,6 +21,7 @@ internal static class FaceLaserPluginTests
     {
         RunCase(20d, expectFire: true);
         RunCase(3d, expectFire: false);
+        ProductionDefaultCostRunsThroughPlayerUpdate();
         DirectionlessThrowRemainsSword();
         ThrowPressedDuringCastRequiresASecondRelease();
         PauseAndStunUseActualPluginLifecycle();
@@ -51,9 +52,11 @@ internal static class FaceLaserPluginTests
         } finally { reader.SetValue(null,old); }
     }
 
-    private static void RunCase(double initialFaith, bool expectFire)
+    private static void RunCase(double initialFaith, bool expectFire) => RunCase(initialFaith, 4d, expectFire);
+
+    private static void RunCase(double initialFaith, double cost, bool expectFire)
     {
-        var f = new Fixture(initialFaith);
+        var f = new Fixture(initialFaith, laserCost: cost);
         Type inputBoundary = Plugin.Assembly.GetType("TheRadiance.FaceLaserInput", true);
         FieldInfo reader = inputBoundary.GetField("Reader", All);
         var originalReader = (Func<KeyCode, bool>)reader.GetValue(null);
@@ -76,7 +79,7 @@ internal static class FaceLaserPluginTests
             if (expectFire)
             {
                 Check(f.LaserPhase == "Flash", "successful laser did not enter one flash after telegraph");
-                Near(initialFaith - 4d, f.Faith);
+                Near(initialFaith - cost, f.Faith);
             }
             else
             {
@@ -197,9 +200,11 @@ internal static class FaceLaserPluginTests
         } finally { reader.SetValue(null,oldReader); conflict.SetValue(null,oldConflict); }
     }
 
-    private static void ExactCostDeathRunsThroughPlayerUpdate()
+    private static void ExactCostDeathRunsThroughPlayerUpdate() => ExactCostDeathRunsThroughPlayerUpdate(4d);
+
+    private static void ExactCostDeathRunsThroughPlayerUpdate(double cost)
     {
-        var f=new Fixture(4, interceptDie:true); var input=Plugin.Assembly.GetType("TheRadiance.FaceLaserInput",true);
+        var f=new Fixture(cost, laserCost:cost, interceptDie:true); var input=Plugin.Assembly.GetType("TheRadiance.FaceLaserInput",true);
         var reader=input.GetField("Reader",All); var old=(Func<KeyCode,bool>)reader.GetValue(null); bool down=true;
         reader.SetValue(null,new Func<KeyCode,bool>(key=>key==KeyCode.L&&down));
         try {
@@ -209,6 +214,16 @@ internal static class FaceLaserPluginTests
             Near(0,f.Faith); Check(f.IsDead && f.DeathCalls==1,$"exact-cost final shot did not invoke Player.Die once (dead={f.IsDead}, calls={f.DeathCalls}, phase={f.LaserPhase})");
             Near(0,attemptedInfectionRecovery); Near(0,f.Faith);
         } finally { reader.SetValue(null,old); }
+    }
+
+    private static void ProductionDefaultCostRunsThroughPlayerUpdate()
+    {
+        FieldInfo defaultCost=Plugin.GetField("DefaultFaceLaserFaithCost",BindingFlags.Public|BindingFlags.NonPublic|BindingFlags.Static);
+        Check(defaultCost!=null,"production default faith cost constant is missing");
+        double cost=(double)defaultCost.GetRawConstantValue(); Near(6d,cost);
+        RunCase(20d,cost,expectFire:true);
+        RunCase(5d,cost,expectFire:false);
+        ExactCostDeathRunsThroughPlayerUpdate(cost);
     }
 
     private static void RoomChangeCancelsTheOwnedWarning()
@@ -232,7 +247,7 @@ internal static class FaceLaserPluginTests
         private static readonly ConstructorInfo FaithCtor = Plugin.Assembly.GetType("TheRadiance.FaithState", true)
             .GetConstructor(All, null, new[] { typeof(double), typeof(double) }, null);
 
-        internal Fixture(double initialFaith, bool interceptDie = false)
+        internal Fixture(double initialFaith, double laserCost = 4d, bool interceptDie = false)
         {
             player = interceptDie ? (Player)Program.Bare<DeathInterceptPlayer>() : Program.Bare<Player>();
             var inputReader=Plugin.Assembly.GetType("TheRadiance.FaceLaserInput",true);
@@ -269,7 +284,8 @@ internal static class FaceLaserPluginTests
             Set(plugin, "swordCooldown", config.Bind("FlyingSword", "CooldownSeconds", 0.4d));
             Set(plugin, "swordDamage", config.Bind("FlyingSword", "Damage", 10f));
             Set(plugin, "faceLaserKey", config.Bind("FaceLaser", "Key", KeyCode.L));
-            Set(plugin, "faceLaserCost", config.Bind("FaceLaser", "FaithCost", 4d));
+            var configuredLaserCost=config.Bind("FaceLaser", "FaithCost", laserCost); configuredLaserCost.Value=laserCost;
+            Set(plugin, "faceLaserCost", configuredLaserCost);
             Set(plugin, "faceLaserTelegraph", config.Bind("FaceLaser", "TelegraphSeconds", 0.2d));
             Set(plugin, "faceLaserCooldown", config.Bind("FaceLaser", "CooldownSeconds", 1d));
             Set(plugin, "faceLaserDamage", config.Bind("FaceLaser", "Damage", 10f));

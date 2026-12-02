@@ -11,12 +11,13 @@ using UnityEngine;
 
 namespace TheRadiance;
 
-[BepInPlugin(ModId, "The Radiance", "0.6.0")]
+[BepInPlugin(ModId, "The Radiance", "0.6.1")]
 [BepInDependency("slime-cubed.slugbase")]
 [BepInDependency("dressmyslugcat", BepInDependency.DependencyFlags.SoftDependency)]
 public sealed class Plugin : BaseUnityPlugin
 {
     public const string ModId = "local.theradiance";
+    internal const double DefaultFaceLaserFaithCost = 6d;
     private const string CharacterId = "Radiance";
     private const double SimulationStep = 1d / 40d;
     private readonly ConditionalWeakTable<AbstractCreature, FaithState> states = new();
@@ -71,7 +72,7 @@ public sealed class Plugin : BaseUnityPlugin
         faceLaserKey = Config.Bind("FaceLaser", "Key", KeyCode.L,
             "Tap with a direction to fire the face laser. Its physical key is independent of the remapped throw action.");
         faceLaserConflictWarningReported = false;
-        faceLaserCost = Config.Bind("FaceLaser", "FaithCost", 4d,
+        faceLaserCost = Config.Bind("FaceLaser", "FaithCost", DefaultFaceLaserFaithCost,
             new ConfigDescription("Faith spent when the beam fires, after its warning.", new AcceptableValueRange<double>(0, 100)));
         faceLaserDamage = Config.Bind("FaceLaser", "Damage", 10f,
             new ConfigDescription("Native blunt damage per creature hit once per beam.", new AcceptableValueRange<float>(0.1f, 100f)));
