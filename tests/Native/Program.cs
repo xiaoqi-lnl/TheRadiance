@@ -16,6 +16,58 @@ internal static class Program
 #if HAS_DMS
             ("DMS default registration preserves choices through the real DMS merge", DmsDefaultSkinBindingTests.Run),
 #endif
+            ("Production IsTarget accepts a neutral and the plague callback preserves repeat eligibility", () => {
+                var f = new SwordTargetFixture();
+                True(f.IsTarget()); // Neutral, uninfected acquisition must be eligible.
+                f.SetSnapshot(true);
+                f.InstallCallback();
+                True(f.IsTarget()); // Same production IsTarget path used by lock, collision and final hit.
+                True(f.IsTarget()); // Subsequent sword remains eligible after infection changes relationships.
+                f.SetSnapshot(false);
+                False(f.IsTarget());
+            }),
+            ("Production IsTarget allows neutral without callback but protects players and dead", () => {
+                var f = new SwordTargetFixture();
+                False(f.IsTarget(f.Owner));
+                f.SetDead(true);
+                False(f.IsTarget());
+                f.SetDead(false);
+                True(f.IsTarget());
+            }),
+            ("Production IsTarget preserves weapon and ripple-layer filters before plague callback", () => {
+                var f = new SwordTargetFixture();
+                f.InstallCallback(alwaysTrue: true);
+                f.SetWeaponEligibility(false);
+                False(f.IsTarget());
+                f.SetWeaponEligibility(true);
+                f.SetRippleLayers(0, 1);
+                False(f.IsTarget());
+                f.SetRippleBothSides(true);
+                True(f.IsTarget());
+            }),
+            ("Production IsTarget preserves room, deletion and body-chunk filters", () => {
+                var f = new SwordTargetFixture();
+                f.InstallCallback(alwaysTrue: true);
+                f.SetRoomMismatch();
+                False(f.IsTarget());
+                f.SetRoomMatch();
+                f.SetDeleted(true);
+                False(f.IsTarget());
+                f.SetDeleted(false);
+                f.SetNoChunks();
+                False(f.IsTarget());
+            }),
+            ("Current companion protection precedes a stale positive infection snapshot", () => {
+                var f = new SwordTargetFixture();
+                f.SetSnapshot(true);
+                f.InstallCallback();
+                True(f.IsTarget());
+                f.SetRecognizedCompanion();
+                False(f.IsTarget());
+                False(f.ShouldTarget(true, true, false));
+                False(f.ShouldTarget(true, false, true));
+                False(f.ShouldTarget(true, null, true));
+            }),
             ("Infection-protected direct hit does not apply flight hit lock", () => {
                 var f = new Fixture();
                 var flight = new FlightProbe(f);
@@ -254,6 +306,17 @@ internal static class Program
             snapshot.SetValue(host, value);
         }
         internal void SetWeaponEligibility(bool value) => Set(Target, "canBeHitByWeapons", value);
+        internal void SetRecognizedCompanion()
+        {
+            var ai = Bare<LizardAI>();
+            var tracker = Bare<FriendTracker>();
+            Set(tracker, "friend", Owner);
+            Set(ai, "friendTracker", tracker);
+            FieldInfo abstractAI = typeof(AbstractCreature).GetField("abstractAI", All);
+            object wrapper = FormatterServices.GetUninitializedObject(abstractAI.FieldType);
+            Set(wrapper, "RealAI", ai);
+            abstractAI.SetValue(Target.abstractCreature, wrapper);
+        }
         internal void SetDead(bool value) => Set(Target, "dead", value);
         internal void SetRoomMismatch() => Set(Target, "room", Bare<Room>());
         internal void SetRoomMatch() => Set(Target, "room", Owner.room);
