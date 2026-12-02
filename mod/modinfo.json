@@ -1,9 +1,9 @@
 {
   "id": "local.theradiance",
   "name": "The Radiance - Faith Prototype",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "authors": "Local project",
-  "description": "Faith, flight, homing swords, feather-tail support, terrain-piercing plague and precise infection range rings.",
+  "description": "Faith, flight, soft feather tails, terrain-piercing plague and custom rotating infection rings.",
   "requirements": ["slime-cubed.slugbase"],
   "requirements_names": ["SlugBase"],
   "tags": ["Custom Slugcat"],

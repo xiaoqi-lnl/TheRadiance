@@ -26,8 +26,21 @@ try {
     if ((Calls $death 'TrackRing').Count -ne 1) { throw 'Death markers need ownership until they expire or the plugin detaches.' }
     $update = $system.Methods | Where-Object Name -eq 'GameUpdate'
     if ((Calls $update 'PruneRings').Count -ne 1) { throw 'Expired markers must release tracked references during normal simulation.' }
+    $plugin = $assembly.MainModule.Types | Where-Object Name -eq 'Plugin'
+    $enable = $plugin.Methods | Where-Object Name -eq 'OnEnable'
+    if ((Calls $enable 'ConfigureRingArt').Count -ne 1) { throw 'Plugin configuration must reach the plague ring style.' }
+    foreach ($entry in @(@('UpdateAuraRing','PlagueRing'), @('ProcessDeath','PlagueBurst'))) {
+        $method = $system.Methods | Where-Object Name -eq $entry[0]
+        $constructors = @($method.Body.Instructions | Where-Object {
+            $_.Operand -is [Mono.Cecil.MethodReference] -and $_.Operand.Name -eq '.ctor' -and
+            $_.Operand.DeclaringType.Name -eq $entry[1] -and $_.Operand.Parameters.Count -eq 3 -and
+            $_.Operand.Parameters[2].ParameterType.Name -eq 'PlagueRingArt'
+        })
+        if ($constructors.Count -ne 1) { throw ($entry[0] + ' must forward art to the created ring.') }
+    }
     'PASS compiled range contract: meditation infection precedes terrain-gated repulsion'
     'PASS compiled range contract: death spread uses shared radius/layer policy without terrain gating'
     'PASS compiled range contract: ring lifecycle runs on every player tick'
     'PASS compiled range contract: all markers have teardown ownership and expired markers are pruned'
+    'PASS compiled range contract: configuration and both infection ring constructors forward custom art'
 } finally { $assembly.Dispose() }

@@ -89,21 +89,30 @@ internal class PlagueRing : CosmeticSprite
 {
     private const int Segments = 96;
     private readonly float opacity;
+    private readonly float radius;
     private readonly int lifetime;
     private readonly Player owner;
+    private readonly PlagueRingArt art;
     private readonly Vector2[] offsets = new Vector2[Segments * 2];
     private int age;
+    private float rotation, lastRotation;
 
-    internal PlagueRing(Player owner, float radius) : this(owner.mainBodyChunk.pos, radius, 1f, 0)
+    internal PlagueRing(Player owner, float radius) : this(owner, radius, null) { }
+
+    internal PlagueRing(Player owner, float radius, PlagueRingArt art) : this(owner.mainBodyChunk.pos, radius, 1f, 0, art)
     {
         this.owner = owner;
     }
 
-    protected PlagueRing(Vector2 origin, float radius, float opacity, int lifetime)
+    protected PlagueRing(Vector2 origin, float radius, float opacity, int lifetime) : this(origin, radius, opacity, lifetime, null) { }
+
+    protected PlagueRing(Vector2 origin, float radius, float opacity, int lifetime, PlagueRingArt art)
     {
         pos = lastPos = origin;
         this.opacity = opacity;
+        this.radius = radius;
         this.lifetime = lifetime;
+        this.art = art;
         for (int i = 0; i < Segments; i++)
         {
             float angle = i * Mathf.PI * 2f / Segments;
@@ -117,12 +126,22 @@ internal class PlagueRing : CosmeticSprite
     {
         if (owner != null && (owner.dead || owner.room != room || owner.slatedForDeletetion)) { Destroy(); return; }
         if (SwordMath.IsSimulationPaused(room.game.pauseMenu != null, room.game.pauseUpdate, room.game.GamePaused)) return;
+        lastRotation = rotation;
+        rotation += (art?.RotationDegreesPerSecond ?? PlagueRingArt.DefaultRotation) / 40f;
         if (owner != null) { lastPos = pos; pos = owner.mainBodyChunk.pos; }
         if (lifetime > 0 && ++age >= lifetime) Destroy();
     }
 
     public override void InitiateSprites(RoomCamera.SpriteLeaser leaser, RoomCamera camera)
     {
+        FAtlasElement image = art?.GetElement(lifetime > 0);
+        if (image != null)
+        {
+            leaser.sprites = new FSprite[] { new FSprite(image) { color = Color.white, alpha = opacity,
+                scale = radius * 2f / image.sourceSize.x } };
+            AddToContainer(leaser, camera, null);
+            return;
+        }
         var triangles = new TriangleMesh.Triangle[Segments * 2];
         for (int i = 0; i < Segments; i++)
         {
@@ -144,13 +163,29 @@ internal class PlagueRing : CosmeticSprite
     {
         base.DrawSprites(leaser, camera, timeStacker, camPos);
         if (slatedForDeletetion || room != camera.room) return;
-        Vector2 center = Vector2.Lerp(lastPos, pos, timeStacker) - camPos;
-        var mesh = (TriangleMesh)leaser.sprites[0];
-        for (int i = 0; i < offsets.Length; i++) mesh.MoveVertice(i, center + offsets[i]);
+        float t = SwordMath.IsSimulationPaused(room.game.pauseMenu != null, room.game.pauseUpdate, room.game.GamePaused) ? 1f : timeStacker;
+        Vector2 center = Vector2.Lerp(lastPos, pos, t) - camPos;
+        float angle = Mathf.Lerp(lastRotation, rotation, t);
+        FSprite sprite = leaser.sprites[0];
+        if (sprite is TriangleMesh mesh)
+        {
+            // Mesh vertices are already in camera space; rotate offsets around the infection center.
+            float cos = Mathf.Cos(-angle * Mathf.Deg2Rad), sin = Mathf.Sin(-angle * Mathf.Deg2Rad);
+            for (int i = 0; i < offsets.Length; i++)
+                mesh.MoveVertice(i, center + new Vector2(offsets[i].x * cos - offsets[i].y * sin,
+                    offsets[i].x * sin + offsets[i].y * cos));
+        }
+        else
+        {
+            sprite.x = center.x;
+            sprite.y = center.y;
+            sprite.rotation = angle;
+        }
     }
 }
 
 internal sealed class PlagueBurst : PlagueRing
 {
     internal PlagueBurst(Vector2 origin, float radius) : base(origin, radius, 0.4f, 22) { }
+    internal PlagueBurst(Vector2 origin, float radius, PlagueRingArt art) : base(origin, radius, 0.4f, 22, art) { }
 }

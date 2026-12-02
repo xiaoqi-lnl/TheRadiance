@@ -9,7 +9,7 @@ using UnityEngine;
 
 namespace TheRadiance;
 
-[BepInPlugin(ModId, "The Radiance", "0.5.1")]
+[BepInPlugin(ModId, "The Radiance", "0.5.2")]
 [BepInDependency("slime-cubed.slugbase")]
 public sealed class Plugin : BaseUnityPlugin
 {
@@ -64,6 +64,15 @@ public sealed class Plugin : BaseUnityPlugin
             new ConfigDescription("Death-spore infection radius in pixels; infection passes through terrain within the same room and ripple layer.", new AcceptableValueRange<float>(20, 500)));
         plague = new PlagueSystem(IsRadiance, RecoverFaith, plagueDamage.Value, plagueFaith.Value,
             plagueDeathFaith.Value, plagueBurstRadius.Value, message => Logger.LogInfo(message));
+        var auraImage = Config.Bind("PlagueVisuals", "AuraImage", PlagueRingArt.DefaultAuraImage,
+            "Optional square transparent PNG, relative to mod assets. Empty or unavailable uses the thin range ring. Restart after changing artwork.");
+        var deathImage = Config.Bind("PlagueVisuals", "DeathImage", PlagueRingArt.DefaultDeathImage,
+            "Optional separate death-spread ring PNG. Preserve a transparent center and draw the circular boundary at the canvas edges.");
+        var ringRotation = Config.Bind("PlagueVisuals", "RotationDegreesPerSecond", PlagueRingArt.DefaultRotation,
+            new ConfigDescription("Clockwise ring rotation per simulated second. 0 disables rotation; negative reverses it. Pause freezes rotation.",
+                new AcceptableValueRange<float>(-180f, 180f)));
+        plague.ConfigureRingArt(new PlagueRingArt(auraImage.Value, deathImage.Value, ringRotation.Value,
+            message => Logger.LogWarning(message)));
         plague.Attach();
         var featherEnabled = Config.Bind("FeatherTail", "Enabled", true, "Render custom tail feathers when artwork is installed. Tail physics are unchanged.");
         var featherScale = Config.Bind("FeatherTail", "Scale", 1f,

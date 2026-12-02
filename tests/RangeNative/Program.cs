@@ -97,6 +97,53 @@ internal static class Program
                 var f=new Fixture(); var ring=NewBurst(new Vector2(100,100),120);
                 f.Track(ring); f.Room.game.pauseUpdate=true; f.ClearRings();
                 True(ring.slatedForDeletetion); Equal(0,f.OwnedRingCount);
+            }),
+            ("Custom meditation image preserves native colors opacity and infection diameter", () => {
+                var f=new Fixture(); var style=Art(15); var ring=ArtAura(f.Owner,style); var view=View(ring,f.Room);
+                ring.DrawSprites(view.Item1,view.Item2,1,new Vector2(20,30)); var sprite=view.Item1.sprites[0];
+                False(sprite is TriangleMesh); True(sprite.element.name=="AuraFixture");
+                Near(170,sprite.width); Near(170,sprite.height); Near(80,sprite.x); Near(70,sprite.y);
+                Near(1,sprite.alpha); Near(1,sprite.color.r); Near(1,sprite.color.g); Near(1,sprite.color.b);
+                PreviewImage(sprite,"custom-ring-aura.png");
+            }),
+            ("Custom death image uses separate artwork configured radius and forty percent opacity", () => {
+                var f=new Fixture(); var ring=ArtBurst(new Vector2(100,100),180,Art(15)); var view=View(ring,f.Room);
+                ring.DrawSprites(view.Item1,view.Item2,1,Vector2.zero); var sprite=view.Item1.sprites[0];
+                False(sprite is TriangleMesh); True(sprite.element.name=="DeathFixture");
+                Near(360,sprite.width); Near(360,sprite.height); Near(0.4,sprite.alpha);
+                PreviewImage(sprite,"custom-ring-death.png");
+                for(int i=0;i<22;i++)ring.Update(false); True(ring.slatedForDeletetion);
+            }),
+            ("Ring rotation uses simulation seconds and draw interpolation without advancing state", () => {
+                var f=new Fixture(); var ring=ArtAura(f.Owner,Art(30)); var view=View(ring,f.Room);
+                for(int i=0;i<40;i++)ring.Update(false);
+                ring.DrawSprites(view.Item1,view.Item2,1,Vector2.zero); Near(30,view.Item1.sprites[0].rotation);
+                PreviewImage(view.Item1.sprites[0],"custom-ring-rotated.png");
+                ring.DrawSprites(view.Item1,view.Item2,0.5f,Vector2.zero); Near(29.625,view.Item1.sprites[0].rotation);
+                for(int i=0;i<100;i++)ring.DrawSprites(view.Item1,view.Item2,1,Vector2.zero);
+                Near(30,view.Item1.sprites[0].rotation);
+            }),
+            ("Pause freezes image rotation even if render interpolation changes", () => {
+                var f=new Fixture(); var ring=ArtAura(f.Owner,Art(30)); var view=View(ring,f.Room);
+                for(int i=0;i<25;i++)ring.Update(false); f.Room.game.pauseUpdate=true;
+                for(int i=0;i<50;i++)ring.Update(false);
+                ring.DrawSprites(view.Item1,view.Item2,0.1f,Vector2.zero); Near(18.75,view.Item1.sprites[0].rotation);
+                ring.DrawSprites(view.Item1,view.Item2,0.9f,Vector2.zero); Near(18.75,view.Item1.sprites[0].rotation);
+            }),
+            ("Zero and reverse rotation speeds are respected", () => {
+                foreach(float speed in new[]{0f,-15f}) {
+                    var f=new Fixture(); var ring=ArtAura(f.Owner,Art(speed)); var view=View(ring,f.Room);
+                    for(int i=0;i<40;i++)ring.Update(false);
+                    ring.DrawSprites(view.Item1,view.Item2,1,Vector2.zero); Near(speed,view.Item1.sprites[0].rotation);
+                }
+            }),
+            ("Empty artwork keeps a precise hollow ring rather than hiding the marker", () => {
+                var f=new Fixture(); var ring=ArtAura(f.Owner,EmptyArt()); var view=View(ring,f.Room);
+                ring.DrawSprites(view.Item1,view.Item2,1,Vector2.zero); CheckMesh(view.Item1,new Vector2(100,100),85,1);
+            }),
+            ("PlayerTick passes configured artwork to its owned meditation ring", () => {
+                var f=new Fixture(); f.ConfigureArt(Art(15)); f.Tick(true); var ring=Rings(f.Room)[0]; var view=View(ring,f.Room);
+                ring.DrawSprites(view.Item1,view.Item2,1,Vector2.zero); True(view.Item1.sprites[0].element.name=="AuraFixture");
             })
         };
         int failed=0;
@@ -116,6 +163,24 @@ internal static class Program
         Plugin.GetType("TheRadiance.PlagueRing",true),Hidden,null,new object[]{owner,85f},null);
     private static CosmeticSprite NewBurst(Vector2 center,float radius) => (CosmeticSprite)Activator.CreateInstance(
         Plugin.GetType("TheRadiance.PlagueBurst",true),Hidden,null,new object[]{center,radius},null);
+    private static CosmeticSprite ArtAura(Player owner,object style) => (CosmeticSprite)Activator.CreateInstance(
+        Plugin.GetType("TheRadiance.PlagueRing",true),Hidden,null,new object[]{owner,85f,style},null);
+    private static CosmeticSprite ArtBurst(Vector2 center,float radius,object style) => (CosmeticSprite)Activator.CreateInstance(
+        Plugin.GetType("TheRadiance.PlagueBurst",true),Hidden,null,new object[]{center,radius,style},null);
+    private static object EmptyArt() => Activator.CreateInstance(Plugin.GetType("TheRadiance.PlagueRingArt",true),Hidden,null,
+        new object[]{"","",15f,null},null);
+    private static object Art(float speed)
+    {
+        var art=Activator.CreateInstance(Plugin.GetType("TheRadiance.PlagueRingArt",true),Hidden,null,
+            new object[]{"unused-aura.png","unused-death.png",speed,null},null);
+        // Real native atlas elements stand in for Unity-only texture upload; all sprite
+        // selection, sizing, color, alpha, movement and rotation use production code.
+        Set(art,"auraElement",Element("AuraFixture",512)); Set(art,"deathElement",Element("DeathFixture",256));
+        Set(art,"auraAttempted",true); Set(art,"deathAttempted",true); return art;
+    }
+    private static FAtlasElement Element(string name,int size) => new FAtlasElement{
+        name=name,sourceSize=new Vector2(size,size),sourcePixelSize=new Vector2(size,size),sourceRect=new Rect(0,0,size,size),uvRect=new Rect(0,0,1,1)
+    };
     private static List<CosmeticSprite> Rings(Room room) => room.updateList.FindAll(x=>!x.slatedForDeletetion && x.GetType().Name=="PlagueRing").ConvertAll(x=>(CosmeticSprite)x);
     private static Tuple<RoomCamera.SpriteLeaser,RoomCamera> View(CosmeticSprite ring,Room room)
     {
@@ -148,6 +213,32 @@ internal static class Program
                 var points=new PointF[3]; int k=0;
                 foreach(int i in new[]{t.a,t.b,t.c}) {var p=mesh.vertices[i]-center; points[k++]=new PointF(160+p.x,160-p.y);}
                 g.FillPolygon(brush,points);
+            }
+            bmp.Save(Path.Combine("artifacts",file));
+        }
+    }
+    private static void PreviewImage(FSprite sprite,string file)
+    {
+        // Explicit fixture artwork, not a user asset or a Unity GPU screenshot.
+        using(var art=new Bitmap(512,512)) using(var a=System.Drawing.Graphics.FromImage(art))
+        using(var bmp=new Bitmap(440,440)) using(var g=System.Drawing.Graphics.FromImage(bmp)) {
+            a.Clear(System.Drawing.Color.Transparent); a.SmoothingMode=SmoothingMode.AntiAlias;
+            using(var pen=new Pen(System.Drawing.Color.FromArgb(255,255,190,65),4)) {
+                a.DrawEllipse(pen,3,3,506,506); a.DrawEllipse(pen,15,15,482,482);
+                for(int i=0;i<3;i++) {
+                    double angle=i*Math.PI*2/3-Math.PI/2;
+                    float x=256+(float)Math.Cos(angle)*225,y=256+(float)Math.Sin(angle)*225;
+                    a.DrawLine(pen,x,y,256+(float)Math.Cos(angle)*250,256+(float)Math.Sin(angle)*250);
+                }
+                a.DrawEllipse(pen,245,20,22,22);
+            }
+            g.Clear(System.Drawing.Color.FromArgb(26,32,42)); g.SmoothingMode=SmoothingMode.AntiAlias;
+            g.TranslateTransform(220,220); g.RotateTransform(sprite.rotation);
+            using(var attributes=new System.Drawing.Imaging.ImageAttributes()) {
+                var matrix=new System.Drawing.Imaging.ColorMatrix(); matrix.Matrix33=sprite.alpha;
+                attributes.SetColorMatrix(matrix);
+                g.DrawImage(art,new Rectangle((int)(-sprite.width/2),(int)(-sprite.height/2),(int)sprite.width,(int)sprite.height),
+                    0,0,512,512,GraphicsUnit.Pixel,attributes);
             }
             bmp.Save(Path.Combine("artifacts",file));
         }
@@ -186,6 +277,10 @@ internal static class Program
         internal void ClearRings() {
             var method=system.GetType().GetMethod("ClearRings",Hidden)??throw new Exception("Missing owned-ring teardown");
             method.Invoke(system,new object[]{null});
+        }
+        internal void ConfigureArt(object art) {
+            var method=system.GetType().GetMethod("ConfigureRingArt",Hidden)??throw new Exception("Missing ring artwork configuration");
+            method.Invoke(system,new[]{art});
         }
     }
     private static Room NewRoom()

@@ -48,6 +48,22 @@
 - 感染跟随同一AbstractCreature跨房间和重新实体化；当前会话内有效，不跨雨循环存档。感染者使用独立模板并保留个体身份，不改变未感染生物的模板；抽象/非活跃房间不结算伤害、死亡奖励或旧位置传播，暂停与对话冻结也不推进。
 - 程序眼光、内讧、死亡传播和微粒仍需逐项实机验收，逻辑/编译状态见进度记录。
 
+## 自定义旋转光环
+可以分别给冥想环和死亡传播环提供**正方形、透明背景 PNG**，建议512×512或1024×1024。画布中心就是感染中心；圆周应贴近画布四边，中间保留透明，不留大块外围空白。程序保留PNG原色及透明区域，不额外染色。
+
+游戏关闭时将图片分别放到：
+- 冥想：`D:\SteamLibrary\steamapps\common\Rain World\RainWorld_Data\StreamingAssets\mods\the-radiance\illustrations\radiance_aura.png`
+- 死亡传播：`D:\SteamLibrary\steamapps\common\Rain World\RainWorld_Data\StreamingAssets\mods\the-radiance\illustrations\radiance_death_ring.png`
+
+两种图片都可以独立缺省，缺图、无法解码或画布不是正方形时保留原有细圆环，不影响感染。补图、替换图片或改配置后要完整退出并重启游戏；不需要重新编译。插件更新仍只复制DLL/版本信息，不覆盖图片。
+
+`BepInEx/config/local.theradiance.cfg` 启动后新增 `[PlagueVisuals]`：
+- `AuraImage = illustrations/radiance_aura.png`：冥想图片；设为空可强制使用细环。
+- `DeathImage = illustrations/radiance_death_ring.png`：死亡传播图片；同样可为空。
+- `RotationDegreesPerSecond = 15`：默认顺时针每秒15度，24秒一圈；0停止，负数反转，范围-180～180。角度只按有效模拟推进，绘制帧率不改变转速；暂停冻结。
+
+图片直径始终为实际感染半径的两倍：当前冥想半径85，死亡使用BurstRadius（默认120）。图片像素透明度分别乘以1和0.4，沿用冥想完全不透明、死亡60%透明的约定。神力阶数尚未实装，本版不提前增加随阶数扩圈机制。
+
 ## 分层羽毛尾巴
 代码追加7片独立羽毛（3对+中央1片），沿现有尾巴骨架分层遮叠。每片贴图铺在8段可弯曲网格上：羽根有支撑，羽尖带独立惯性与阻尼，跑动时滞后、停下后回弹。弯曲受限，不会变成软绳；暂停不推进模拟，换房重置惯性。只改变辐光的显示，不改变尾巴碰撞、长度物理或其他猫。
 
@@ -105,7 +121,7 @@ DMS仍可调整骨架的长度/宽度；羽片跟随当前骨架，但PNG显示�
 
 构建默认引用 `D:\SteamLibrary\steamapps\common\Rain World` 的程序集；改装位置时可向 MSBuild 传 `-p:RainWorldDir=...`。
 
-产物为 `artifacts/TheRadiance-0.5.1.zip`，只包含本插件与角色定义/项目素材，不含游戏或第三方 DLL。`-PluginOnly` 仅更新 DLL 与版本元数据；原 `-Deploy` 保留全量同步用途。两者均不修改启用列表或存档；退回时关闭游戏并在 Remix 禁用本 MOD 即可，其他角色不需要修改。
+产物为 `artifacts/TheRadiance-0.5.2.zip`，只包含本插件与角色定义/项目素材，不含游戏或第三方 DLL。`-PluginOnly` 仅更新 DLL 与版本元数据；原 `-Deploy` 保留全量同步用途。两者均不修改启用列表或存档；退回时关闭游戏并在 Remix 禁用本 MOD 即可，其他角色不需要修改。
 
 ## 实机检查
 1. 启用后选择 The Radiance，出避难所，观察文字和食物格下降。
