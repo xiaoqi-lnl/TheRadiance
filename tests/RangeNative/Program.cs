@@ -6,6 +6,7 @@ using System.Drawing.Drawing2D;
 using System.IO;
 using System.Reflection;
 using System.Runtime.Serialization;
+using System.Linq;
 using UnityEngine;
 using Color = UnityEngine.Color;
 
@@ -36,6 +37,51 @@ internal static class Program
                 f.Tick(true);
                 True(f.Hosts.Contains(target.abstractCreature),"Wall blocked meditation infection");
                 Near(0,target.mainBodyChunk.vel.sqrMagnitude); Equal(0,target.stun);
+            }),
+            ("Actual meditation infection snapshots neutral eligibility for repeated sword hits", () => {
+                var f = new Fixture(); ClearTiles(f.Room);
+                var target=Creature(f.Room,160,100); f.Room.abstractRoom.creatures.Add(target.abstractCreature);
+                f.Tick(true);
+                True(f.Hosts.Contains(target.abstractCreature));
+                object host=f.Hosts[target.abstractCreature];
+                True((bool)host.GetType().GetField("OriginallyAttackable",Hidden).GetValue(host));
+                f.InstallSwordCallbacks();
+                True(SwordTarget(target,f.Owner));
+                True(SwordTarget(target,f.Owner));
+                Equal(1,HitTarget(f.Owner,target));
+                True(SwordTarget(target,f.Owner));
+                Equal(2,HitTarget(f.Owner,target));
+            }),
+            ("Actual infection snapshots hostile targets while retaining friendTracker and SocialMemory protection", () => {
+                var f = new Fixture(); ClearTiles(f.Room);
+                var hostile=Creature(f.Room,140,100); SetHostile(hostile,f.Owner); f.Room.abstractRoom.creatures.Add(hostile.abstractCreature);
+                var pet=Creature(f.Room,150,100); SetRecognizedFriend(pet,f.Owner); f.Room.abstractRoom.creatures.Add(pet.abstractCreature);
+                var memoryPet=Creature(f.Room,170,100); SetSocialFriend(memoryPet,f.Owner,0.8f,0.8f); f.Room.abstractRoom.creatures.Add(memoryPet.abstractCreature);
+                f.Tick(true);
+                True(f.Hosts.Contains(hostile.abstractCreature)); True(f.Hosts.Contains(pet.abstractCreature)); True(f.Hosts.Contains(memoryPet.abstractCreature));
+                True(OriginallyAttackable(f.Hosts[hostile.abstractCreature]));
+                False(OriginallyAttackable(f.Hosts[pet.abstractCreature]));
+                False(OriginallyAttackable(f.Hosts[memoryPet.abstractCreature]));
+                f.InstallSwordCallbacks();
+                True(SwordTarget(hostile,f.Owner));
+                False(SwordTarget(pet,f.Owner));
+                False(SwordTarget(memoryPet,f.Owner));
+                SetRecognizedFriend(hostile,f.Owner);
+                False(SwordTarget(hostile,f.Owner)); // Current protection cannot be overridden by stale true snapshot.
+            }),
+            ("FindTarget chooses nearest neutral and rejects wall, range, ripple and weapon-ineligible targets", () => {
+                var f=new Fixture(); ClearTiles(f.Room);
+                var farHostile=Creature(f.Room,300,100); SetHostile(farHostile,f.Owner);
+                var nearestNeutral=Creature(f.Room,180,100);
+                f.Room.abstractRoom.creatures.Add(farHostile.abstractCreature); f.Room.abstractRoom.creatures.Add(nearestNeutral.abstractCreature);
+                True(ReferenceEquals(nearestNeutral,FindTarget(f.Room,f.Owner,new Vector2(100,100))));
+                SetRipple(farHostile,1); SetCanBeHit(nearestNeutral,false);
+                False(ReferenceEquals(farHostile,FindTarget(f.Room,f.Owner,new Vector2(100,100))));
+                var tooFar=Creature(f.Room,901,100); f.Room.abstractRoom.creatures.Add(tooFar.abstractCreature);
+                False(ReferenceEquals(tooFar,FindTarget(f.Room,f.Owner,new Vector2(100,100))));
+                SetCanBeHit(nearestNeutral,true); SetRipple(nearestNeutral,0);
+                FillVerticalWall(f.Room,7);
+                False(ReferenceEquals(nearestNeutral,FindTarget(f.Room,f.Owner,new Vector2(100,100))));
             }),
             ("Unobstructed meditation still repels and stuns infected targets", () => {
                 var f=new Fixture(); var target=Creature(f.Room,160,100);
@@ -107,11 +153,49 @@ internal static class Program
         Console.WriteLine($"{cases.Length-failed}/{cases.Length} native range/render tests passed");
         return failed==0?0:1;
     }
-    private static object Call(object target,string method,params object[] args) =>
-        (target is Type type ? type : target.GetType()).GetMethod(method,Hidden)?.Invoke(target is Type?null:target,args)
-        ?? throw new Exception("Missing production behavior: "+method);
+    private static object Call(object target,string method,params object[] args)
+    {
+        MethodInfo info=(target is Type type?type:target.GetType()).GetMethod(method,Hidden)??throw new Exception("Missing production behavior: "+method);
+        return info.Invoke(target is Type?null:target,args);
+    }
     private static bool InRange(Creature target,Room room,AbstractCreature source,Vector2 origin,float radius) =>
         (bool)Call(Plugin.GetType("TheRadiance.PlagueSystem",true),"InInfectionRange",target,room,source,origin,radius);
+    private static bool SwordTarget(Creature target,Player owner) => (bool)Call(Plugin.GetType("TheRadiance.FlyingSword",true),"IsTarget",target,owner);
+    private static Creature FindTarget(Room room,Player owner,Vector2 origin) => (Creature)Call(Plugin.GetType("TheRadiance.FlyingSword",true),"FindTarget",room,owner,origin);
+    private static bool OriginallyAttackable(object host) => (bool)host.GetType().GetField("OriginallyAttackable",Hidden).GetValue(host);
+    private static int HitTarget(Player owner,Creature target)
+    {
+        int count=0;
+        On.Creature.orig_Violence original=(self,source,momentum,chunk,appendage,type,damage,stun)=>{count++;};
+        var swordType=Plugin.GetType("TheRadiance.FlyingSword",true);
+        var ctor=swordType.GetConstructor(Hidden,null,new[]{typeof(Player),typeof(Creature),typeof(float),typeof(Action<string>)},null);
+        var sword=ctor.Invoke(new object[]{owner,target,10f,null});
+        Set(sword,"room",target.room);
+        try { swordType.GetMethod("Hit",Hidden).Invoke(sword,new object[]{target.mainBodyChunk}); }
+        catch(TargetInvocationException e) when(e.InnerException is System.Security.SecurityException) { }
+        return target is RangeCreature range ? range.AcceptedHits : count;
+    }
+    private static void ClearTiles(Room room) { for(int x=0;x<30;x++)for(int y=0;y<30;y++)room.Tiles[x,y].Terrain=Room.Tile.TerrainType.Air; }
+    private static void SetHostile(Creature creature,Player owner) => creature.Template.relationships[owner.Template.type.Index]=new CreatureTemplate.Relationship(CreatureTemplate.Relationship.Type.Attacks,1f);
+    private static void SetRipple(Creature creature,int layer) => creature.abstractCreature.rippleLayer=layer;
+    private static void SetCanBeHit(Creature creature,bool value) => Set(creature,"canBeHitByWeapons",value);
+    private static void FillVerticalWall(Room room,int x) { for(int y=0;y<30;y++)room.Tiles[x,y].Terrain=Room.Tile.TerrainType.Solid; }
+    private static void SetRecognizedFriend(Creature creature,Player owner)
+    {
+        var ai=Bare<LizardAI>(); var tracker=Bare<FriendTracker>(); Set(tracker,"friend",owner); Set(ai,"friendTracker",tracker);
+        object wrapper=FormatterServices.GetUninitializedObject(typeof(AbstractCreature).GetField("abstractAI",Hidden).FieldType);
+        Set(wrapper,"RealAI",ai); typeof(AbstractCreature).GetField("abstractAI",Hidden).SetValue(creature.abstractCreature,wrapper);
+    }
+    private static void SetSocialFriend(Creature creature,Player owner,float like,float tempLike)
+    {
+        var memory=Bare<SocialMemory>(); var relationship=Bare<SocialMemory.Relationship>();
+        Set(relationship,"like",like); Set(relationship,"tempLike",tempLike);
+        var relationships=new Dictionary<EntityID,SocialMemory.Relationship>{{owner.abstractCreature.ID,relationship}};
+        Set(relationship,"subjectID",owner.abstractCreature.ID);
+        FieldInfo map=typeof(SocialMemory).GetField("relationShips",Hidden);
+        var values=new List<SocialMemory.Relationship>{relationship}; map.SetValue(memory,values);
+        creature.abstractCreature.state.socialMemory=memory;
+    }
     private static CosmeticSprite NewAura(Player owner) => (CosmeticSprite)Activator.CreateInstance(
         Plugin.GetType("TheRadiance.PlagueRing",true),Hidden,null,new object[]{owner,85f},null);
     private static CosmeticSprite NewBurst(Vector2 center,float radius) => (CosmeticSprite)Activator.CreateInstance(
@@ -163,6 +247,7 @@ internal static class Program
     {
         internal readonly Room Room=NewRoom(); internal readonly Player Owner;
         private readonly object system;
+        internal object Plague => system;
         internal IDictionary Hosts => (IDictionary)system.GetType().GetField("hosts",Hidden).GetValue(system);
         internal int AuraRingCount => ((IDictionary)system.GetType().GetField("auraRings",Hidden).GetValue(system)).Count;
         internal int OwnedRingCount => ((IDictionary)system.GetType().GetField("rangeRings",Hidden).GetValue(system)).Count;
@@ -174,6 +259,12 @@ internal static class Program
         internal void Tick(bool meditation) {
             // Invoke void method directly: null return is success, not missing behavior.
             system.GetType().GetMethod("PlayerTick",Hidden).Invoke(system,new object[]{Owner,meditation,true});
+        }
+        internal void InstallSwordCallbacks()
+        {
+            var sword=Plugin.GetType("TheRadiance.FlyingSword",true);
+            Func<Creature,Player,bool?> target=(creature,player)=>(bool?)Call(system,"SwordTarget",creature,player);
+            sword.GetField("TargetOverride",Hidden).SetValue(null,target);
         }
         internal void Shutdown() {
             On.RainWorldGame.orig_ShutDownProcess next = game => {};
@@ -210,7 +301,7 @@ internal static class Program
             field.SetValue(template,Array.CreateInstance(field.FieldType.GetElementType(),lengths));
         }
         for(int i=0;i<template.relationships.Length;i++)template.relationships[i]=new CreatureTemplate.Relationship(CreatureTemplate.Relationship.Type.Ignores,0);
-        abs.state=new HealthState(abs); creature.abstractPhysicalObject=abs; creature.room=room;
+        abs.state=new HealthState(abs); creature.abstractPhysicalObject=abs; creature.room=room; Set(creature,"canBeHitByWeapons",true);
         Set(creature,"bodyChunks",new[]{new BodyChunk(creature,0,new Vector2(x,y),5f,1f)}); return creature;
     }
     private static T Bare<T>() => (T)FormatterServices.GetUninitializedObject(typeof(T));
@@ -227,5 +318,10 @@ internal static class Program
     private static void False(bool x) => True(!x,"expected false");
     private static void Equal(int a,int b) => True(a==b,$"expected {a}, got {b}");
     private static void Near(double a,double b) => True(Math.Abs(a-b)<0.001,$"expected {a}, got {b}");
-    private sealed class RangeCreature:Creature { private RangeCreature():base(null,null){} public override void Die(){base.dead=true;} }
+    private sealed class RangeCreature:Creature {
+        private RangeCreature():base(null,null){}
+        internal int AcceptedHits;
+        public override void Die(){base.dead=true;}
+        public override void Violence(BodyChunk source,Vector2? momentum,BodyChunk hitChunk,PhysicalObject.Appendage.Pos appendage,DamageType type,float damage,float stun){AcceptedHits++;}
+    }
 }
