@@ -82,6 +82,8 @@ internal sealed class PlagueSystem
         On.UnderwaterShock.Update += ShockUpdate;
         On.Creature.Die += Die;
         On.Creature.Grab += Grab;
+        On.Lizard.ActAnimation += LizardActAnimation;
+        On.BigSpider.MoveTowards += SpiderMoveTowards;
         On.Leech.Update += LeechUpdate;
         On.Leech.ConsiderOtherCreature += LeechConsider;
         On.BigEel.InBiteArea += EelBiteArea;
@@ -105,6 +107,8 @@ internal sealed class PlagueSystem
         On.UnderwaterShock.Update -= ShockUpdate;
         On.Creature.Die -= Die;
         On.Creature.Grab -= Grab;
+        On.Lizard.ActAnimation -= LizardActAnimation;
+        On.BigSpider.MoveTowards -= SpiderMoveTowards;
         On.Leech.Update -= LeechUpdate;
         On.Leech.ConsiderOtherCreature -= LeechConsider;
         On.BigEel.InBiteArea -= EelBiteArea;
@@ -177,6 +181,7 @@ internal sealed class PlagueSystem
 
     private void ActivateHeavy(Host host, Creature creature)
     {
+        if (host.Eyes != null) host.Eyes.Heavy = true;
         if (creature is DaddyLongLegs daddy) PlagueNativePolicy.ClearDaddyCaptures(daddy, isRadiance);
         if (creature is Leech leech) EnsureLeechSchool(host, leech);
         if (creature.grasps != null)
@@ -337,6 +342,29 @@ internal sealed class PlagueSystem
             if (leech.school.prey[i].creature is Player prey && isRadiance(prey)) leech.school.prey.RemoveAt(i);
     }
 
+    // ActAnimation returns the speed consumed by Lizard.Act after its native AI update.
+    // Alter the per-call result rather than the persistent AI state.
+    private float LizardActAnimation(On.Lizard.orig_ActAnimation orig, Lizard self)
+    {
+        float speed = orig(self);
+        return Heavy(self.abstractCreature) && speed > 0f ? speed * 1.1f : speed;
+    }
+
+    // BigSpider.MoveTowards reads this individual field for its native movement force.
+    // Restore it even if native movement throws; native updates never see a boosted value.
+    private void SpiderMoveTowards(On.BigSpider.orig_MoveTowards orig, BigSpider self, Vector2 destination)
+    {
+        float speed = self.runSpeed;
+        if (!Heavy(self.abstractCreature) || speed <= 0f || speed >= 1f)
+        {
+            orig(self, destination);
+            return;
+        }
+        self.runSpeed = Mathf.Min(1f, speed * 1.1f);
+        try { orig(self, destination); }
+        finally { self.runSpeed = speed; }
+    }
+
     private void LeechUpdate(On.Leech.orig_Update orig, Leech self, bool eu)
     {
         if (hosts.TryGetValue(self.abstractCreature, out Host host) && Heavy(self.abstractCreature))
@@ -428,6 +456,7 @@ internal sealed class PlagueSystem
         {
             host.Eyes?.Destroy();
             host.Eyes = new PlagueEyes(creature);
+            host.Eyes.Heavy = host.State.Severity == PlagueState.InfectionSeverity.Heavy;
             creature.room.AddObject(host.Eyes);
         }
     }

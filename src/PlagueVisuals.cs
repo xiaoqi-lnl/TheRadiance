@@ -6,6 +6,8 @@ namespace TheRadiance;
 internal sealed class PlagueEyes : CosmeticSprite
 {
     internal static readonly Color Orange = new(1f, 0.38f, 0.05f);
+    private static readonly Color HeavyRed = new(1f, 0.10f, 0.03f);
+    internal bool Heavy { get; set; }
     private readonly Creature creature;
     private int age;
 
@@ -17,8 +19,8 @@ internal sealed class PlagueEyes : CosmeticSprite
         if (SwordMath.IsSimulationPaused(room.game.pauseMenu != null, room.game.pauseUpdate, room.game.GamePaused)) return;
         lastPos = pos;
         pos = creature.VisionPoint;
-        if (++age % 20 == 0)
-            room.AddObject(new Spark(creature.mainBodyChunk.pos, Custom.RNV() * 0.8f + Vector2.up, Orange, null, 12, 25));
+        if (++age % (Heavy ? 10 : 20) == 0)
+            room.AddObject(new Spark(creature.mainBodyChunk.pos, Custom.RNV() * 0.8f + Vector2.up, Heavy ? HeavyRed : Orange, null, 12, 25));
     }
 
     public override void InitiateSprites(RoomCamera.SpriteLeaser leaser, RoomCamera camera)
@@ -39,7 +41,8 @@ internal sealed class PlagueEyes : CosmeticSprite
         {
             leaser.sprites[i].x = head.x + (i == 0 ? -spread : spread);
             leaser.sprites[i].y = head.y;
-            leaser.sprites[i].width = leaser.sprites[i].height = 12f + 2f * Mathf.Sin((age + timeStacker) * 0.2f);
+            leaser.sprites[i].width = leaser.sprites[i].height = (Heavy ? 16f : 12f) + 2f * Mathf.Sin((age + timeStacker) * 0.2f);
+            leaser.sprites[i].color = Heavy ? HeavyRed : Orange;
             leaser.sprites[i].alpha = 0.8f;
         }
     }

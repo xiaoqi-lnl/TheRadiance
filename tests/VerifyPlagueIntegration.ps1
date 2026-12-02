@@ -50,12 +50,37 @@ try {
         }
     }
     'PASS native contract: shock attribution and update handlers attach/detach symmetrically'
+    foreach ($pair in @(@('On.Lizard','ActAnimation','LizardActAnimation'), @('On.BigSpider','MoveTowards','SpiderMoveTowards'))) {
+        foreach ($lifecycle in @(@($attach, 'add_'), @($detach, 'remove_'))) {
+            $instructions = $lifecycle[0].Body.Instructions
+            $calls = @($instructions | Where-Object { $null -ne $_.Operand -and $_.Operand.ToString().Contains($pair[0] + '::' + $lifecycle[1] + $pair[1] + '(') })
+            if ($calls.Count -ne 1) { throw ('Missing movement hook lifecycle: ' + $pair[0] + '.' + $pair[1]) }
+            $index = $instructions.IndexOf($calls[0])
+            if (!(@($instructions[($index-4)..($index-1)] | Where-Object { $_.OpCode.Name -eq 'ldftn' -and $_.Operand.Name -eq $pair[2] }))) {
+                throw ('Wrong movement handler: ' + $pair[0] + '.' + $pair[1])
+            }
+        }
+    }
+    'PASS native contract: per-species movement hooks attach and detach symmetrically'
     $apply = $system.Methods | Where-Object Name -eq 'ApplyRelationship'
     if (!($apply.Body.Instructions | Where-Object { $null -ne $_.Operand -and $_.Operand.ToString() -match 'taggedViolenceType' })) {
         throw 'Heavy scavengers must clear native violent intent toward Radiance.'
     }
     $game = [Mono.Cecil.AssemblyDefinition]::ReadAssembly('D:\SteamLibrary\steamapps\common\Rain World\RainWorld_Data\Managed\Assembly-CSharp.dll')
     try {
+        $lizard = $game.MainModule.Types | Where-Object Name -eq 'Lizard'
+        $act = $lizard.Methods | Where-Object Name -eq 'Act'
+        $actOps = @($act.Body.Instructions | Where-Object { $null -ne $_.Operand } | ForEach-Object { $_.Operand.ToString() })
+        if (!($actOps -match 'Lizard::ActAnimation') -or !($actOps -match 'Lizard::FollowConnection')) {
+            throw 'Native Lizard Act no longer calls the animation speed and connection movement paths.'
+        }
+        $spider = $game.MainModule.Types | Where-Object Name -eq 'BigSpider'
+        $move = $spider.Methods | Where-Object Name -eq 'MoveTowards'
+        $moveOps = @($move.Body.Instructions | Where-Object { $null -ne $_.Operand } | ForEach-Object { $_.Operand.ToString() })
+        $moveCallers = @($spider.Methods | Where-Object { $_.HasBody -and ($_.Body.Instructions | Where-Object { $_.Operand -is [Mono.Cecil.MethodReference] -and $_.Operand.Name -eq 'MoveTowards' }) })
+        if (!($moveOps -match 'BigSpider::runSpeed') -or $moveCallers.Count -eq 0) {
+            throw 'Native BigSpider movement no longer consumes per-instance runSpeed.'
+        }
         $daddy = $game.MainModule.Types | Where-Object Name -eq 'DaddyLongLegs'
         $food = $daddy.Fields | Where-Object Name -eq 'eatObjects'
         $entry = $daddy.NestedTypes | Where-Object Name -eq 'EatObject'
@@ -73,5 +98,6 @@ try {
     } finally { $game.Dispose() }
     'PASS native contract: scavenger Radiance suppression and native swallow cleanup layout'
     'PASS native contract: shock constructor delegation and attributed electric damage'
+    'PASS native contract: game lizard and big spider movement consumers match adapters'
 
 } finally { $assembly.Dispose() }

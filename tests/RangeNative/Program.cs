@@ -51,6 +51,18 @@ internal static class Program
                 False(InRange(f.Owner,f.Room,f.Owner.abstractCreature,new Vector2(100,100),85));
                 target=Creature(f.Room,110,100); target.Die(); False(InRange(target,f.Room,f.Owner.abstractCreature,new Vector2(100,100),85));
             }),
+            ("Infection eyes visibly grow and redden on skill promotion", () => {
+                var f=new Fixture(); var target=Creature(f.Room,160,100);
+                f.Room.abstractRoom.creatures.Add(target.abstractCreature); f.Tick(true);
+                var eyes=(CosmeticSprite)f.HostEyes(target); var view=View(eyes,f.Room);
+                eyes.DrawSprites(view.Item1,view.Item2,1,Vector2.zero);
+                float lightWidth=view.Item1.sprites[0].width, lightGreen=view.Item1.sprites[0].color.g;
+                Color lightColor=view.Item1.sprites[0].color;
+                f.SkillHit(target); eyes.DrawSprites(view.Item1,view.Item2,1,Vector2.zero);
+                True(view.Item1.sprites[0].width>lightWidth,"Heavy eyes must visibly grow");
+                True(view.Item1.sprites[0].color.g<lightGreen,"Heavy eyes must visibly redden");
+                PreviewEyes(lightWidth,lightColor,view.Item1.sprites[0].width,view.Item1.sprites[0].color);
+            }),
             ("Meditation ring is opaque hollow and exactly radius 85", () => {
                 var f = new Fixture(); var ring=NewAura(f.Owner); var view=View(ring,f.Room);
                 ring.DrawSprites(view.Item1,view.Item2,1,new Vector2(20,30));
@@ -222,6 +234,25 @@ internal static class Program
             bmp.Save(Path.Combine("artifacts",file));
         }
     }
+    private static void PreviewEyes(float lightWidth, Color light, float heavyWidth, Color heavy)
+    {
+        // Software approximation of the production sprite dimensions and colors, not Unity's FlatLight shader.
+        using(var bmp=new Bitmap(240,110)) using(var g=System.Drawing.Graphics.FromImage(bmp)) {
+            g.Clear(System.Drawing.Color.FromArgb(26,32,42)); g.SmoothingMode=SmoothingMode.AntiAlias;
+            using(var font=new Font("Arial",9)) using(var text=new SolidBrush(System.Drawing.Color.White)) {
+                g.DrawString("Light",font,text,35,8); g.DrawString("Heavy",font,text,150,8);
+            }
+            foreach(var item in new[]{Tuple.Create(60f,lightWidth,light),Tuple.Create(175f,heavyWidth,heavy)}) {
+                var c=item.Item3;
+                using(var brush=new SolidBrush(System.Drawing.Color.FromArgb(204,(int)(c.r*255),(int)(c.g*255),(int)(c.b*255)))) {
+                    float size=item.Item2*3f;
+                    foreach(float dx in new[]{-6f,6f}) g.FillEllipse(brush,item.Item1+dx-size/2,65-size/2,size,size);
+                }
+            }
+            bmp.Save(Path.Combine("artifacts","plague-severity-eyes-preview.png"));
+        }
+    }
+
     private static void PreviewImage(FSprite sprite,string file)
     {
         // Explicit fixture artwork, not a user asset or a Unity GPU screenshot.
@@ -266,6 +297,12 @@ internal static class Program
             Owner=Make<Player>(Room,100,100);
             var type=Plugin.GetType("TheRadiance.PlagueSystem",true);
             system=Activator.CreateInstance(type,Hidden,null,new object[]{new Func<Player,bool>(p=>p==Owner),new Func<Player,double,double>((p,n)=>0),0.25f,1d,5d,120f,null},null);
+        }
+        internal object HostEyes(Creature target) {
+            object host=Hosts[target.abstractCreature]; return host.GetType().GetField("Eyes",Hidden).GetValue(host);
+        }
+        internal void SkillHit(Creature target) {
+            system.GetType().GetMethod("ExplicitSkillHit",Hidden).Invoke(system,new object[]{target,Owner});
         }
         internal void Tick(bool meditation) {
             // Invoke void method directly: null return is success, not missing behavior.

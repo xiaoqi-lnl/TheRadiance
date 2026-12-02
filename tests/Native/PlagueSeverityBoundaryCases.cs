@@ -105,6 +105,41 @@ internal static class PlagueSeverityBoundaryCases
             f.Violence(second, "Light");
             f.SwordHit(second, "Heavy");
         }),
+        ("Heavy lizard movement is boosted per native animation result without changing Light", () => {
+            var f = new Fixture();
+            Lizard lizard = f.Species<Lizard>();
+            f.Call("Infect", lizard, f.Owner.abstractCreature);
+            Near(0.5, f.LizardSpeed(lizard, 0.5f));
+            f.Call("SkillHit", lizard, f.Owner);
+            Near(0.55, f.LizardSpeed(lizard, 0.5f));
+            Near(0.55, f.LizardSpeed(lizard, 0.5f));
+            Near(0, f.LizardSpeed(lizard, 0f));
+        }),
+        ("Heavy big spider receives bounded native runSpeed only during movement", () => {
+            var f = new Fixture();
+            BigSpider spider = f.Species<BigSpider>();
+            spider.runSpeed = 0.5f;
+            f.Call("Infect", spider, f.Owner.abstractCreature);
+            Near(0.5, f.SpiderSpeed(spider));
+            Near(0.5, spider.runSpeed);
+            f.SpiderNativeChange(spider, 0.7f);
+            Near(0.7, spider.runSpeed); // Light must preserve all native changes.
+            spider.runSpeed = 0.5f;
+            f.Call("SkillHit", spider, f.Owner);
+            Near(0.55, f.SpiderSpeed(spider));
+            Near(0.5, spider.runSpeed);
+            Near(0.55, f.SpiderSpeed(spider));
+            Near(0.5, spider.runSpeed);
+            try { f.SpiderSpeed(spider, true); throw new Exception("expected native exception"); }
+            catch (InvalidOperationException) { }
+            Near(0.5, spider.runSpeed);
+            spider.runSpeed = 1f;
+            Near(1, f.SpiderSpeed(spider));
+            spider.runSpeed = 0.5f;
+            f.SpiderRemoveDuringMove(spider);
+            Near(0.5, spider.runSpeed);
+            Near(0.5, f.SpiderSpeed(spider));
+        }),
         ("Light DOT stays native and heavy DOT doubles without duplicate empty rewards", () => {
             var f = new Fixture();
             ProbeCreature target = f.Creature();
@@ -244,6 +279,48 @@ internal static class PlagueSeverityBoundaryCases
                 Equal(expected, Severity(Host(self.abstractCreature)));
             Call("Violence", orig, target, Owner.mainBodyChunk, null, target.mainBodyChunk, null,
                 global::Creature.DamageType.Stab, 10f, 0f);
+        }
+
+        internal T Species<T>() where T : global::Creature
+        {
+            T creature = Program.Bare<T>();
+            AbstractCreature abs = Program.Bare<AbstractCreature>();
+            abs.creatureTemplate = Template(); abs.state = new HealthState(abs); abs.realizedCreature = creature;
+            creature.abstractPhysicalObject = abs; creature.room = Room;
+            SetChunks(creature); AbstractRoom.creatures.Add(abs);
+            return creature;
+        }
+
+        internal float LizardSpeed(Lizard lizard, float native)
+        {
+            On.Lizard.orig_ActAnimation orig = self => native;
+            return (float)Call("LizardActAnimation", orig, lizard);
+        }
+
+        internal void SpiderRemoveDuringMove(BigSpider spider)
+        {
+            On.BigSpider.orig_MoveTowards orig = (self, destination) => {
+                Near(0.55, self.runSpeed);
+                hosts.Remove(self.abstractCreature);
+            };
+            Call("SpiderMoveTowards", orig, spider, Vector2.zero);
+        }
+
+        internal void SpiderNativeChange(BigSpider spider, float speed)
+        {
+            On.BigSpider.orig_MoveTowards orig = (self, destination) => self.runSpeed = speed;
+            Call("SpiderMoveTowards", orig, spider, Vector2.zero);
+        }
+
+        internal float SpiderSpeed(BigSpider spider, bool throws = false)
+        {
+            float observed = -1f;
+            On.BigSpider.orig_MoveTowards orig = (self, destination) => {
+                observed = self.runSpeed;
+                if (throws) throw new InvalidOperationException("native test");
+            };
+            Call("SpiderMoveTowards", orig, spider, Vector2.zero);
+            return observed;
         }
 
         internal ProbeCreature Creature(bool health = true)
