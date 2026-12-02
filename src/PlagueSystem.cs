@@ -113,6 +113,8 @@ internal sealed class PlagueSystem
             Infect(target, owner.abstractCreature);
     }
 
+    internal void BeforeSkillHit(Creature target, Player owner) => SkillHit(target, owner);
+
     private bool Infected(AbstractCreature creature) => creature != null && hosts.ContainsKey(creature);
 
     private bool IsRadiance(AbstractCreature creature) =>
@@ -564,3 +566,4 @@ internal sealed class PlagueSystem
         orig(self);
     }
 }
+

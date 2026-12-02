@@ -1,0 +1,136 @@
+using System;
+namespace TheRadiance;
+
+internal enum SkillIntent { None, FaceLaser, Orb, GroundSpikes, SwordRain }
+internal enum SkillGesture { None, Laser, Orb, GroundSpikes, SwordRain, Consumed }
+
+internal readonly struct SkillInputResult
+{
+    internal SkillIntent Intent { get; }
+    internal float DirectionX { get; }
+    internal float DirectionY { get; }
+    internal bool AllowSword { get; }
+    internal bool BlockMeditation { get; }
+    internal bool GestureActive { get; }
+    internal SkillInputResult(SkillIntent intent, float x, float y, bool sword, bool meditation, bool gesture)
+    { Intent=intent; DirectionX=x; DirectionY=y; AllowSword=sword; BlockMeditation=meditation; GestureActive=gesture; }
+}
+
+/// <summary>Per-player gesture lock and priority arbiter. Feed actual physical key states, not masked InputPackage values.</summary>
+internal sealed class SkillInputState
+{
+    private bool previousL, previousI, previousThrow;
+    private bool suppressThrow;
+    private bool suppressL, suppressI;
+    private SkillGesture gesture;
+    private double heldSeconds;
+    private float lockedX, lockedY;
+    private bool casting;
+
+    internal bool IsCasting => casting;
+    internal SkillGesture Gesture => gesture;
+    internal void SetCasting(bool value) => casting=value;
+
+    // Called from PlayerGraphics.DrawSprites while the world is frozen: observes real releases only; never advances time or emits intents.
+    internal void ObserveFrozen(bool lHeld, bool iHeld, bool throwHeld)
+    {
+        if (!lHeld) { suppressL=false; if (gesture==SkillGesture.Orb) { gesture=SkillGesture.Consumed; heldSeconds=0; } else if (gesture==SkillGesture.Laser) gesture=SkillGesture.None; }
+        if (!iHeld) { suppressI=false; if (gesture==SkillGesture.GroundSpikes || gesture==SkillGesture.SwordRain) gesture=SkillGesture.None; }
+        if (!throwHeld) suppressThrow=false;
+        previousL=lHeld; previousI=iHeld; previousThrow=throwHeld;
+    }
+
+    internal void Cancel()
+    {
+        if (gesture == SkillGesture.Orb) gesture=SkillGesture.Consumed;
+        casting=false;
+        heldSeconds=0;
+        suppressThrow=true;
+        suppressL=true;
+        suppressI=true;
+    }
+
+    internal SkillInputResult Step(bool lHeld, bool iHeld, bool throwHeld,
+        float x, float y, float analogX, float analogY, double dt, bool active,
+        bool lAvailable, bool iAvailable, bool canAct, bool swordCanAct, double orbHoldSeconds)
+    {
+        bool lPressed=lHeld && !previousL, iPressed=iHeld && !previousI;
+        bool lReleased=!lHeld && previousL;
+        bool throwPressed=throwHeld && !previousThrow;
+        if (!lHeld) suppressL=false;
+        if (!iHeld) suppressI=false;
+        if (!throwHeld) suppressThrow=false;
+        previousL=lHeld; previousI=iHeld; previousThrow=throwHeld;
+
+        if (!active || !canAct)
+        {
+            if (gesture == SkillGesture.Orb) gesture=SkillGesture.Consumed;
+            if (gesture != SkillGesture.None) { suppressL |= lHeld; suppressI |= iHeld; suppressThrow |= throwHeld; }
+            heldSeconds=0;
+            return new SkillInputResult(SkillIntent.None,lockedX,lockedY,false,casting||gesture!=SkillGesture.None,gesture!=SkillGesture.None);
+        }
+
+        SkillIntent intent=SkillIntent.None;
+        bool gestureStarted=false;
+        if (casting)
+        {
+            if (lPressed) suppressL=true;
+            if (iPressed) suppressI=true;
+            if (throwPressed) suppressThrow=true;
+        }
+        else if (gesture == SkillGesture.None)
+        {
+            if (iPressed && iAvailable && y != 0)
+            {
+                gesture=y>0 ? SkillGesture.GroundSpikes : SkillGesture.SwordRain;
+                suppressI=true; suppressL |= lPressed; suppressThrow |= throwHeld;
+                intent=y>0 ? SkillIntent.GroundSpikes : SkillIntent.SwordRain;
+                gestureStarted=true;
+            }
+            else if (lPressed && lAvailable)
+            {
+                NormalizeDirection(x,y,analogX,analogY,out lockedX,out lockedY);
+                gesture=lockedX!=0 || lockedY!=0 ? SkillGesture.Laser : SkillGesture.Orb;
+                suppressL=true; suppressThrow |= throwHeld;
+                gestureStarted=true;
+                if (gesture==SkillGesture.Laser) intent=SkillIntent.FaceLaser;
+                else heldSeconds=0;
+            }
+        }
+
+        if (gesture==SkillGesture.Orb)
+        {
+            if (lHeld || lReleased) heldSeconds += dt;
+            if (heldSeconds + 1e-9 >= orbHoldSeconds)
+            { intent=SkillIntent.Orb; gesture=SkillGesture.Consumed; heldSeconds=0; }
+            else if (!lHeld) { gesture=SkillGesture.None; heldSeconds=0; }
+        }
+        if ((gesture==SkillGesture.Laser || gesture==SkillGesture.GroundSpikes || gesture==SkillGesture.SwordRain) && !lHeld && !iHeld)
+            gesture=SkillGesture.None;
+        if (gesture==SkillGesture.Consumed && !lHeld && !iHeld) gesture=SkillGesture.None;
+
+        bool blocked=gestureStarted || gesture!=SkillGesture.None || casting || suppressThrow;
+        bool allowSword=swordCanAct && !blocked && !(throwHeld && suppressThrow);
+        return new SkillInputResult(intent,lockedX,lockedY,allowSword,blocked||casting,gesture!=SkillGesture.None);
+    }
+
+    private static void NormalizeDirection(float x,float y,float ax,float ay,out float dx,out float dy)
+    {
+        // Prefer native processed x/y, falling back to the analog direction already accepted by vanilla.
+        float sx=x, sy=y;
+        if (sx==0 && sy==0 && ax*ax+ay*ay>=0.01f) { sx=ax; sy=ay; }
+        if (sx==0 && sy==0) { dx=dy=0; return; }
+        // Quantize to the nearest of the eight keyboard directions after the game's existing input/deadzone.
+        double angle=Math.Atan2(sy,sx), sector=Math.Round(angle/(Math.PI/4),MidpointRounding.AwayFromZero);
+        dx=(float)Math.Cos(sector*Math.PI/4); dy=(float)Math.Sin(sector*Math.PI/4);
+        if (Math.Abs(dx)<0.00001f) dx=0;
+        if (Math.Abs(dy)<0.00001f) dy=0;
+    }
+}
+
+
+
+
+
+
+
