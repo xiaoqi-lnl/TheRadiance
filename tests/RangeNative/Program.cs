@@ -366,6 +366,34 @@ internal static class Program
                 laserType.GetMethod("Fire",Hidden).Invoke(laser,new object[]{new Vector2(100,100),10f,8f,f.Plague});
                 Equal(0,((RangeCreature)outside).AcceptedHits); Equal(1,((RangeCreature)inside).AcceptedHits);
             }),
+            ("Production face laser triples warning and fired visuals, follows head after one hit, and freezes in pause", () => {
+                var f=new Fixture(); f.InstallSwordCallbacks();
+                var target=Creature(f.Room,180,100); f.Room.abstractRoom.creatures.Add(target.abstractCreature);
+                var laserType=Plugin.GetType("TheRadiance.FaceLaser",true);
+                var laser=(CosmeticSprite)Activator.CreateInstance(laserType,Hidden,null,new object[]{f.Owner,1,0},null);
+                Set(laser,"room",f.Room); var view=View(laser,f.Room);
+                laser.DrawSprites(view.Item1,view.Item2,1,Vector2.zero);
+                Near(144,view.Item1.sprites[0].scaleX*16f);
+                laserType.GetMethod("Fire",Hidden).Invoke(laser,new object[]{new Vector2(100,100),10f,8f,f.Plague});
+                laser.DrawSprites(view.Item1,view.Item2,1,Vector2.zero);
+                Near(1500,view.Item1.sprites[0].scaleX*16f);
+                Near(1600,NativeSpriteEndpoint(view.Item1.sprites[0]).x); Near(100,NativeSpriteEndpoint(view.Item1.sprites[0]).y);
+                Equal(1,((RangeCreature)target).AcceptedHits);
+                var originField=laserType.GetField("origin",Hidden); Vector2 initialOrigin=(Vector2)originField.GetValue(laser);
+                var elapsedField=laserType.GetField("elapsed",Hidden); float elapsedBefore=(float)elapsedField.GetValue(laser);
+                laserType.GetMethod("AdvanceVisual",Hidden).Invoke(laser,new object[]{0.025f,false,new Vector2(200,140)});
+                Vector2 pausedOrigin=(Vector2)originField.GetValue(laser);
+                Near(initialOrigin.x,pausedOrigin.x); Near(initialOrigin.y,pausedOrigin.y); Near(elapsedBefore,(float)elapsedField.GetValue(laser));
+                laser.DrawSprites(view.Item1,view.Item2,1,Vector2.zero);
+                Near(850,view.Item1.sprites[0].x); Near(100,view.Item1.sprites[0].y);
+                laserType.GetMethod("AdvanceVisual",Hidden).Invoke(laser,new object[]{0.025f,true,new Vector2(200,140)});
+                laser.DrawSprites(view.Item1,view.Item2,1,Vector2.zero);
+                Near(950,view.Item1.sprites[0].x); Near(140,view.Item1.sprites[0].y);
+                Vector2 movedEnd=NativeSpriteEndpoint(view.Item1.sprites[0]);
+                Near(1700,movedEnd.x); Near(140,movedEnd.y);
+                Near(0.025,(float)elapsedField.GetValue(laser));
+                Equal(1,((RangeCreature)target).AcceptedHits); // moving the rendered beam never re-hits.
+            }),
             ("Production Blunt beam runs native Creature.Violence and applies base plus type resistance", () => {
                 var f=new Fixture(); f.InstallSwordCallbacks();
                 var resistant=NativeCreature(f.Room,180,100); SetResistance(resistant,2f,5f,2f);
@@ -684,7 +712,9 @@ internal static class Program
           float nativeAngle=-diagonalView.Item1.sprites[0].rotation*Mathf.Deg2Rad;
           True(Mathf.Cos(nativeAngle)>0 && Mathf.Sin(nativeAngle)>0,"diagonal sprite endpoint must follow the +45-degree hit ray");
         Directory.CreateDirectory("artifacts");
-        using(var bmp=new Bitmap(1480,620)) using(var g=System.Drawing.Graphics.FromImage(bmp)) {
+        // Render the production lease, advance it through the production visual
+        // update, then draw that same lease again at its moved head origin.
+        using(var bmp=new Bitmap(1480,760)) using(var g=System.Drawing.Graphics.FromImage(bmp)) {
             g.SmoothingMode=SmoothingMode.AntiAlias; g.Clear(System.Drawing.Color.FromArgb(23,29,39));
             using(var title=new Font("Segoe UI",18,FontStyle.Bold)) using(var label=new Font("Segoe UI",11,FontStyle.Regular))
             using(var goldText=new SolidBrush(System.Drawing.Color.FromArgb(255,246,203,105)))
@@ -697,25 +727,40 @@ internal static class Program
             using(var white=new Pen(System.Drawing.Color.FromArgb(255,255,249,220),2)) {
                 g.DrawString("FACE LASER · PRODUCTION FUTILE SPRITES",title,goldText,30,20);
                 g.DrawString("Warning · eight locked directions",label,dimText,30,62);
-                g.DrawString("Flash · same-room ray, through terrain and multiple targets",label,dimText,770,62);
-                g.DrawRectangle(border,20,88,700,500); g.DrawRectangle(border,750,88,710,500);
-                float cx=370,cy=360,zoom=2.35f;
+                g.DrawString("Flash · 3× reach · production origin follows the head",label,dimText,770,62);
+                g.DrawRectangle(border,20,88,700,620); g.DrawRectangle(border,750,88,710,620);
+                float cx=370,cy=390,zoom=2.0f;
                 foreach(var view in warning) DrawLaserSprites(g,view.Item1,warning[0].Item2,100,100,cx,cy,zoom);
                 g.FillEllipse(playerBrush,cx-10,cy-12,20,24); g.FillEllipse(System.Drawing.Brushes.Black,cx+2,cy-7,3,3);
                 g.DrawString("head origin",label,dimText,cx-38,cy+20);
-                  float ox=810,oy=360,scale=1.08f;
-                g.DrawRectangle(border,ox,oy-170,600*scale,340);
-                g.FillRectangle(wallBrush,ox+(150-100)*scale,oy-155,16,310);
-                g.DrawString("WALL",label,dimText,ox+(139-100)*scale,oy-180);
-                g.FillEllipse(playerBrush,ox-10,oy-12,20,24);
-                g.FillEllipse(targetBrush,ox+(180-100)*scale-7,oy-7,14,14);
-                g.FillEllipse(targetBrush,ox+(320-100)*scale-7,oy-7,14,14);
-                g.DrawString("targets",label,dimText,ox+(180-100)*scale-24,oy+20);
+                float scale=0.40f, ox=820, oy=245;
+                g.DrawString("BEFORE MOVE",label,dimText,ox,oy-92);
+                g.DrawRectangle(border,ox,oy-60,600*scale,120);
+                g.FillRectangle(wallBrush,ox+(150-100)*scale,oy-55,10,110);
+                g.FillEllipse(playerBrush,ox-8,oy-10,16,20);
+                g.FillEllipse(targetBrush,ox+(180-100)*scale-5,oy-5,10,10);
+                g.FillEllipse(targetBrush,ox+(320-100)*scale-5,oy-5,10,10);
                 DrawLaserSprites(g,beamView.Item1,beamView.Item2,100,100,ox,oy,scale);
-                g.DrawString("Wall does not stop beam",label,goldText,ox+20,oy+190);
+                type.GetMethod("AdvanceVisual",Hidden).Invoke(beam,new object[]{0.04f,true,new Vector2(200,140)});
+                beam.DrawSprites(beamView.Item1,beamView.Item2,1,Vector2.zero);
+                g.DrawString("AFTER HEAD MOVES · SAME LOCKED DIRECTION",label,dimText,ox,oy+105);
+                float movedY=540;
+                g.DrawRectangle(border,ox,movedY-60,600*scale,120);
+                g.FillRectangle(wallBrush,ox+(150-100)*scale,movedY-55,10,110);
+                g.FillEllipse(playerBrush,ox+40-8,movedY-16-10,16,20);
+                g.FillEllipse(targetBrush,ox+(180-100)*scale-5,movedY-5,10,10);
+                g.FillEllipse(targetBrush,ox+(320-100)*scale-5,movedY-5,10,10);
+                DrawLaserSprites(g,beamView.Item1,beamView.Item2,100,100,ox,movedY,scale);
+                g.DrawString("Walls do not stop the hit ray; only its initial fire hits targets.",label,goldText,ox,655);
             }
             bmp.Save(Path.Combine("artifacts","face-laser-native-preview.png"));
         }
+    }
+    private static Vector2 NativeSpriteEndpoint(FSprite sprite)
+    {
+        float angle=-sprite.rotation*Mathf.Deg2Rad;
+        float halfLength=8f*sprite.scaleX;
+        return new Vector2(sprite.x+Mathf.Cos(angle)*halfLength,sprite.y+Mathf.Sin(angle)*halfLength);
     }
     private static void DrawLaserSprites(System.Drawing.Graphics g,RoomCamera.SpriteLeaser lease,RoomCamera camera,
         float originX,float originY,float panelX,float panelY,float zoom)

@@ -1,7 +1,7 @@
 {
   "id": "local.theradiance",
   "name": "The Radiance - Faith Prototype",
-  "version": "0.6.1",
+  "version": "0.6.2",
   "authors": "Local project",
   "description": "Faith, flight, soft feather tails, a directional face laser, terrain-piercing plague and custom rotating infection rings.",
   "requirements": ["slime-cubed.slugbase"],
