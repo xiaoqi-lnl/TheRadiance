@@ -18,7 +18,8 @@ foreach ($path in $paths) { if (!(Test-Path -LiteralPath $path -PathType Leaf)) 
 $metadata = Get-Content -LiteralPath $metadataPath -Raw | ConvertFrom-Json
 if ($metadata.version -ne '0.6.4') { throw "modinfo version must be 0.6.4; found '$($metadata.version)'" }
 $assemblyVersion = [Reflection.AssemblyName]::GetAssemblyName($dllPath).Version.ToString()
-if ($assemblyVersion -notmatch '^0\.6\.3(?:\.0)?$') { throw "DLL assembly version '$assemblyVersion' does not match modinfo 0.6.4" }
+$expectedAssemblyVersion = [Version]::Parse("$($metadata.version).0")
+if ([Version]$assemblyVersion -ne $expectedAssemblyVersion) { throw "DLL assembly version '$assemblyVersion' does not match modinfo $($metadata.version)" }
 $skinDir = Join-Path $mod 'dressmyslugcat\radiance'
 $skinManifest = @('arm.png','arm.txt','body.png','body.txt','extras.png','extras.txt','face.png','face.txt','head.png','head.txt','hips.png','hips.txt','legs.png','legs.txt','pixel.png','pixel.txt','tail.png','tail.txt','metadata.json')
 $skinFiles = @(Get-ChildItem -LiteralPath $skinDir -File)

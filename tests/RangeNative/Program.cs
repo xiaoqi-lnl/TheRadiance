@@ -865,7 +865,14 @@ internal static class Program
         object secondRepeat=RepeatStep(.025,true);True(secondRepeat.GetType().GetProperty("Intent",Hidden).GetValue(secondRepeat).ToString()=="Orb");
         begin.Invoke(plugin,new object[]{f.Owner,repeatFaith,repeatState,secondRepeat});resolve.Invoke(plugin,new object[]{f.Owner,repeatFaith,repeatState});
         Near(6,(double)faithType.GetProperty("Remaining",Hidden).GetValue(repeatFaith));Near(1.5,(double)stateType.GetField("OrbCooldown",Hidden).GetValue(repeatState));
-        int orbCount=0;foreach(object item in objectList)if(item.GetType().Name=="HomingOrb")orbCount++;Equal(3,orbCount);
+        int orbCount=0;foreach(object item in objectList)if(item.GetType().Name=="HomingOrb")orbCount++;Equal(3,orbCount);          object chargingState=Activator.CreateInstance(stateType,true),chargingFaith=Activator.CreateInstance(faithType,Hidden,null,new object[]{18d,0d},null);
+          object chargingInput=stateType.GetField("Input",Hidden).GetValue(chargingState);MethodInfo chargingStep=chargingInput.GetType().GetMethod("Step",Hidden);
+          object ChargeStep(bool l,bool i,float vertical,double dt)=>chargingStep.Invoke(chargingInput,new object[]{l,i,false,0f,vertical,0f,0f,dt,true,true,true,true,true,.35d,true,true,true,true,true,false,true});
+          True(IntentOf(ChargeStep(true,false,0,.1))=="None");True(IntentOf(ChargeStep(true,true,1,.025))=="None","fresh I must not interrupt initial Orb charge");
+          object chargedOrb=ChargeStep(true,true,1,.225);True(IntentOf(chargedOrb)=="Orb","held I must not cancel the actual Plugin Orb launch");
+          begin.Invoke(plugin,new object[]{f.Owner,chargingFaith,chargingState,chargedOrb});resolve.Invoke(plugin,new object[]{f.Owner,chargingFaith,chargingState});Near(12,(double)faithType.GetProperty("Remaining",Hidden).GetValue(chargingFaith));
+          True(IntentOf(ChargeStep(true,true,1,.025))=="None","I held through launch cannot queue a spike");ChargeStep(true,false,0,.025);
+          True(IntentOf(ChargeStep(true,true,1,.025))=="GroundSpikes","a fresh I press after successful launch may interrupt Orb repeat");
     }
 
     private static void SkillArtworkNative()

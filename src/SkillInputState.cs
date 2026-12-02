@@ -80,7 +80,7 @@ internal sealed class SkillInputState
         // A completed/rejected one-shot gesture owns only its own physical key.
         // A fresh edge on the other skill key can take over immediately; the
         // still-held key cannot repeat because its previous edge remains latched.
-        if(gesture==SkillGesture.Orb && iPressed && !casting && iAvailable && y!=0 && (y>0?spikesAvailable:rainAvailable))
+        if(gesture==SkillGesture.Orb && orbPrimed && iPressed && !casting && iAvailable && y!=0 && (y>0?spikesAvailable:rainAvailable))
         { gesture=SkillGesture.None; heldSeconds=0; orbPrimed=false; }
         if(!casting&&gesture!=SkillGesture.None&&gesture!=SkillGesture.Orb&&(lPressed||iPressed))
         {gesture=SkillGesture.None;heldSeconds=0;}
