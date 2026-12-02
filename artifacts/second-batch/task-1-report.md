@@ -31,14 +31,15 @@ Projects were restored using repository-local short cache `p` to avoid Windows M
 - `dotnet build src/Radiance.csproj -c Release --no-restore -p:RainWorldDir='D:\SteamLibrary\steamapps\common\Rain World'` — 0 warnings, 0 errors.
 - `dotnet build tests/Native/PlagueNativeTests.csproj -c Release --no-restore -p:RainWorldDir='D:\SteamLibrary\steamapps\common\Rain World'` — 0 warnings, 0 errors.
 - `dotnet run --project tests/FaithTests.csproj -c Release --no-restore` — 102/102 passed.
-- `$env:COMPlus_JitMinOpts='1'; .\tests\RunPlagueNativeTests.ps1` — 27/27 passed.
-- `.	estsVerifyPlagueIntegration.ps1` and `.	estsVerifyFeatherIntegration.ps1` — passed.
+- `$env:COMPlus_JitMinOpts='1'; .\tests\RunPlagueNativeTests.ps1` — 29/29 passed.
+- `./tests/VerifyPlagueIntegration.ps1` and `./tests/VerifyFeatherIntegration.ps1` — passed.
 - `git diff --check` — passed.
 
 ## Remaining validation
 
 No Rain World process was launched and no installed saves/configuration were changed. Live shelter close, cycle reload, death persistence, actual Unity serializer output, and menu animation remain unverified because the native serializer requires Unity's ECall runtime.
 
-## Review round 1 corrections and latest user rule
+## Review round 1 and round 2 corrections; latest user rule
 
 The three review findings are addressed in this candidate: repeated post-handler saves are idempotent and bounded; malnourished legacy callbacks preserve the on-disk rank despite native death routing; and death map/ladder consume native pre-death karma rather than a pre-settled field. The latest user rule is implemented at both shelter close and `RainWorldGame.Win`: malnourishment blocks sleep at any faith, and faith below 60 blocks sleep at normal and forced/starvation paths.
+Round 2 fix commit `68c9b76eea5306b497a1d960c20a1baca09abf1c` (base `97601dc05f8cd8c499ae233b86496e41cd6682f6`): `StoryGameSession` post-orig normalization keys from its own Radiance `SaveState`, not `game.session`, which native assigns only after the constructor hook returns. The regression keeps `game.session` null during the constructor and an internal `saveAsDeath=true, saveAsQuit=true` serializer call, assigns the new session only after hook return, then verifies the next-cycle death decrements from normalized karma. A weak ownership marker registered by the Radiance `SaveState` serializer and constructor now applies bounded Radiance output after terminal context expires; it does not infer ownership from karma and leaves other slugcats native. Orig stubs use the exact unbounded native `karma - 1` formula. These new actual-handler cases initially failed (ctor observed old rank; floor serialized -1), then passed in the final 29/29 run.
