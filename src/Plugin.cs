@@ -65,6 +65,7 @@ public sealed class Plugin : BaseUnityPlugin
         plague = new PlagueSystem(IsRadiance, RecoverFaith, plagueDamage.Value, plagueFaith.Value,
             plagueDeathFaith.Value, plagueBurstRadius.Value, message => Logger.LogInfo(message));
         plague.Attach();
+        DivineProgression.Attach();
         var featherEnabled = Config.Bind("FeatherTail", "Enabled", true, "Render custom tail feathers when artwork is installed. Tail physics are unchanged.");
         var featherScale = Config.Bind("FeatherTail", "Scale", 1f,
             new ConfigDescription("Feather length multiplier.", new AcceptableValueRange<float>(0.25f, 3f)));
@@ -105,6 +106,7 @@ public sealed class Plugin : BaseUnityPlugin
     {
         featherTail?.Detach();
         plague?.Detach();
+        DivineProgression.Detach();
         On.Player.Jump -= PlayerJump;
         On.Creature.Violence -= CreatureViolence;
         On.Player.CanIPickThisUp -= CanPickUp;

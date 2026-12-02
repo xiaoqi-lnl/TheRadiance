@@ -145,6 +145,7 @@ var cases = new (string, Action)[] {
         if (Math.Abs(positionY-579.6198)>0.001)
             throw new Exception($"expected deltaY 579.6198, got {positionY}");
     }),
+
     ("Default flying sword damage is ten", () => NearFloat(10,SwordAttackState.DefaultDamage)),
     ("Plague faith recovery adds without meditation", () => { var f=new FaithState(50,0.8); Near(5,f.Recover(5)); Near(55,f.Remaining); False(f.IsMeditating); }),
     ("Plague faith recovery respects maximum and reports actual gain", () => { var f=new FaithState(99,0.8); Near(1,f.Recover(5)); Near(100,f.Remaining); Near(0,f.Recover(5)); }),
@@ -169,6 +170,7 @@ var cases = new (string, Action)[] {
     ("Tail endpoints are clamped safely", () => {var points=new[]{new TailPoint(2,3),new TailPoint(6,3)};Near(2,FeatherLayout.Sample(points,-1,out _).X);Near(6,FeatherLayout.Sample(points,2,out _).X);}),
     ("Collapsed tail path has a finite usable fallback", () => {var p=FeatherLayout.Sample(new[]{new TailPoint(4,5),new TailPoint(4,5)},0.4,out var t);Near(4,p.X);Near(5,p.Y);Near(1,t.X);Near(0,t.Y);}),
 };
+cases = cases.Concat(ProgressionCases.Cases).ToArray();
 int failed = 0;
 foreach (var (name, test) in cases) { try { test(); Console.WriteLine("PASS " + name); } catch (Exception e) { failed++; Console.WriteLine("FAIL " + name + ": " + e.Message); } }
 Console.WriteLine($"{cases.Length-failed}/{cases.Length} passed");

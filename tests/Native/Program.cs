@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using System.Reflection;
+using System.Linq;
 using System.Runtime.Serialization;
 using UnityEngine;
 
@@ -131,6 +132,21 @@ internal static class Program
                 Same(f.Owner.abstractCreature, f.Attacker.killTag);
             })
         };
+        cases = cases.Concat(new (string Name, Action Test)[] {
+            ("Progression API is real and returns false for a missing player", () => {
+                var type = typeof(TheRadiance.Plugin).Assembly.GetType("TheRadiance.DivineProgression", true);
+                var flags = BindingFlags.Static | BindingFlags.NonPublic;
+                var method = type.GetMethod("TryGetTier", flags);
+                if (method == null || method.ReturnType != typeof(bool)) throw new Exception("TryGetTier(Player,out int) is missing");
+                var parameters = method.GetParameters();
+                if (parameters.Length != 2 || parameters[0].ParameterType != typeof(Player) || !parameters[1].IsOut || parameters[1].ParameterType != typeof(int).MakeByRefType())
+                    throw new Exception("TryGetTier signature is not Player,out int");
+                object[] args = { null, 0 };
+                if ((bool)method.Invoke(null, args)) throw new Exception("null player received a fabricated tier");
+                Equal(0, (int)args[1]);
+            })
+        }).ToArray();
+        cases = cases.Concat(ProgressionBoundaryCases.Cases).ToArray();
         int total = 0, failed = 0;
         foreach (var test in cases) {
             if (args.Length > 0 && test.Name.IndexOf(args[0], StringComparison.OrdinalIgnoreCase) < 0) continue;
