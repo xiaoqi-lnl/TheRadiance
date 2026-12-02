@@ -11,7 +11,7 @@ using UnityEngine;
 
 namespace TheRadiance;
 
-[BepInPlugin(ModId, "The Radiance", "0.6.3")]
+[BepInPlugin(ModId, "The Radiance", "0.6.4")]
 [BepInDependency("slime-cubed.slugbase")]
 [BepInDependency("dressmyslugcat", BepInDependency.DependencyFlags.SoftDependency)]
 public sealed class Plugin : BaseUnityPlugin
@@ -50,8 +50,10 @@ public sealed class Plugin : BaseUnityPlugin
     private readonly HashSet<FaceLaser> activeFaceLasers = new();
     private ConfigEntry<KeyCode> groundSkillsKey;
     private ConfigEntry<double> orbHoldSeconds, orbCost, orbCooldown, orbLifetime, spikesCost, spikesCooldown, spikesTelegraph, rainCost, rainCooldown, rainTelegraph, rainTravel;
-    private ConfigEntry<float> orbDamage, orbRadius, orbSpeed, spikesDamage, spikeHeight, spikeSpacing, rainDamage, rainWidth;
-    private ConfigEntry<int> maxSpikeAnchors, spikeActiveTicks, rainLanes;
+    private ConfigEntry<float> orbDamage, orbRadius, orbSpeed, spikesDamage, spikeHeight, spikeSpacing, rainDamage, rainWidth, rainLaneSpacing;
+    private ConfigEntry<int> maxSpikeAnchors, spikeActiveTicks, rainLanes, maxRainLanes;
+    private ConfigEntry<string> orbImagePath, spikeImagePath, rainImagePath;
+    private SkillArtwork skillArtwork;
     private readonly Dictionary<AbstractCreature, SkillPlayerState> skillStates = new();
     private readonly List<UpdatableAndDeletable> skillObjects = new();
     private bool dmsMainMenuHooked;
@@ -92,7 +94,7 @@ public sealed class Plugin : BaseUnityPlugin
         faceLaserFlash = Config.Bind("FaceLaser", "FlashSeconds", 0.15d,
             new ConfigDescription("Visible beam time; damage is applied only once when it appears.", new AcceptableValueRange<double>(0, 2)));
         groundSkillsKey = Config.Bind("GroundSkills", "Key", KeyCode.I, "Up+I launches floor spikes; down+I launches sword rain.");
-        orbHoldSeconds = Config.Bind("HomingOrb", "HoldSeconds", .35d, new ConfigDescription("Hold L without a direction this long to launch one homing orb.", new AcceptableValueRange<double>(.05, 2)));
+        orbHoldSeconds = Config.Bind("HomingOrb", "HoldSeconds", .35d, new ConfigDescription("Hold L without a direction this long to launch the first homing orb; continue holding to repeat on cooldown.", new AcceptableValueRange<double>(.05, 2)));
         orbCost = Config.Bind("HomingOrb", "FaithCost", 6d, new ConfigDescription("Spent when a targetable orb launches.", new AcceptableValueRange<double>(0,100)));
         orbDamage = Config.Bind("HomingOrb", "Damage", 10f, new ConfigDescription("Native explosion damage.", new AcceptableValueRange<float>(0,100)));
         orbCooldown = Config.Bind("HomingOrb", "CooldownSeconds", 1.5d, new ConfigDescription("Active simulation cooldown after launch.", new AcceptableValueRange<double>(0,10)));
@@ -103,17 +105,23 @@ public sealed class Plugin : BaseUnityPlugin
         spikesDamage = Config.Bind("GroundSpikes", "Damage", 10f, new ConfigDescription("Native stab damage per creature.", new AcceptableValueRange<float>(0,100)));
         spikesTelegraph = Config.Bind("GroundSpikes", "TelegraphSeconds", .3d, new ConfigDescription("Active-time warning before spikes rise.", new AcceptableValueRange<double>(0,3)));
         spikesCooldown = Config.Bind("GroundSpikes", "CooldownSeconds", 2d, new ConfigDescription("Active simulation cooldown after emergence.", new AcceptableValueRange<double>(0,10)));
-        maxSpikeAnchors = Config.Bind("GroundSpikes", "MaxAnchors", 24, new ConfigDescription("Room-wide cap on spike anchors.", new AcceptableValueRange<int>(1,64)));
-        spikeSpacing = Config.Bind("GroundSpikes", "MinSpacing", 40f, new ConfigDescription("Minimum distance between anchors.", new AcceptableValueRange<float>(10,200)));
+        maxSpikeAnchors = Config.Bind("GroundSpikes", "MaxAnchors", 256, new ConfigDescription("Room-wide cap on spike anchors.", new AcceptableValueRange<int>(1,256)));
+        spikeSpacing = Config.Bind("GroundSpikes", "MinSpacing", 20f, new ConfigDescription("Minimum distance between anchors in pixels.", new AcceptableValueRange<float>(10,200)));
         spikeHeight = Config.Bind("GroundSpikes", "Height", 100f, new ConfigDescription("Spike rise height, clipped by solid ceilings.", new AcceptableValueRange<float>(10,400)));
         spikeActiveTicks = Config.Bind("GroundSpikes", "ActiveTicks", 8, new ConfigDescription("Rise/damage lifetime in 40Hz ticks.", new AcceptableValueRange<int>(1,40)));
         rainCost = Config.Bind("SwordRain", "FaithCost", 10d, new ConfigDescription("Spent when sword rain begins.", new AcceptableValueRange<double>(0,100)));
         rainDamage = Config.Bind("SwordRain", "Damage", 10f, new ConfigDescription("Native stab damage per creature.", new AcceptableValueRange<float>(0,100)));
         rainTelegraph = Config.Bind("SwordRain", "TelegraphSeconds", .4d, new ConfigDescription("Active-time warning before rain starts.", new AcceptableValueRange<double>(0,3)));
         rainCooldown = Config.Bind("SwordRain", "CooldownSeconds", 3d, new ConfigDescription("Active simulation cooldown after rain begins.", new AcceptableValueRange<double>(0,10)));
-        rainLanes = Config.Bind("SwordRain", "Lanes", 20, new ConfigDescription("Number of evenly spaced room-width lanes.", new AcceptableValueRange<int>(1,80)));
+        rainLanes = Config.Bind("SwordRain", "Lanes", 20, new ConfigDescription("Manual lane count used only when LaneSpacing is 0.", new AcceptableValueRange<int>(1,256)));
+        rainLaneSpacing = Config.Bind("SwordRain", "LaneSpacing", 20f, new ConfigDescription("Room-relative lane spacing in pixels; 0 uses the manual Lanes count.", new AcceptableValueRange<float>(0,200)));
+        maxRainLanes = Config.Bind("SwordRain", "MaxLanes", 256, new ConfigDescription("Maximum number of evenly spaced rain lanes in one room.", new AcceptableValueRange<int>(1,256)));
         rainWidth = Config.Bind("SwordRain", "LaneWidth", 8f, new ConfigDescription("Visual and hit lane width in pixels.", new AcceptableValueRange<float>(1,32)));
         rainTravel = Config.Bind("SwordRain", "TravelSeconds", .6d, new ConfigDescription("Top-to-bottom active travel time.", new AcceptableValueRange<double>(.1,5)));
+        orbImagePath=Config.Bind("SkillArtwork","OrbImage",SkillArtwork.DefaultOrbImage,"Optional PNG path relative to the mod folder; leave empty or missing to use the procedural orb.");
+        spikeImagePath=Config.Bind("SkillArtwork","SpikeImage",SkillArtwork.DefaultSpikeImage,"Optional PNG path relative to the mod folder; tip points up, root at bottom center.");
+        rainImagePath=Config.Bind("SkillArtwork","RainSwordImage",SkillArtwork.DefaultRainImage,"Optional PNG path relative to the mod folder; tip points down, handle at top.");
+        skillArtwork=new SkillArtwork(orbImagePath.Value,spikeImagePath.Value,rainImagePath.Value,message=>Logger.LogWarning(message));
         var plagueDamage = Config.Bind("Plague", "DamagePerSecond", 0.25f,
             new ConfigDescription("Base infection damage each simulated second; native resistances still apply.", new AcceptableValueRange<float>(0, 10)));
         var plagueFaith = Config.Bind("Plague", "FaithPerDamageTick", 1d,
@@ -345,12 +353,14 @@ public sealed class Plugin : BaseUnityPlugin
         bool orbAvailable=!newL||directional||CanBeginSkillAtPress(SkillIntent.Orb,self,faith,skills,laserState,canAttack);
         bool spikesAvailable=!newI||self.input[0].y<=0||CanBeginSkillAtPress(SkillIntent.GroundSpikes,self,faith,skills,laserState,canAttack);
         bool rainAvailable=!newI||self.input[0].y>=0||CanBeginSkillAtPress(SkillIntent.SwordRain,self,faith,skills,laserState,canAttack);
+        bool orbRepeatReady=skills.Input.Gesture==SkillGesture.Orb&&physicalL&&skills.OrbCooldown<=0;
+        bool orbRepeatAvailable=!orbRepeatReady||CanBeginSkillAtPress(SkillIntent.Orb,self,faith,skills,laserState,canAttack);
         skills.Input.SetCasting(castBusy || skills.Cast!=SkillIntent.None || laserState.IsActive);
         SkillInputResult input=simulationFrozen
             ? new SkillInputResult(SkillIntent.None,0,0,false,true,skills.Input.Gesture!=SkillGesture.None)
             : skills.Input.Step(physicalL,physicalI,physicalThrow,self.input[0].x,self.input[0].y,
                 self.input[0].analogueDir.x,self.input[0].analogueDir.y,SimulationStep,attackActive,!lConflict,!iConflict,
-                canAttack,canAttack,orbHoldSeconds.Value,throwReleaseObserved,laserAvailable,orbAvailable,spikesAvailable,rainAvailable);
+                canAttack,canAttack,orbHoldSeconds.Value,throwReleaseObserved,laserAvailable,orbAvailable,spikesAvailable,rainAvailable,orbRepeatReady,orbRepeatAvailable);
         if(simulationFrozen)skills.Input.ObserveFrozen(physicalL,physicalI,physicalThrow,throwReleaseObserved);
         FaceLaserAction laserAction=FaceLaserAction.None;
         if (input.Intent == SkillIntent.FaceLaser)
@@ -475,11 +485,11 @@ public sealed class Plugin : BaseUnityPlugin
             case SkillIntent.SwordRain:cost=rainCost.Value;cooldown=rainCooldown.Value;warning=rainTelegraph.Value;break;
             default:return;
         }
-        if(skills.Cooldown(intent)>0 || faith.Remaining<=0 || faith.Remaining+1e-9<cost){Logger?.LogInfo($"{intent} rejected; gesture consumed.");return;}
-        if(intent==SkillIntent.Orb && NearestSkillTarget(player,player.mainBodyChunk.pos)==null){Logger?.LogInfo("HomingOrb rejected: no eligible target.");return;}
+        if(skills.Cooldown(intent)>0 || faith.Remaining<=0 || faith.Remaining+1e-9<cost){if(intent==SkillIntent.Orb)skills.Input.StopOrbStream();Logger?.LogInfo($"{intent} rejected; gesture consumed.");return;}
+        if(intent==SkillIntent.Orb && NearestSkillTarget(player,player.mainBodyChunk.pos)==null){skills.Input.StopOrbStream();Logger?.LogInfo("HomingOrb rejected: no eligible target.");return;}
         if(intent==SkillIntent.GroundSpikes && !GroundSpikesEffect.HasAnchors(player.room,maxSpikeAnchors.Value,spikeSpacing.Value)){Logger?.LogInfo("GroundSpikes rejected: no anchors.");return;}
         skills.Cast=intent;skills.CastRemaining=warning;skills.CastRoom=player.room;skills.Input.SetCasting(true);
-        if(warning>0){skills.Warning=new SkillWarning(player,intent,maxSpikeAnchors.Value,spikeSpacing.Value,rainLanes.Value);player.room.AddObject(skills.Warning);skillObjects.Add(skills.Warning);}
+        if(warning>0){int warningLanes=intent==SkillIntent.SwordRain?RainLaneCount(player.room):1;skills.Warning=new SkillWarning(player,intent,maxSpikeAnchors.Value,spikeSpacing.Value,warningLanes);player.room.AddObject(skills.Warning);skillObjects.Add(skills.Warning);}
         if(warning<=0)ResolveSkill(player,faith,skills);
     }
 
@@ -489,23 +499,25 @@ public sealed class Plugin : BaseUnityPlugin
         if(player.dead||player.room==null||player.room!=skills.CastRoom||!player.Consious||player.inShortcut||player.enteringShortCut.HasValue||player.grabbedBy.Count>0||faith.Remaining<=0)
         {skills.ClearCast();skills.Input.Cancel();return;}
         Creature orbTarget=intent==SkillIntent.Orb?NearestSkillTarget(player,player.mainBodyChunk.pos):null;
-        if(intent==SkillIntent.Orb && orbTarget==null){skills.ClearCast();return;}
+        if(intent==SkillIntent.Orb && orbTarget==null){skills.ClearCast();skills.Input.StopOrbStream();return;}
         if(intent==SkillIntent.GroundSpikes && !GroundSpikesEffect.HasAnchors(player.room,maxSpikeAnchors.Value,spikeSpacing.Value)){skills.ClearCast();return;}
         double cost=intent switch{SkillIntent.Orb=>orbCost.Value,SkillIntent.GroundSpikes=>spikesCost.Value,SkillIntent.SwordRain=>rainCost.Value,_=>double.MaxValue};
-        if(skills.Cooldown(intent)>0 || faith.Remaining<=0 || faith.Remaining+1e-9<cost){skills.ClearCast();return;}
+        if(skills.Cooldown(intent)>0 || faith.Remaining<=0 || faith.Remaining+1e-9<cost){skills.ClearCast();if(intent==SkillIntent.Orb)skills.Input.StopOrbStream();return;}
         UpdatableAndDeletable effect;
         switch(intent)
         {
-            case SkillIntent.Orb:effect=new HomingOrb(player,orbTarget,orbDamage.Value,orbRadius.Value,orbSpeed.Value,orbLifetime.Value,plague,item=>skillObjects.Add(item));skills.SetCooldown(intent,orbCooldown.Value);break;
-            case SkillIntent.GroundSpikes:effect=new GroundSpikesEffect(player,spikesDamage.Value,maxSpikeAnchors.Value,spikeSpacing.Value,spikeHeight.Value,spikeActiveTicks.Value,plague);if(!((GroundSpikesEffect)effect).HasAnyAnchor){skills.ClearCast();return;}break;
-            case SkillIntent.SwordRain:effect=new SwordRainEffect(player,rainDamage.Value,rainLanes.Value,rainWidth.Value,rainTravel.Value,plague);break;
+            case SkillIntent.Orb:effect=new HomingOrb(player,orbTarget,orbDamage.Value,orbRadius.Value,orbSpeed.Value,orbLifetime.Value,plague,item=>skillObjects.Add(item),skillArtwork?.Orb());break;
+            case SkillIntent.GroundSpikes:effect=new GroundSpikesEffect(player,spikesDamage.Value,maxSpikeAnchors.Value,spikeSpacing.Value,spikeHeight.Value,spikeActiveTicks.Value,plague,skillArtwork?.Spike());if(!((GroundSpikesEffect)effect).HasAnyAnchor){skills.ClearCast();return;}break;
+            case SkillIntent.SwordRain:effect=new SwordRainEffect(player,rainDamage.Value,RainLaneCount(player.room),rainWidth.Value,rainTravel.Value,plague,skillArtwork?.RainSword());break;
             default:skills.ClearCast();return;
         }
-        if(!faith.TrySpend(cost)){skills.ClearCast();return;}
+        if(!faith.TrySpend(cost)){skills.ClearCast();if(intent==SkillIntent.Orb)skills.Input.StopOrbStream();return;}
         player.room.AddObject(effect);skillObjects.Add(effect);
         skills.SetCooldown(intent,intent==SkillIntent.Orb?orbCooldown.Value:intent==SkillIntent.GroundSpikes?spikesCooldown.Value:rainCooldown.Value);
         skills.ClearCast();if(faith.Remaining<=0)player.Die();
     }
+
+    private int RainLaneCount(Room room)=>SwordRainEffect.LaneCountForRoom(room,rainLaneSpacing.Value,maxRainLanes.Value,rainLanes.Value);
 
     private static Creature NearestSkillTarget(Player owner,Vector2 origin)
     {if(owner?.room==null)return null;Creature nearest=null;float best=800f*800f;foreach(AbstractCreature abs in owner.room.abstractRoom.creatures){Creature c=abs.realizedCreature;if(!SkillEffectMath.Eligible(c,owner))continue;float d=(c.mainBodyChunk.pos-origin).sqrMagnitude;if(d<best){best=d;nearest=c;}}return nearest;}

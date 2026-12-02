@@ -24,8 +24,9 @@ internal static class Program
             ("Native homing orb retarget/explosion hits each eligible creature once with plague first", OrbNative),
             ("Native orb explosion cannot pass through terrain, while sword rain pierces terrain once per creature", OrbAndRainTerrainNative),
             ("Actual Plugin laser dispatch holds faith during warning, spends once at spawn, and preserves zero-faith death", PluginSkillDispatchNative),
-            ("Actual Plugin Orb precheck rejects cooldown or low-faith start and never retries a held gesture", PluginSkillPrecheckNative),
+            ("Actual Plugin Orb precheck rejects unavailable starts and a held stream repeats paid spawns on cooldown", PluginSkillPrecheckNative),
             ("Native orb explosion mesh expands and fades on active ticks, then cleans up", OrbBurstVisualNative),
+            ("Custom skill atlas art preserves world geometry, tip UVs, white color, and procedural fallback", SkillArtworkNative),
             ("Native skill warning and active visuals render as a single contact sheet", SkillVisualContactSheetNative),
             ("Native draw hook observes a true frozen key release and cancels orb charge", FrozenReleaseNative),
             ("Production Blunt beam runs native Creature.Violence with base and type resistance before fatal infection", NativeLaserViolence),
@@ -701,16 +702,16 @@ internal static class Program
         var f=new Fixture();ClearTiles(f.Room);
         for(int x=0;x<f.Room.TileWidth;x++){f.Room.Tiles[x,4].Terrain=Room.Tile.TerrainType.Solid;f.Room.Tiles[x,8].Terrain=Room.Tile.TerrainType.Floor;}
         Type spike=Plugin.GetType("TheRadiance.GroundSpikesEffect",true);
-        var anchors=(System.Collections.Generic.List<Vector2>)spike.GetMethod("GetAnchors",Hidden).Invoke(null,new object[]{f.Room,24,40f});
-        True(anchors.Count>0&&anchors.Count<=24);True(anchors.Exists(p=>Math.Abs(p.y-90)<.01));True(anchors.Exists(p=>Math.Abs(p.y-170)<.01));
-        for(int i=0;i<anchors.Count;i++)for(int j=i+1;j<anchors.Count;j++)True((anchors[i]-anchors[j]).magnitude>=40-.001f);
+        var anchors=(List<Vector2>)spike.GetMethod("GetAnchors",Hidden).Invoke(null,new object[]{f.Room,256,20f});
+        True(anchors.Count>0&&anchors.Count<=256);True(anchors.Exists(p=>Math.Abs(p.x-30)<.01&&Math.Abs(p.y-90)<.01),"20-pixel spike spacing must keep an anchor in the old 40-pixel gap");True(anchors.Exists(p=>Math.Abs(p.y-170)<.01));
+        for(int i=0;i<anchors.Count;i++)for(int j=i+1;j<anchors.Count;j++)True((anchors[i]-anchors[j]).magnitude>=20-.001f);
+        var capped=(List<Vector2>)spike.GetMethod("GetAnchors",Hidden).Invoke(null,new object[]{f.Room,3,20f});Equal(3,capped.Count);True(capped[0].x<capped[1].x&&capped[1].x<capped[2].x,"Capped anchors should remain room-distributed");
         f.Room.Tiles[4,9].Terrain=Room.Tile.TerrainType.Solid;
-        var effect=Activator.CreateInstance(spike,Hidden,null,new object[]{f.Owner,10f,24,40f,100f,8,f.Plague},null);
+        var effect=Activator.CreateInstance(spike,Hidden,null,new object[]{f.Owner,10f,256,20f,100f,8,f.Plague},null);
         Set(effect,"room",f.Room);float top=(float)spike.GetMethod("VisibleTop",Hidden).Invoke(effect,new object[]{new Vector2(90,90),100f});True(top<190);
-        Vector2 anchor=anchors[0];var target=(RangeCreature)Creature(f.Room,anchor.x,anchor.y+10);Set(target,"bodyChunks",new[]{new BodyChunk(target,0,new Vector2(anchor.x,anchor.y+10),5f,1f),new BodyChunk(target,1,new Vector2(anchor.x+1,anchor.y+10),5f,1f)});f.Room.abstractRoom.creatures.Add(target.abstractCreature);
-        RangeCreature.InfectionProbe=c=>f.Hosts.Contains(c.abstractCreature);f.Room.AddObject((UpdatableAndDeletable)effect);((UpdatableAndDeletable)effect).Update(false);Equal(1,target.AcceptedHits);True(target.InfectionAtHit);RangeCreature.InfectionProbe=null;
+        var target=(RangeCreature)Creature(f.Room,30,100);Set(target,"bodyChunks",new[]{new BodyChunk(target,0,new Vector2(30,100),5f,1f),new BodyChunk(target,1,new Vector2(31,100),5f,1f)});f.Room.abstractRoom.creatures.Add(target.abstractCreature);
+        f.InstallSwordCallbacks();RangeCreature.InfectionProbe=c=>f.Hosts.Contains(c.abstractCreature);f.Room.AddObject((UpdatableAndDeletable)effect);((UpdatableAndDeletable)effect).Update(false);Equal(1,target.AcceptedHits);True(target.InfectionAtHit);RangeCreature.InfectionProbe=null;
     }
-
     private static void OrbNative()
     {
         var f=new Fixture();ClearTiles(f.Room);
@@ -738,13 +739,15 @@ internal static class Program
         for(int i=0;i<5&&!((UpdatableAndDeletable)orb).slatedForDeletetion;i++)((UpdatableAndDeletable)orb).Update(false);
         Equal(0,behind.AcceptedHits);
         ClearTiles(f.Room);
-        var onLane=(RangeCreature)Creature(f.Room,15,300);Set(onLane,"bodyChunks",new[]{new BodyChunk(onLane,0,new Vector2(15,300),5f,1f),new BodyChunk(onLane,1,new Vector2(15,300),5f,1f)});
-        var offLane=(RangeCreature)Creature(f.Room,30,300);var pet=(RangeCreature)Creature(f.Room,15,300);SetRecognizedFriend(pet,f.Owner);
+        Type rainType=Plugin.GetType("TheRadiance.SwordRainEffect",true);MethodInfo laneCount=rainType.GetMethod("LaneCountForRoom",Hidden);int dense=(int)laneCount.Invoke(null,new object[]{f.Room,20f,256,20});Equal(30,dense);Equal(20,(int)laneCount.Invoke(null,new object[]{f.Room,0f,256,20}));Equal(10,(int)laneCount.Invoke(null,new object[]{f.Room,20f,10,20}));
+        var onLane=(RangeCreature)Creature(f.Room,30,300);Set(onLane,"bodyChunks",new[]{new BodyChunk(onLane,0,new Vector2(30,300),5f,1f),new BodyChunk(onLane,1,new Vector2(30,300),5f,1f)});
+        var offLane=(RangeCreature)Creature(f.Room,60,300);var pet=(RangeCreature)Creature(f.Room,30,300);SetRecognizedFriend(pet,f.Owner);
         f.Room.abstractRoom.creatures.Add(onLane.abstractCreature);f.Room.abstractRoom.creatures.Add(offLane.abstractCreature);f.Room.abstractRoom.creatures.Add(pet.abstractCreature);
         RangeCreature.InfectionProbe=c=>f.Hosts.Contains(c.abstractCreature);
-        Type rainType=Plugin.GetType("TheRadiance.SwordRainEffect",true);var rain=Activator.CreateInstance(rainType,Hidden,null,new object[]{f.Owner,10f,20,8f,.6d,f.Plague},null);f.Room.AddObject((UpdatableAndDeletable)rain);
+        var rain=Activator.CreateInstance(rainType,Hidden,null,new object[]{f.Owner,10f,dense,8f,.6d,f.Plague},null);f.Room.AddObject((UpdatableAndDeletable)rain);
         for(int i=0;i<24;i++)((UpdatableAndDeletable)rain).Update(false);
         Equal(1,onLane.AcceptedHits);True(onLane.InfectionAtHit);Equal(0,offLane.AcceptedHits);Equal(0,pet.AcceptedHits);Near(10,onLane.LastDamage);True(onLane.LastType==global::Creature.DamageType.Stab);
+        Type intentType=Plugin.GetType("TheRadiance.SkillIntent",true);object rainIntent=Enum.Parse(intentType,"SwordRain");var warning=(CosmeticSprite)Activator.CreateInstance(Plugin.GetType("TheRadiance.SkillWarning",true),Hidden,null,new object[]{f.Owner,rainIntent,256,20f,dense},null);var warningView=View(warning,f.Room);warning.DrawSprites(warningView.Item1,warningView.Item2,1,Vector2.zero);Equal(dense,warningView.Item1.sprites.Length);Near(30,warningView.Item1.sprites[1].x);
         RangeCreature.InfectionProbe=null;
     }
     private static void FrozenReleaseNative()
@@ -758,7 +761,7 @@ internal static class Program
         FieldInfo laserStatesField=typeof(TheRadiance.Plugin).GetField("faceLaserStates",Hidden);laserStatesField.SetValue(plugin,Activator.CreateInstance(laserStatesField.FieldType));
         Type stateType=typeof(TheRadiance.Plugin).Assembly.GetType("TheRadiance.SkillPlayerState",true);
         object state=typeof(TheRadiance.Plugin).GetMethod("SkillStateFor",Hidden).Invoke(plugin,new object[]{f.Owner});
-        object input=stateType.GetField("Input",Hidden).GetValue(state);input.GetType().GetMethod("Step",Hidden).Invoke(input,new object[]{true,false,false,0f,0f,0f,0f,.2d,true,true,true,true,true,.35d,true,true,true,true,true});
+        object input=stateType.GetField("Input",Hidden).GetValue(state);input.GetType().GetMethod("Step",Hidden).Invoke(input,new object[]{true,false,false,0f,0f,0f,0f,.2d,true,true,true,true,true,.35d,true,true,true,true,true,false,true});
         SetConfig(plugin,"faceLaserKey",KeyCode.L);SetConfig(plugin,"groundSkillsKey",KeyCode.I);
         Type physicalInput=Plugin.GetType("TheRadiance.FaceLaserInput",true);FieldInfo releaseReader=physicalInput.GetField("ThrowReleaseReader",Hidden);object oldRelease=releaseReader.GetValue(null);bool throwReleased=false;releaseReader.SetValue(null,new Func<Player,bool>(_=>throwReleased));
         bool held=false,throwHeld=false;typeof(TheRadiance.Plugin).GetProperty("PhysicalSkillKeyOverride",Hidden).SetValue(null,new Func<Player,KeyCode,bool>((p,k)=>held),null);
@@ -774,12 +777,12 @@ internal static class Program
         True((bool)input.GetType().GetProperty("ThrowSuppressed",Hidden).GetValue(input));
         held=true;typeof(TheRadiance.Plugin).GetMethod("RainWorldGameUpdate",Hidden).Invoke(plugin,new object[]{orig,f.Room.game});
         Set(f.Room.game,"paused",false);Set(f.Room.game,"pauseUpdate",false);
-        object r=input.GetType().GetMethod("Step",Hidden).Invoke(input,new object[]{true,false,true,0f,0f,0f,0f,.025d,true,true,true,true,true,.35d,true,true,true,true,true});True(r.GetType().GetProperty("Intent",Hidden).GetValue(r).ToString()=="None");False((bool)r.GetType().GetProperty("AllowSword",Hidden).GetValue(r));
-        input.GetType().GetMethod("Step",Hidden).Invoke(input,new object[]{false,false,true,0f,0f,0f,0f,.025d,true,true,true,true,true,.35d,true,true,true,true,true});
-        throwReleased=true;throwHeld=false;r=input.GetType().GetMethod("Step",Hidden).Invoke(input,new object[]{false,false,false,0f,0f,0f,0f,.025d,true,true,true,true,true,.35d,true,true,true,true,true});True((bool)r.GetType().GetProperty("AllowSword",Hidden).GetValue(r));
-        throwReleased=false;throwHeld=true;r=input.GetType().GetMethod("Step",Hidden).Invoke(input,new object[]{false,false,true,0f,0f,0f,0f,.025d,true,true,true,true,true,.35d,true,true,true,true,true});True((bool)r.GetType().GetProperty("AllowSword",Hidden).GetValue(r));
-        input.GetType().GetMethod("Cancel",Hidden).Invoke(input,null);input.GetType().GetMethod("Step",Hidden).Invoke(input,new object[]{false,false,false,0f,0f,0f,0f,.025d,true,true,true,true,true,.35d,true,true,true,true,true});
-        r=input.GetType().GetMethod("Step",Hidden).Invoke(input,new object[]{true,false,false,1f,0f,0f,0f,.025d,true,true,true,true,true,.35d,true,true,true,true,true});True(r.GetType().GetProperty("Intent",Hidden).GetValue(r).ToString()=="FaceLaser");
+        object r=input.GetType().GetMethod("Step",Hidden).Invoke(input,new object[]{true,false,true,0f,0f,0f,0f,.025d,true,true,true,true,true,.35d,true,true,true,true,true,false,true});True(r.GetType().GetProperty("Intent",Hidden).GetValue(r).ToString()=="None");False((bool)r.GetType().GetProperty("AllowSword",Hidden).GetValue(r));
+        input.GetType().GetMethod("Step",Hidden).Invoke(input,new object[]{false,false,true,0f,0f,0f,0f,.025d,true,true,true,true,true,.35d,true,true,true,true,true,false,true});
+        throwReleased=true;throwHeld=false;r=input.GetType().GetMethod("Step",Hidden).Invoke(input,new object[]{false,false,false,0f,0f,0f,0f,.025d,true,true,true,true,true,.35d,true,true,true,true,true,false,true});True((bool)r.GetType().GetProperty("AllowSword",Hidden).GetValue(r));
+        throwReleased=false;throwHeld=true;r=input.GetType().GetMethod("Step",Hidden).Invoke(input,new object[]{false,false,true,0f,0f,0f,0f,.025d,true,true,true,true,true,.35d,true,true,true,true,true,false,true});True((bool)r.GetType().GetProperty("AllowSword",Hidden).GetValue(r));
+        input.GetType().GetMethod("Cancel",Hidden).Invoke(input,null);input.GetType().GetMethod("Step",Hidden).Invoke(input,new object[]{false,false,false,0f,0f,0f,0f,.025d,true,true,true,true,true,.35d,true,true,true,true,true,false,true});
+        r=input.GetType().GetMethod("Step",Hidden).Invoke(input,new object[]{true,false,false,1f,0f,0f,0f,.025d,true,true,true,true,true,.35d,true,true,true,true,true,false,true});True(r.GetType().GetProperty("Intent",Hidden).GetValue(r).ToString()=="FaceLaser");
         input.GetType().GetMethod("SetCasting",Hidden).Invoke(input,new object[]{true});
         FieldInfo laserStates=typeof(TheRadiance.Plugin).GetField("faceLaserStates",Hidden);laserStates.SetValue(plugin,Activator.CreateInstance(laserStates.FieldType));
         object laserState=Activator.CreateInstance(Plugin.GetType("TheRadiance.FaceLaserState",true));laserStates.FieldType.GetMethod("Add",Hidden).Invoke(laserStates.GetValue(plugin),new[]{f.Owner.abstractCreature,laserState});
@@ -805,7 +808,7 @@ internal static class Program
         SetConfig(plugin,"maxSpikeAnchors",24);SetConfig(plugin,"spikeSpacing",40f);SetConfig(plugin,"spikeHeight",100f);SetConfig(plugin,"spikeActiveTicks",8);SetConfig(plugin,"rainLanes",20);
         Type faithType=Plugin.GetType("TheRadiance.FaithState",true);object faith=Activator.CreateInstance(faithType,Hidden,null,new object[]{10d,0d},null);
         object inputState=FormatterServices.GetUninitializedObject(Plugin.GetType("TheRadiance.SkillInputState",true));
-        object intent=inputState.GetType().GetMethod("Step",Hidden).Invoke(inputState,new object[]{false,true,false,0f,1f,0f,0f,.025d,true,true,true,true,true,.35d,true,true,true,true,true});
+        object intent=inputState.GetType().GetMethod("Step",Hidden).Invoke(inputState,new object[]{false,true,false,0f,1f,0f,0f,.025d,true,true,true,true,true,.35d,true,true,true,true,true,false,true});
         object state=typeof(TheRadiance.Plugin).GetMethod("SkillStateFor",Hidden).Invoke(plugin,new object[]{f.Owner});
         typeof(TheRadiance.Plugin).GetMethod("BeginSkill",Hidden).Invoke(plugin,new object[]{f.Owner,faith,state,intent});
         Near(10,(double)faithType.GetProperty("Remaining",Hidden).GetValue(faith));True(state.GetType().GetField("Cast",Hidden).GetValue(state).ToString()=="GroundSpikes");
@@ -834,12 +837,12 @@ internal static class Program
         True(!(bool)canBegin.Invoke(plugin,new object[]{orbIntent,f.Owner,poorFaith,state,laser,true}),"low-faith Orb unexpectedly passed the actual Plugin precheck");
         poorFaith.GetType().GetMethod("Recover",Hidden).Invoke(poorFaith,new object[]{9d});True((bool)canBegin.Invoke(plugin,new object[]{orbIntent,f.Owner,poorFaith,state,laser,true}),"recovered faith should make a fresh Orb press available");
         object input=Activator.CreateInstance(inputType,true);
-        object Step(bool l,bool throwHeld,double dt,bool available) => inputType.GetMethod("Step",Hidden).Invoke(input,new object[]{l,false,throwHeld,0f,0f,0f,0f,dt,true,true,true,true,true,.35d,true,true,available,true,true});
+        object Step(bool l,bool throwHeld,double dt,bool available) => inputType.GetMethod("Step",Hidden).Invoke(input,new object[]{l,false,throwHeld,0f,0f,0f,0f,dt,true,true,true,true,true,.35d,true,true,available,true,true,false,true});
         string IntentOf(object result)=>result.GetType().GetProperty("Intent",Hidden).GetValue(result).ToString();
         Set(state,"OrbCooldown",.2d);False((bool)canBegin.Invoke(plugin,new object[]{orbIntent,f.Owner,faith,state,laser,true}));Step(true,false,.025,false);
         Set(state,"OrbCooldown",0d);True((bool)canBegin.Invoke(plugin,new object[]{orbIntent,f.Owner,faith,state,laser,true}));True(IntentOf(Step(true,false,.5,true))=="None");
         Step(false,false,.025,true);Step(true,false,.025,true);True(IntentOf(Step(true,false,.35,true))=="Orb");
-        object poorInput=Activator.CreateInstance(inputType,true);object PoorStep(bool l,double dt,bool available)=>inputType.GetMethod("Step",Hidden).Invoke(poorInput,new object[]{l,false,false,0f,0f,0f,0f,dt,true,true,true,true,true,.35d,true,true,available,true,true});
+        object poorInput=Activator.CreateInstance(inputType,true);object PoorStep(bool l,double dt,bool available)=>inputType.GetMethod("Step",Hidden).Invoke(poorInput,new object[]{l,false,false,0f,0f,0f,0f,dt,true,true,true,true,true,.35d,true,true,available,true,true,false,true});
         object unspentFaith=Activator.CreateInstance(faithType,Hidden,null,new object[]{1d,0d},null);
         True(!(bool)canBegin.Invoke(plugin,new object[]{orbIntent,f.Owner,unspentFaith,state,laser,true}));PoorStep(true,.025,false);
         unspentFaith.GetType().GetMethod("Recover",Hidden).Invoke(unspentFaith,new object[]{9d});True((bool)canBegin.Invoke(plugin,new object[]{orbIntent,f.Owner,unspentFaith,state,laser,true}));
@@ -850,9 +853,57 @@ internal static class Program
         begin.Invoke(plugin,new object[]{f.Owner,poorFaith,skillState,orbResult});resolve.Invoke(plugin,new object[]{f.Owner,poorFaith,skillState});
         Near(4,(double)faithType.GetProperty("Remaining",Hidden).GetValue(poorFaith));Near(1.5,(double)stateType.GetMethod("Cooldown",Hidden).Invoke(skillState,new object[]{orbIntent}));
         True(objectList.Count==1&&objectList[0].GetType().Name=="HomingOrb","Orb cast did not create exactly one native projectile");
+        object repeatState=Activator.CreateInstance(stateType,true),repeatFaith=Activator.CreateInstance(faithType,Hidden,null,new object[]{18d,0d},null);
+        object repeatInput=stateType.GetField("Input",Hidden).GetValue(repeatState); MethodInfo step=repeatInput.GetType().GetMethod("Step",Hidden);
+        object RepeatStep(double dt,bool ready,bool available=true)=>step.Invoke(repeatInput,new object[]{true,false,false,0f,0f,0f,0f,dt,true,true,true,true,true,.35d,true,true,true,true,true,ready,available});
+        object firstRepeat=RepeatStep(.35,false);True(firstRepeat.GetType().GetProperty("Intent",Hidden).GetValue(firstRepeat).ToString()=="Orb");
+        begin.Invoke(plugin,new object[]{f.Owner,repeatFaith,repeatState,firstRepeat});resolve.Invoke(plugin,new object[]{f.Owner,repeatFaith,repeatState});
+        Near(12,(double)faithType.GetProperty("Remaining",Hidden).GetValue(repeatFaith));Near(1.5,(double)stateType.GetField("OrbCooldown",Hidden).GetValue(repeatState));
+        stateType.GetMethod("TickCooldowns",Hidden).Invoke(repeatState,new object[]{1.475d});False((bool)canBegin.Invoke(plugin,new object[]{orbIntent,f.Owner,repeatFaith,repeatState,laser,true}));
+        object waitingRepeat=RepeatStep(1.475,false);True(waitingRepeat.GetType().GetProperty("Intent",Hidden).GetValue(waitingRepeat).ToString()=="None","held L must wait through the active Orb cooldown");
+        stateType.GetMethod("TickCooldowns",Hidden).Invoke(repeatState,new object[]{.025d});True((bool)canBegin.Invoke(plugin,new object[]{orbIntent,f.Owner,repeatFaith,repeatState,laser,true}));
+        object secondRepeat=RepeatStep(.025,true);True(secondRepeat.GetType().GetProperty("Intent",Hidden).GetValue(secondRepeat).ToString()=="Orb");
+        begin.Invoke(plugin,new object[]{f.Owner,repeatFaith,repeatState,secondRepeat});resolve.Invoke(plugin,new object[]{f.Owner,repeatFaith,repeatState});
+        Near(6,(double)faithType.GetProperty("Remaining",Hidden).GetValue(repeatFaith));Near(1.5,(double)stateType.GetField("OrbCooldown",Hidden).GetValue(repeatState));
+        int orbCount=0;foreach(object item in objectList)if(item.GetType().Name=="HomingOrb")orbCount++;Equal(3,orbCount);
     }
 
-    private static void OrbBurstVisualNative()
+    private static void SkillArtworkNative()
+    {
+        var f=new Fixture();ClearTiles(f.Room);for(int x=0;x<f.Room.TileWidth;x++)f.Room.Tiles[x,0].Terrain=Room.Tile.TerrainType.Solid;
+        string[] fixturePaths=WriteSkillArtFixturePngs();
+        FAtlasElement orbArt=Element("SkillOrbFixture",64),spikeArt=Element("SkillSpikeFixture",128),rainArt=Element("SkillRainFixture",128);
+        var atlasElements=(Dictionary<string,FAtlasElement>)typeof(FAtlasManager).GetField("_allElementsByName",Hidden).GetValue(Futile.atlasManager);
+        atlasElements.Add(orbArt.name,orbArt);atlasElements.Add(spikeArt.name,spikeArt);atlasElements.Add(rainArt.name,rainArt);
+        Type artworkType=Plugin.GetType("TheRadiance.SkillArtwork",true);var logs=new List<string>();int loads=0;
+        Func<string,string> fixtureResolve=path=>path.Contains("orb")?fixturePaths[0]:path.Contains("spike")?fixturePaths[1]:fixturePaths[4];
+        Func<string,string,FAtlasElement> atlasLoader=(path,name)=>{loads++;return name.Contains("orb")?orbArt:name.Contains("spike")?spikeArt:rainArt;};
+        object artwork=Activator.CreateInstance(artworkType,Hidden,null,new object[]{"orb.png","spike.png","rain.png",new Action<string>(logs.Add),fixtureResolve,atlasLoader},null);
+        object loadedOrb=Call(artwork,"Orb"),loadedSpike=Call(artwork,"Spike"),loadedRain=Call(artwork,"RainSword");
+        True(ReferenceEquals(orbArt,loadedOrb)&&ReferenceEquals(spikeArt,loadedSpike)&&ReferenceEquals(rainArt,loadedRain),"SkillArtwork must return actual atlas elements for all three names");Equal(3,loads);True(ReferenceEquals(loadedOrb,Call(artwork,"Orb")));Equal(3,loads);Equal(0,logs.Count);
+        object missing=Activator.CreateInstance(artworkType,Hidden,null,new object[]{"missing.png","","",new Action<string>(logs.Add),new Func<string,string>(_=>Path.Combine("artifacts","skill-art-density","fixtures","missing.png")),atlasLoader},null);
+        True(Call(missing,"Orb")==null);True(Call(missing,"Orb")==null);Equal(1,logs.Count);True(logs[0].Contains("procedural"));
+        logs.Clear();object bad=Activator.CreateInstance(artworkType,Hidden,null,new object[]{"bad.png","","",new Action<string>(logs.Add),new Func<string,string>(_=>fixturePaths[5]),new Func<string,string,FAtlasElement>((path,name)=>throw new InvalidDataException("fixture PNG decode failed"))},null);
+        True(Call(bad,"Orb")==null);True(Call(bad,"Orb")==null);Equal(1,logs.Count);True(logs[0].Contains("fixture PNG decode failed"));
+        logs.Clear();Type ringArt=Plugin.GetType("TheRadiance.PlagueRingArt",true);Color32[] transparent={new Color32(255,255,255,0),new Color32(0,0,0,0)};False((bool)Call(ringArt,"HasVisiblePixels",(object)transparent));True((bool)Call(ringArt,"HasVisiblePixels",(object)new[]{new Color32(255,190,60,1)}));
+        object empty=Activator.CreateInstance(artworkType,Hidden,null,new object[]{"transparent.png","","",new Action<string>(logs.Add),new Func<string,string>(_=>fixturePaths[2]),new Func<string,string,FAtlasElement>((path,name)=>{if(!(bool)Call(ringArt,"HasVisiblePixels",(object)transparent))return null;return orbArt;})},null);
+        True(Call(empty,"Orb")==null);Equal(1,logs.Count);True(logs[0].Contains("procedural"));
+        Type orbType=Plugin.GetType("TheRadiance.HomingOrb",true);var orb=Activator.CreateInstance(orbType,Hidden,null,new object[]{f.Owner,Creature(f.Room,160,100),10f,100f,12f,4d,f.Plague,null,loadedOrb},null);
+        var orbView=View((CosmeticSprite)orb,f.Room);((CosmeticSprite)orb).DrawSprites(orbView.Item1,orbView.Item2,1,Vector2.zero);True(orbView.Item1.sprites[0].element.name==orbArt.name);Near(12,orbView.Item1.sprites[0].width);Near(1,orbView.Item1.sprites[0].color.r);Near(1,orbView.Item1.sprites[0].color.g);Near(1,orbView.Item1.sprites[0].color.b);
+        Type spikeType=Plugin.GetType("TheRadiance.GroundSpikesEffect",true);var spikes=Activator.CreateInstance(spikeType,Hidden,null,new object[]{f.Owner,10f,256,20f,100f,8,f.Plague,loadedSpike},null);Set(spikes,"age",7);var spikeView=View((CosmeticSprite)spikes,f.Room);((CosmeticSprite)spikes).DrawSprites(spikeView.Item1,spikeView.Item2,1,Vector2.zero);var spikeMesh=(TriangleMesh)spikeView.Item1.sprites[0];True(spikeMesh.element.name==spikeArt.name);True(spikeMesh.UVvertices[2].y>spikeMesh.UVvertices[0].y,"Spike tip must sample the top of the complete image");Near(0,spikeMesh.UVvertices[0].x);Near(1,spikeMesh.UVvertices[1].x);True(spikeMesh.vertices[2].y>spikeMesh.vertices[0].y);Near(1,spikeMesh.color.r);Near(1,spikeMesh.color.g);Near(1,spikeMesh.color.b);
+        Type rainType=Plugin.GetType("TheRadiance.SwordRainEffect",true);var rain=Activator.CreateInstance(rainType,Hidden,null,new object[]{f.Owner,10f,30,8f,.6d,f.Plague,loadedRain},null);var rainView=View((CosmeticSprite)rain,f.Room);((CosmeticSprite)rain).DrawSprites(rainView.Item1,rainView.Item2,1,Vector2.zero);var rainMesh=(TriangleMesh)rainView.Item1.sprites[0];True(rainMesh.element.name==rainArt.name);True(rainMesh.UVvertices[3].y<rainMesh.UVvertices[0].y,"Rain tip must sample the bottom of the complete image");Near(1,rainMesh.UVvertices[0].y);Near(0,rainMesh.UVvertices[3].y);True(rainMesh.vertices[3].y<rainMesh.vertices[0].y);Near(1,rainMesh.color.r);Near(1,rainMesh.color.g);Near(1,rainMesh.color.b);
+        WriteSkillArtworkPreview(orbView.Item1.sprites[0],spikeMesh,rainMesh,fixturePaths[0],fixturePaths[3],fixturePaths[4]);
+    }
+    private static string[] WriteSkillArtFixturePngs()
+    {
+        string dir=Path.Combine("artifacts","skill-art-density","fixtures");Directory.CreateDirectory(dir);string[] paths={Path.Combine(dir,"orb-quadrants.png"),Path.Combine(dir,"spike-up-stripes.png"),Path.Combine(dir,"transparent.png"),Path.Combine(dir,"spike-up-stripes.png"),Path.Combine(dir,"rain-down-stripes.png"),Path.Combine(dir,"bad-image.png")};
+        using(var orb=new Bitmap(64,64)){for(int y=0;y<64;y++)for(int x=0;x<64;x++){int dx=x-31,dy=y-31;if(dx*dx+dy*dy<=30*30){var c=y<32?(x<32?System.Drawing.Color.FromArgb(255,248,180,45):System.Drawing.Color.FromArgb(255,35,190,220)):(x<32?System.Drawing.Color.FromArgb(255,235,75,165):System.Drawing.Color.FromArgb(255,90,210,110));if(x>=29&&x<=34&&y>=16&&y<=48)c=System.Drawing.Color.White;orb.SetPixel(x,y,c);}}orb.Save(paths[0],System.Drawing.Imaging.ImageFormat.Png);}
+        using(var spike=new Bitmap(32,128)){for(int y=0;y<128;y++)for(int x=0;x<32;x++){int half=y<32?Math.Max(1,y/4):y<112?8:Math.Max(1,(128-y)/2);if(Math.Abs(x-16)<=half){var c=y<64?System.Drawing.Color.FromArgb(255,250,75,45):System.Drawing.Color.FromArgb(255,40,170,235);if(x>=14&&x<=17)c=System.Drawing.Color.White;spike.SetPixel(x,y,c);}}spike.Save(paths[1],System.Drawing.Imaging.ImageFormat.Png);}
+        using(var transparent=new Bitmap(32,128)){transparent.Save(paths[2],System.Drawing.Imaging.ImageFormat.Png);}
+        using(var rain=new Bitmap(32,128)){for(int y=0;y<128;y++)for(int x=0;x<32;x++){int half=y<96?7:Math.Max(1,(128-y)/4);if(Math.Abs(x-16)<=half){var c=y<64?System.Drawing.Color.FromArgb(255,45,210,125):System.Drawing.Color.FromArgb(255,45,105,245);if(x>=14&&x<=17)c=System.Drawing.Color.White;rain.SetPixel(x,y,c);}}rain.Save(paths[4],System.Drawing.Imaging.ImageFormat.Png);}
+        File.WriteAllBytes(paths[5],new byte[]{0,1,2,3,4});
+        return paths;
+    }    private static void OrbBurstVisualNative()
     {
         var f=new Fixture();var burstType=Plugin.GetType("TheRadiance.OrbBurstEffect",true);
         var burst=(CosmeticSprite)Activator.CreateInstance(burstType,Hidden,null,new object[]{f.Owner,new Vector2(100,100),100f},null);
@@ -883,6 +934,38 @@ internal static class Program
     private static object MakeVisual(string typeName,params object[] args)
     {Type type=Plugin.GetType(typeName,true);return Activator.CreateInstance(type,Hidden,null,args,null);}
 
+    private static void WriteSkillArtworkPreview(FSprite orb,TriangleMesh spike,TriangleMesh rain,string orbPath,string spikePath,string rainPath)
+    {
+        const int panelW=320,panelH=270;string output=Path.Combine("artifacts","skill-art-density","skill-artwork-production-meshes.png");Directory.CreateDirectory(Path.GetDirectoryName(output));
+        using(var bmp=new Bitmap(panelW*3,panelH))using(var orbTexture=new Bitmap(orbPath))using(var spikeTexture=new Bitmap(spikePath))using(var rainTexture=new Bitmap(rainPath))
+        {
+            using(var g=System.Drawing.Graphics.FromImage(bmp)){g.SmoothingMode=SmoothingMode.AntiAlias;g.Clear(System.Drawing.Color.FromArgb(20,26,38));g.InterpolationMode=System.Drawing.Drawing2D.InterpolationMode.NearestNeighbor;g.DrawImage(orbTexture,new Rectangle(90,70,140,140));g.DrawImage(spikeTexture,new Rectangle(panelW+242,74,44,128));g.DrawImage(rainTexture,new Rectangle(panelW*2+242,74,44,128));}
+            PointF[] spikePoints=ProjectMesh(spike,0,3,panelW,1.6f,panelH*.55f),rainPoints=ProjectMesh(rain,0,5,panelW*2,2f,panelH*.55f);
+            var st=spike.triangles[0];DrawTexturedTriangle(bmp,spikeTexture,spikePoints[st.a],spikePoints[st.b],spikePoints[st.c],spike.UVvertices[st.a],spike.UVvertices[st.b],spike.UVvertices[st.c]);
+            foreach(var tri in rain.triangles){if(tri.a>=5||tri.b>=5||tri.c>=5)continue;DrawTexturedTriangle(bmp,rainTexture,rainPoints[tri.a],rainPoints[tri.b],rainPoints[tri.c],rain.UVvertices[tri.a],rain.UVvertices[tri.b],rain.UVvertices[tri.c]);}
+            using(var g=System.Drawing.Graphics.FromImage(bmp))using(var title=new Font("Segoe UI",12,FontStyle.Bold))using(var note=new Font("Segoe UI",8,FontStyle.Regular))using(var border=new Pen(System.Drawing.Color.FromArgb(90,160,178,202),1))using(var outline=new Pen(System.Drawing.Color.FromArgb(230,255,245,205),1))
+            {
+                g.SmoothingMode=SmoothingMode.AntiAlias;string[] headings={"Orb · original colors","Spike · UV tip up","Rain sword · UV tip down"};string[] notes={"12px world sprite · quadrants + center stripe","8×100px world mesh · red tip / blue root","8×80px world mesh · red handle / blue tip"};
+                for(int i=0;i<3;i++){int x=i*panelW;g.DrawRectangle(border,x+8,8,panelW-16,panelH-16);g.DrawString(headings[i],title,Brushes.White,x+16,18);g.DrawString(notes[i],note,Brushes.LightGray,x+16,panelH-39);g.DrawString("Synthetic PNG atlas fixture — UV check, not final art",note,Brushes.LightGray,x+16,panelH-25);}
+                g.DrawPolygon(outline,spikePoints);g.DrawPolygon(outline,rainPoints);
+            }
+            bmp.Save(output);
+        }
+        static PointF[] ProjectMesh(TriangleMesh mesh,int start,int count,int panelX,float scale,float centerY)
+        {
+            float minX=float.MaxValue,maxX=float.MinValue,minY=float.MaxValue,maxY=float.MinValue;for(int i=0;i<count;i++){Vector2 v=mesh.vertices[start+i];minX=Mathf.Min(minX,v.x);maxX=Mathf.Max(maxX,v.x);minY=Mathf.Min(minY,v.y);maxY=Mathf.Max(maxY,v.y);}float cx=(minX+maxX)*.5f,cy=(minY+maxY)*.5f;var points=new PointF[count];for(int i=0;i<count;i++){Vector2 v=mesh.vertices[start+i];points[i]=new PointF(panelX+panelW*.5f+(v.x-cx)*scale,centerY-(v.y-cy)*scale);}return points;
+        }
+    }
+    private static void DrawTexturedTriangle(Bitmap canvas,Bitmap texture,PointF a,PointF b,PointF c,Vector2 ua,Vector2 ub,Vector2 uc)
+    {
+        float minX=Mathf.Max(0,Mathf.FloorToInt(Mathf.Min(a.X,Mathf.Min(b.X,c.X)))),maxX=Mathf.Min(canvas.Width-1,Mathf.CeilToInt(Mathf.Max(a.X,Mathf.Max(b.X,c.X))));float minY=Mathf.Max(0,Mathf.FloorToInt(Mathf.Min(a.Y,Mathf.Min(b.Y,c.Y)))),maxY=Mathf.Min(canvas.Height-1,Mathf.CeilToInt(Mathf.Max(a.Y,Mathf.Max(b.Y,c.Y))));
+        float denominator=(b.Y-c.Y)*(a.X-c.X)+(c.X-b.X)*(a.Y-c.Y);if(Mathf.Abs(denominator)<.0001f)return;
+        for(int y=(int)minY;y<=(int)maxY;y++)for(int x=(int)minX;x<=(int)maxX;x++)
+        {
+            float wa=((b.Y-c.Y)*(x-c.X)+(c.X-b.X)*(y-c.Y))/denominator,wb=((c.Y-a.Y)*(x-c.X)+(a.X-c.X)*(y-c.Y))/denominator,wc=1-wa-wb;if(wa<-.001f||wb<-.001f||wc<-.001f)continue;
+            float u=wa*ua.x+wb*ub.x+wc*uc.x,v=wa*ua.y+wb*ub.y+wc*uc.y;int tx=Mathf.Clamp(Mathf.RoundToInt(u*(texture.Width-1)),0,texture.Width-1),ty=Mathf.Clamp(Mathf.RoundToInt((1-v)*(texture.Height-1)),0,texture.Height-1);System.Drawing.Color source=texture.GetPixel(tx,ty);if(source.A==0)continue;System.Drawing.Color background=canvas.GetPixel(x,y);int alpha=source.A,inv=255-alpha;canvas.SetPixel(x,y,System.Drawing.Color.FromArgb(255,(source.R*alpha+background.R*inv+127)/255,(source.G*alpha+background.G*inv+127)/255,(source.B*alpha+background.B*inv+127)/255));
+        }
+    }
     private static void DrawSkillContactSheet(List<Tuple<string,RoomCamera.SpriteLeaser>> panels,string file)
     {
         const int w=320,h=220,cols=3;Directory.CreateDirectory("artifacts/five-skills");
@@ -954,7 +1037,7 @@ internal static class Program
         Set(art,"auraAttempted",true); Set(art,"deathAttempted",true); return art;
     }
     private static FAtlasElement Element(string name,int size) => new FAtlasElement{
-        name=name,sourceSize=new Vector2(size,size),sourcePixelSize=new Vector2(size,size),sourceRect=new Rect(0,0,size,size),uvRect=new Rect(0,0,1,1)
+        name=name,sourceSize=new Vector2(size,size),sourcePixelSize=new Vector2(size,size),sourceRect=new Rect(0,0,size,size),uvRect=new Rect(0,0,1,1),uvTopLeft=new Vector2(0,1),uvTopRight=new Vector2(1,1),uvBottomRight=new Vector2(1,0),uvBottomLeft=new Vector2(0,0)
     };
     private static void WriteFaceLaserPreview()
     {

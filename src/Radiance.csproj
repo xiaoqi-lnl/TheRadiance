@@ -4,7 +4,7 @@
     <LangVersion>11</LangVersion>
     <AssemblyName>TheRadiance</AssemblyName>
     <RootNamespace>TheRadiance</RootNamespace>
-    <Version>0.6.3</Version>
+    <Version>0.6.4</Version>
     <DebugType>portable</DebugType>
     <AutomaticallyUseReferenceAssemblyPackages>false</AutomaticallyUseReferenceAssemblyPackages>
     <RainWorldDir Condition="'$(RainWorldDir)' == ''">D:\SteamLibrary\steamapps\common\Rain World</RainWorldDir>

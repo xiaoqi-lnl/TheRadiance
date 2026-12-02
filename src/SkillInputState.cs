@@ -24,7 +24,7 @@ internal sealed class SkillInputState
     private SkillGesture gesture;
     private double heldSeconds;
     private float lockedX, lockedY;
-    private bool casting;
+    private bool casting, orbPrimed;
 
     internal bool IsCasting => casting;
     internal bool ThrowSuppressed => suppressThrow;
@@ -32,13 +32,14 @@ internal sealed class SkillInputState
     internal bool IsNewLPress(bool held) => held && !previousL;
     internal bool IsNewIPress(bool held) => held && !previousI;
     internal void SetCasting(bool value) => casting=value;
+    internal void StopOrbStream() { if(gesture==SkillGesture.Orb) gesture=SkillGesture.Consumed; heldSeconds=0; orbPrimed=false; }
 
     // Called from RainWorldGame.Update while simulation is frozen: observes physical releases only.
     internal void ObserveFrozen(bool lHeld, bool iHeld, bool throwHeld, bool throwReleaseObserved = true)
     {
         bool throwPressed=throwHeld&&!previousThrow;
         if(throwPressed&&(casting||gesture!=SkillGesture.None))suppressThrow=true;
-        if (!lHeld) { if (gesture==SkillGesture.Orb) { gesture=SkillGesture.Consumed; heldSeconds=0; } else if (gesture==SkillGesture.Laser) gesture=SkillGesture.None; }
+        if (!lHeld) { if (gesture==SkillGesture.Orb) { gesture=SkillGesture.Consumed; heldSeconds=0; orbPrimed=false; } else if (gesture==SkillGesture.Laser) gesture=SkillGesture.None; }
         if (!iHeld && (gesture==SkillGesture.GroundSpikes || gesture==SkillGesture.SwordRain)) gesture=SkillGesture.None;
         if (!throwHeld && throwReleaseObserved) { suppressThrow=false; previousThrow=false; }
         else if (throwHeld) previousThrow=true;
@@ -47,7 +48,7 @@ internal sealed class SkillInputState
 
     internal void Cancel()
     {
-        if (gesture == SkillGesture.Orb) gesture=SkillGesture.Consumed;
+        if (gesture == SkillGesture.Orb) { gesture=SkillGesture.Consumed; orbPrimed=false; }
         casting=false;
         heldSeconds=0;
         suppressThrow=true;
@@ -57,7 +58,7 @@ internal sealed class SkillInputState
         float x, float y, float analogX, float analogY, double dt, bool active,
         bool lAvailable, bool iAvailable, bool canAct, bool swordCanAct, double orbHoldSeconds,
         bool throwReleaseObserved = true, bool laserAvailable = true, bool orbAvailable = true,
-        bool spikesAvailable = true, bool rainAvailable = true)
+        bool spikesAvailable = true, bool rainAvailable = true, bool orbRepeatReady = false, bool orbRepeatAvailable = true)
     {
         bool lPressed=lHeld && !previousL, iPressed=iHeld && !previousI;
         bool lReleased=!lHeld && previousL;
@@ -68,7 +69,7 @@ internal sealed class SkillInputState
 
         if (!active || !canAct)
         {
-            if (gesture == SkillGesture.Orb) gesture=SkillGesture.Consumed;
+            if (gesture == SkillGesture.Orb) { gesture=SkillGesture.Consumed; orbPrimed=false; }
             if (gesture != SkillGesture.None) suppressThrow |= throwHeld;
             heldSeconds=0;
             return new SkillInputResult(SkillIntent.None,lockedX,lockedY,false,casting||gesture!=SkillGesture.None,gesture!=SkillGesture.None);
@@ -79,6 +80,8 @@ internal sealed class SkillInputState
         // A completed/rejected one-shot gesture owns only its own physical key.
         // A fresh edge on the other skill key can take over immediately; the
         // still-held key cannot repeat because its previous edge remains latched.
+        if(gesture==SkillGesture.Orb && iPressed && !casting && iAvailable && y!=0 && (y>0?spikesAvailable:rainAvailable))
+        { gesture=SkillGesture.None; heldSeconds=0; orbPrimed=false; }
         if(!casting&&gesture!=SkillGesture.None&&gesture!=SkillGesture.Orb&&(lPressed||iPressed))
         {gesture=SkillGesture.None;heldSeconds=0;}
         if (casting)
@@ -112,16 +115,26 @@ internal sealed class SkillInputState
                 suppressThrow |= throwHeld;
                 gestureStarted=true;
                 if (gesture==SkillGesture.Laser) intent=SkillIntent.FaceLaser;
-                else if(gesture==SkillGesture.Orb) heldSeconds=0;
+                else if(gesture==SkillGesture.Orb) { heldSeconds=0; orbPrimed=false; }
             }
         }
 
         if (gesture==SkillGesture.Orb)
         {
-            if (lHeld || lReleased) heldSeconds += dt;
-            if (heldSeconds + 1e-9 >= orbHoldSeconds)
-            { intent=SkillIntent.Orb; gesture=SkillGesture.Consumed; heldSeconds=0; }
-            else if (!lHeld) { gesture=SkillGesture.None; heldSeconds=0; }
+            if (!lAvailable && lHeld) StopOrbStream();
+            else if (!lHeld && !lReleased) StopOrbStream();
+            else if (!orbPrimed)
+            {
+                heldSeconds += dt;
+                if (heldSeconds + 1e-9 >= orbHoldSeconds) { intent=SkillIntent.Orb; if(lHeld)orbPrimed=true;else{gesture=SkillGesture.Consumed;orbPrimed=false;} heldSeconds=0; }
+                else if(!lHeld) StopOrbStream();
+            }
+            else if (!lHeld) StopOrbStream();
+            else if (orbRepeatReady)
+            {
+                if (orbRepeatAvailable) intent=SkillIntent.Orb;
+                else StopOrbStream();
+            }
         }
         if ((gesture==SkillGesture.Laser || gesture==SkillGesture.GroundSpikes || gesture==SkillGesture.SwordRain) && !lHeld && !iHeld)
             gesture=SkillGesture.None;
