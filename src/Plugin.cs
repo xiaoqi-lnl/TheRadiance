@@ -65,6 +65,8 @@ public sealed class Plugin : BaseUnityPlugin
         On.Player.CanIPickThisUp += CanPickUp;
         On.Player.ctor += PlayerCtor;
         On.Player.Update += PlayerUpdate;
+        On.Player.checkInput += PlayerCheckInput;
+        On.BodyChunk.Update += BodyChunkUpdate;
         On.Player.AddFood += AddFood;
         On.Player.AddQuarterFood += AddQuarterFood;
         On.Player.FoodInRoom_bool += FoodInRoom;
@@ -82,6 +84,8 @@ public sealed class Plugin : BaseUnityPlugin
         On.Player.CanIPickThisUp -= CanPickUp;
         On.Player.ctor -= PlayerCtor;
         On.Player.Update -= PlayerUpdate;
+        On.Player.checkInput -= PlayerCheckInput;
+        On.BodyChunk.Update -= BodyChunkUpdate;
         On.Player.AddFood -= AddFood;
         On.Player.AddQuarterFood -= AddQuarterFood;
         On.Player.FoodInRoom_bool -= FoodInRoom;
@@ -112,23 +116,13 @@ public sealed class Plugin : BaseUnityPlugin
         if (!IsRadiance(self)) { orig(self, eu); return; }
 
         FlightState flight = flightStates.GetValue(self.abstractCreature, _ => new FlightState());
-        bool groundedBeforeUpdate = IsGrounded(self);
-        if (groundedBeforeUpdate) flight.Cancel();
+        if (IsGrounded(self)) flight.Cancel();
 
         // Use this frame's input and actual displacement after vanilla has processed input/physics.
         orig(self, eu);
 
-        bool jumpHeld = self.input[0].jmp;
-        bool jumpPressed = jumpHeld && !self.input[1].jmp;
-        bool grounded = IsGrounded(self);
-        bool airborne = !grounded;
-        bool canToggleFlight = airborne && self.Submersion <= 0.1f && !self.dead && self.Consious && self.room != null;
-        if (self.dead) flight.Cancel();
-        bool flightChanged = flight.UpdateToggle(jumpPressed, jumpHeld, airborne, canToggleFlight, !groundedBeforeUpdate);
-        if (flightChanged)
-            Logger.LogInfo($"Flight mode {(flight.IsFlying ? "enabled" : "disabled")}.");
-        if (flight.IsFlying && self.room != null)
-            ApplyFlightPhysics(self);
+        // Body contact may have been established by this frame's native collisions.
+        if (self.dead || IsGrounded(self)) flight.Cancel();
 
         FaithState state = StateFor(self);
         bool wasMeditating = state.IsMeditating;
@@ -189,22 +183,42 @@ public sealed class Plugin : BaseUnityPlugin
         return false;
     }
 
-    private void ApplyFlightPhysics(Player player)
+    private void PlayerCheckInput(On.Player.orig_checkInput orig, Player self)
     {
+        orig(self);
+        if (!IsRadiance(self)) return;
+
+        FlightState flight = flightStates.GetValue(self.abstractCreature, _ => new FlightState());
+        bool jumpPressed = self.input[0].jmp && !self.input[1].jmp;
+        // Read the unmasked, player-specific remapped action. Processed false Jump
+        // during stun/sleep/map lock must not be mistaken for a physical release.
+        // RWInput.PlayerInputLogic uses action 0 for Jump; GetButton preserves keyboard/gamepad bindings.
+        Options.ControlSetup controls = self.room.game.rainWorld.options.controls[self.playerState.playerNumber];
+        bool jumpReleased = controls.GetActive() && !controls.GetButton(0);
+        bool grounded = IsGrounded(self);
+        bool canToggleFlight = !grounded && self.Submersion <= 0.1f && !self.dead && self.Consious && self.room != null;
+        // checkInput runs before BodyChunk.Update, so a toggle affects this frame's physics.
+        if (flight.UpdateToggle(jumpPressed, jumpReleased, !grounded, canToggleFlight, !grounded))
+            Logger.LogInfo($"Flight mode {(flight.IsFlying ? "enabled" : "disabled")}.");
+    }
+
+    private void BodyChunkUpdate(On.BodyChunk.orig_Update orig, BodyChunk self)
+    {
+        if (!(self.owner is Player player) || !IsRadiance(player) || player.dead || player.room == null
+            || !flightStates.TryGetValue(player.abstractCreature, out FlightState flight) || !flight.IsFlying)
+        {
+            orig(self);
+            return;
+        }
+
         Vector2 input = player.input[0].analogueDir;
         if (input.sqrMagnitude < 0.01f) input = new Vector2(player.input[0].x, player.input[0].y);
         if (input.sqrMagnitude > 1f) input.Normalize();
 
-        float effectiveGravity = player.gravity;
-        foreach (BodyChunk chunk in player.bodyChunks)
-        {
-            float vx = chunk.vel.x;
-            float vy = chunk.vel.y;
-            FlightMath.Apply(effectiveGravity, flightGravityScale.Value, input.x, input.y,
-                flightMaxSpeed.Value, flightSteering.Value, flightIdleDrag.Value, ref vx, ref vy);
-            chunk.vel.x = vx;
-            chunk.vel.y = vy;
-        }
+        FlightMath.Apply(player.gravity, flightGravityScale.Value, input.x, input.y,
+            flightMaxSpeed.Value, flightSteering.Value, flightIdleDrag.Value, ref self.vel.x, ref self.vel.y);
+        // Native gravity, friction, position integration and collision all use the corrected velocity.
+        orig(self);
     }
 
     private void PlayerJump(On.Player.orig_Jump orig, Player self)

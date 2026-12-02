@@ -5,10 +5,11 @@ internal sealed class FlightState
     internal bool IsFlying { get; private set; }
     internal bool SuppressToggleUntilJumpRelease { get; private set; }
 
-    internal bool UpdateToggle(bool jumpPressed, bool jumpHeld, bool airborne, bool canToggle, bool allowToggleThisFrame)
+    internal bool UpdateToggle(bool jumpPressed, bool jumpReleased, bool airborne, bool canToggle, bool allowToggleThisFrame)
     {
         bool changed = false;
-        if (!jumpHeld) SuppressToggleUntilJumpRelease = false;
+        // A processed false Jump can be synthetic (stun, sleep or map input masking).
+        if (jumpReleased) SuppressToggleUntilJumpRelease = false;
         if (!airborne)
         {
             if (IsFlying) { IsFlying = false; changed = true; }

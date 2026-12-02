@@ -53,17 +53,98 @@ var cases = new (string, Action)[] {
     ("Map lock sleeping and scripted controller block real attack input", () => { False(SwordMath.CanUseInput(false,true,false)); False(SwordMath.CanUseInput(true,false,false)); False(SwordMath.CanUseInput(false,false,true)); True(SwordMath.CanUseInput(false,false,false)); }),
     ("Precise terrain block rejects approximate visibility", () => { False(SwordMath.CanSee(true,true)); False(SwordMath.CanSee(false,false)); True(SwordMath.CanSee(true,false)); }),
     ("Airborne standing posture without body contact is not grounded", () => { False(FlightMath.HasGroundContact(0)); True(FlightMath.HasGroundContact(-1)); }),
-    ("Normal jump can enable flight after body contact clears", () => { var f=new FlightState(); False(f.UpdateToggle(true,true,true,true,false)); f.UpdateToggle(false,false,true,true,true); True(f.UpdateToggle(true,true,true,true,true)); True(f.IsFlying); }),
-    ("Upward flight input does not cancel flight while body contact stays clear", () => { var f=new FlightState(); f.UpdateToggle(true,true,true,true,true); f.UpdateToggle(false,false,true,true,true); True(f.IsFlying); }),
-    ("Flight starts from an airborne jump press", () => { var f=new FlightState(); True(f.UpdateToggle(true,true,true,true,true)); True(f.IsFlying); }),
-    ("Second airborne jump press toggles flight off", () => { var f=new FlightState(); f.UpdateToggle(true,true,true,true,true); f.UpdateToggle(false,false,true,true,true); True(f.UpdateToggle(true,true,true,true,true)); False(f.IsFlying); }),
-    ("Ground contact always cancels flight", () => { var f=new FlightState(); f.UpdateToggle(true,true,true,true,true); True(f.UpdateToggle(false,false,false,true,true)); False(f.IsFlying); }),
-    ("Ground jump frame cannot accidentally enable flight", () => { var f=new FlightState(); False(f.UpdateToggle(true,true,true,true,false)); False(f.IsFlying); }),
-    ("Hit cancels flight and blocks same held jump from reopening it", () => { var f=new FlightState(); f.UpdateToggle(true,true,true,true,true); True(f.CancelFromHit()); False(f.IsFlying); False(f.UpdateToggle(true,true,true,true,true)); False(f.IsFlying); }),
-    ("Hit lock clears after jump is released", () => { var f=new FlightState(); f.UpdateToggle(true,true,true,true,true); f.CancelFromHit(); f.UpdateToggle(false,false,true,true,true); True(f.UpdateToggle(true,true,true,true,true)); True(f.IsFlying); }),
-    ("Flight keeps configured gravity while idle", () => { float x=0,y=-0.9f; FlightMath.Apply(0.9f,0.22f,0,0,6,0.22f,0.92f,ref x,ref y); NearFloat(-0.198f,y); }),
+    ("Normal jump can enable flight after body contact clears", () => { var f=new FlightState(); False(f.UpdateToggle(true,false,true,true,false)); f.UpdateToggle(false,true,true,true,true); True(f.UpdateToggle(true,false,true,true,true)); True(f.IsFlying); }),
+    ("Upward flight input does not cancel flight while body contact stays clear", () => { var f=new FlightState(); f.UpdateToggle(true,false,true,true,true); f.UpdateToggle(false,true,true,true,true); True(f.IsFlying); }),
+    ("Flight starts from an airborne jump press", () => { var f=new FlightState(); True(f.UpdateToggle(true,false,true,true,true)); True(f.IsFlying); }),
+    ("Second airborne jump press toggles flight off", () => { var f=new FlightState(); f.UpdateToggle(true,false,true,true,true); f.UpdateToggle(false,true,true,true,true); True(f.UpdateToggle(true,false,true,true,true)); False(f.IsFlying); }),
+    ("Ground contact always cancels flight", () => { var f=new FlightState(); f.UpdateToggle(true,false,true,true,true); True(f.UpdateToggle(false,true,false,true,true)); False(f.IsFlying); }),
+    ("Ground jump frame cannot accidentally enable flight", () => { var f=new FlightState(); False(f.UpdateToggle(true,false,true,true,false)); False(f.IsFlying); }),
+    ("Hit cancels flight and blocks same held jump from reopening it", () => { var f=new FlightState(); f.UpdateToggle(true,false,true,true,true); True(f.CancelFromHit()); False(f.IsFlying); False(f.UpdateToggle(true,false,true,true,true)); False(f.IsFlying); }),
+    ("Hit lock clears after jump is released", () => { var f=new FlightState(); f.UpdateToggle(true,false,true,true,true); f.CancelFromHit(); f.UpdateToggle(false,true,true,true,true); True(f.UpdateToggle(true,false,true,true,true)); True(f.IsFlying); }),
+    ("Masked Jump during stun is not a physical release", () => {
+        var f=new FlightState();
+        f.CancelFromHit();
+        // Processed Jump is false during stun, but the physical button stays held.
+        // The second argument is an explicit physical-release observation.
+        for (int i=0;i<5;i++) f.UpdateToggle(false,false,true,false,true);
+        True(f.SuppressToggleUntilJumpRelease);
+        // Vanilla reports a new processed press on recovery, without a real release.
+        False(f.UpdateToggle(true,false,true,true,true));
+        False(f.IsFlying);
+    }),
+    ("Real Jump release during stun allows a later airborne press", () => {
+        var f=new FlightState();
+        f.CancelFromHit();
+        f.UpdateToggle(false,true,true,false,true);
+        False(f.SuppressToggleUntilJumpRelease);
+        True(f.UpdateToggle(true,false,true,true,true));
+        True(f.IsFlying);
+    }),
+    ("Real Jump release on ground clears hit lock without starting flight", () => {
+        var f=new FlightState();
+        f.CancelFromHit();
+        False(f.UpdateToggle(false,true,false,false,false));
+        False(f.SuppressToggleUntilJumpRelease);
+        False(f.IsFlying);
+        True(f.UpdateToggle(true,false,true,true,true));
+    }),
+    ("Flight keeps configured gravity while idle", () => { float x=0,y=0; FlightMath.Apply(0.9f,0.22f,0,0,6,0.22f,0.92f,ref x,ref y); y-=0.9f; NearFloat(-0.198f,y); }),
     ("Flight steering normalizes diagonal input", () => { float x=0,y=0; FlightMath.Apply(0,0.22f,1,1,6,0.5f,1f,ref x,ref y); NearFloat(2.1213202f,x); NearFloat(2.1213202f,y); }),
-    ("Flight idle drag slows horizontal drift", () => { float x=4,y=-0.9f; FlightMath.Apply(0.9f,0.22f,0,0,6,0.22f,0.92f,ref x,ref y); NearFloat(3.68f,x); NearFloat(-0.198f,y); }),
+    ("Flight idle drag slows horizontal drift", () => { float x=4,y=0; FlightMath.Apply(0.9f,0.22f,0,0,6,0.22f,0.92f,ref x,ref y); y-=0.9f; NearFloat(3.68f,x); NearFloat(-0.198f,y); }),
+    ("Zero-gravity flight from rest has no displacement over 100 native ticks", () => {
+        float x=0,y=0;
+        double positionY=0;
+        for (int i=0;i<100;i++) {
+            FlightMath.Apply(0.9f,0f,0,0,6,0.22f,0.92f,ref x,ref y);
+            // Native BodyChunk.Update order: gravity, air friction, then integration/collision.
+            y=(y-0.9f)*0.999f;
+            positionY+=y;
+        }
+        Near(0,positionY);
+        NearFloat(0,y);
+    }),
+    ("Full flight gravity matches native falling displacement over 100 ticks", () => {
+        float x=0,y=0,nativeY=0;
+        double positionY=0,nativePositionY=0;
+        for (int i=0;i<100;i++) {
+            FlightMath.Apply(0.9f,1f,0,0,6,0.22f,1f,ref x,ref y);
+            y=(y-0.9f)*0.999f;
+            nativeY=(nativeY-0.9f)*0.999f;
+            positionY+=y;
+            nativePositionY+=nativeY;
+        }
+        Near(nativePositionY,positionY);
+    }),
+    ("Flight steering affects the current integration step", () => {
+        float x=0,y=0;
+        FlightMath.Apply(0.9f,0.22f,0,1,6,1f,0.92f,ref x,ref y);
+        y=(y-0.9f)*0.999f;
+        NearFloat(5.796198f,y);
+    }),
+    ("Default flight gravity produces only scaled falling displacement over 100 ticks", () => {
+        float x=0,y=0;
+        double positionY=0;
+        for (int i=0;i<100;i++) {
+            FlightMath.Apply(0.9f,FlightMath.DefaultGravityScale,0,0,6,0.22f,0.92f,ref x,ref y);
+            y=(y-0.9f)*0.999f;
+            positionY+=y;
+        }
+        // v[n] = .91908*v[n-1] - .197802; sum the geometric series for n=1..100.
+        if (Math.Abs(positionY - (-216.6840585))>0.001)
+            throw new Exception($"expected deltaY -216.6840585, got {positionY}");
+    }),
+    ("Upward steering contributes its intended displacement on every tick", () => {
+        float x=0,y=0;
+        double positionY=0;
+        for (int i=0;i<100;i++) {
+            FlightMath.Apply(0.9f,0.22f,0,1,6,1f,0.92f,ref x,ref y);
+            y=(y-0.9f)*0.999f;
+            positionY+=y;
+        }
+        // Full steering resets to 6 before scaled gravity/friction: 5.796198 per tick.
+        if (Math.Abs(positionY-579.6198)>0.001)
+            throw new Exception($"expected deltaY 579.6198, got {positionY}");
+    }),
     ("Default flying sword damage is ten", () => NearFloat(10,SwordAttackState.DefaultDamage)),
 };
 int failed = 0;

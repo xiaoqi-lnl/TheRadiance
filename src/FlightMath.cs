@@ -30,13 +30,14 @@ internal static class FlightMath
         if (Math.Abs(inputX) > 0.001f) velocityX = Lerp(velocityX, inputX * maxSpeed, steering);
         else velocityX *= idleDrag;
 
-        // Vanilla already applied full gravity. Reconstruct pre-gravity vertical speed,
-        // apply flight steering/drag, then reapply only the configured gravity fraction.
-        float preGravityY = velocityY + effectiveGravity;
+        // Called BEFORE BodyChunk.Update subtracts full gravity, applies friction,
+        // integrates position and resolves collisions. Compensate only the removed
+        // gravity fraction here; never move positions back after collision handling.
         if (Math.Abs(inputY) > 0.001f)
-            velocityY = Lerp(preGravityY, inputY * maxSpeed, steering) - effectiveGravity * gravityScale;
+            velocityY = Lerp(velocityY, inputY * maxSpeed, steering);
         else
-            velocityY = preGravityY * idleDrag - effectiveGravity * gravityScale;
+            velocityY *= idleDrag;
+        velocityY += effectiveGravity * (1f - gravityScale);
     }
 
     private static float Lerp(float from, float to, float amount) => from + (to - from) * amount;
