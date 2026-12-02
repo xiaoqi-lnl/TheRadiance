@@ -29,10 +29,19 @@ if ($dlls.Count -ne 1 -or $dlls[0].Name -ne 'TheRadiance.dll') { throw 'Unexpect
 $artifactDir = Join-Path $root 'artifacts'
 New-Item -ItemType Directory -Path $artifactDir -Force | Out-Null
 $zip = Join-Path $artifactDir 'TheRadiance-0.6.3.zip'
-Push-Location $mod
-try {
-    Compress-Archive -Path @('newest\plugins\TheRadiance.dll', 'modinfo.json', 'slugbase\radiance.json', 'illustrations\README.txt') -DestinationPath $zip -Force
-} finally { Pop-Location }
+$packageRoot = Join-Path $artifactDir ('five-skills\code-only-package-' + [guid]::NewGuid().ToString('N'))
+$packageFiles = @(
+    @{ Source = 'newest\plugins\TheRadiance.dll'; Relative = 'newest\plugins\TheRadiance.dll' },
+    @{ Source = 'modinfo.json'; Relative = 'modinfo.json' },
+    @{ Source = 'slugbase\radiance.json'; Relative = 'slugbase\radiance.json' },
+    @{ Source = 'illustrations\README.txt'; Relative = 'illustrations\README.txt' }
+)
+foreach ($file in $packageFiles) {
+    $destination = Join-Path $packageRoot $file.Relative
+    New-Item -ItemType Directory -Path (Split-Path -Parent $destination) -Force | Out-Null
+    Copy-Item -LiteralPath (Join-Path $mod $file.Source) -Destination $destination
+}
+Compress-Archive -Path (Join-Path $packageRoot '*') -DestinationPath $zip -Force
 Write-Output "Package: $zip"
 if ($Deploy) {
     if (Get-Process -Name RainWorld -ErrorAction SilentlyContinue) { throw 'Close Rain World before deploying.' }
