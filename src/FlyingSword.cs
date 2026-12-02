@@ -1,0 +1,209 @@
+using System;
+using RWCustom;
+using UnityEngine;
+
+namespace TheRadiance;
+
+internal sealed class FlyingSword : CosmeticSprite, SharedPhysics.IProjectileTracer
+{
+    internal const float LockRange = 800f;
+    private const float Speed = 20f;
+    private const float HitRadius = 3f;
+    private const int Lifetime = 120;
+    private const int TrailCount = 6;
+    private static readonly Color Gold = new(1f, 0.78f, 0.22f);
+    private readonly Player owner;
+    private readonly float damage;
+    private readonly Action<string> reportHit;
+    private readonly Vector2[] trail = new Vector2[TrailCount];
+    private Creature target;
+    private int age;
+
+    internal FlyingSword(Player owner, Creature target, float damage, Action<string> reportHit)
+    {
+        this.owner = owner;
+        this.target = target;
+        this.damage = damage;
+        this.reportHit = reportHit;
+        pos = lastPos = owner.mainBodyChunk.pos;
+        vel = Custom.DirVec(pos, target.mainBodyChunk.pos) * Speed;
+        if (vel.sqrMagnitude < 1f) vel = Vector2.up * Speed;
+        for (int i = 0; i < trail.Length; i++) trail[i] = pos;
+    }
+
+    internal static bool IsTarget(Creature creature, Player owner)
+    {
+        if (creature == null || creature.room != owner.room || creature.slatedForDeletetion ||
+            creature.bodyChunks == null || creature.bodyChunks.Length == 0 ||
+            creature is Player || creature.dead || !creature.canBeHitByWeapons) return false;
+        if (owner.abstractPhysicalObject.rippleLayer != creature.abstractPhysicalObject.rippleLayer &&
+            !owner.abstractPhysicalObject.rippleBothSides && !creature.abstractPhysicalObject.rippleBothSides) return false;
+        ArtificialIntelligence ai = creature.abstractCreature.abstractAI?.RealAI;
+        SocialMemory.Relationship friendship = creature.abstractCreature.state.socialMemory?.GetRelationship(owner.abstractCreature.ID);
+        if (SwordMath.IsCompanion(ai?.friendTracker?.friend == owner, friendship?.like ?? 0f, friendship?.tempLike ?? 0f))
+            return false;
+        CreatureTemplate.Relationship relationship = ai?.tracker != null
+            ? ai.DynamicRelationship(owner.abstractCreature)
+            : creature.Template.CreatureRelationship(owner.Template);
+        var type = relationship.type;
+        bool hostile = relationship.intensity > 0f && (type == CreatureTemplate.Relationship.Type.Eats ||
+            type == CreatureTemplate.Relationship.Type.Attacks ||
+            type == CreatureTemplate.Relationship.Type.Antagonizes ||
+            type == CreatureTemplate.Relationship.Type.AgressiveRival);
+        return SwordMath.CanTarget(creature is Player, creature.dead, hostile);
+    }
+
+    internal static Creature FindTarget(Room room, Player owner, Vector2 origin)
+    {
+        Creature best = null;
+        float bestDistance = LockRange * LockRange;
+        foreach (AbstractCreature abstractCreature in room.abstractRoom.creatures)
+        {
+            Creature candidate = abstractCreature.realizedCreature;
+            if (!IsTarget(candidate, owner)) continue;
+            float distance = (candidate.mainBodyChunk.pos - origin).sqrMagnitude;
+            if (distance > bestDistance || !ClearPath(room, origin, candidate.mainBodyChunk.pos)) continue;
+            best = candidate;
+            bestDistance = distance;
+        }
+        return best;
+    }
+
+    public bool HitThisObject(PhysicalObject obj) => obj is Creature creature && IsTarget(creature, owner);
+    public bool HitThisChunk(BodyChunk chunk)
+    {
+        Vector2 step = pos - lastPos;
+        float time = Custom.CirclesCollisionTime(lastPos.x, lastPos.y, chunk.pos.x, chunk.pos.y,
+            step.x, step.y, HitRadius, chunk.rad);
+        Vector2 contact = Vector2.Lerp(lastPos, pos, Mathf.Clamp01(time));
+        return ClearPath(room, contact, chunk.pos);
+    }
+
+    private static bool ClearPath(Room room, Vector2 from, Vector2 to) =>
+        SwordMath.CanSee(room.VisualContact(from, to),
+            SharedPhysics.RayTraceTilesForTerrainReturnFirstSolid(room, from, to).HasValue);
+
+
+    public override void Update(bool eu)
+    {
+        if (owner.dead || owner.room != room || owner.inShortcut || owner.enteringShortCut.HasValue)
+        { Destroy(); return; }
+        if (SwordMath.IsSimulationPaused(room.game.pauseMenu != null, room.game.pauseUpdate, room.game.GamePaused)) return;
+        if (++age > Lifetime || room.GetTile(pos).Solid) { Destroy(); return; }
+        if (!IsTarget(target, owner)) target = FindTarget(room, owner, pos);
+        if (target != null)
+        {
+            Vector2 aim = target.mainBodyChunk.pos - pos;
+            if (aim.sqrMagnitude > 0.01f)
+            {
+                double angle = SwordMath.TurnTowards(Math.Atan2(vel.y, vel.x), Math.Atan2(aim.y, aim.x), 25d * Math.PI / 180d);
+                vel = new Vector2((float)Math.Cos(angle), (float)Math.Sin(angle)) * Speed;
+            }
+        }
+        for (int i = trail.Length - 1; i > 0; i--) trail[i] = trail[i - 1];
+        trail[0] = pos;
+        base.Update(eu);
+        // Clip at terrain BEFORE sweeping bodies so targets behind a wall cannot be hit.
+        Vector2? wall = SharedPhysics.ExactTerrainRayTracePos(room, lastPos, pos);
+        Vector2 end = wall ?? pos;
+        BodyChunk overlap = FindStartingOverlap(lastPos);
+        if (overlap != null) { pos = lastPos; Hit(overlap); return; }
+        pos = end; // HitThisChunk computes the contact on this same terrain-clipped sweep.
+        SharedPhysics.CollisionResult hit = SharedPhysics.TraceProjectileAgainstBodyChunks(
+            this, room, lastPos, ref end, HitRadius, -1, owner, false);
+        if (hit.chunk != null)
+        {
+            pos = hit.collisionPoint;
+            Hit(hit.chunk);
+            return;
+        }
+        pos = end;
+        if (wall.HasValue) { Impact(false); return; }
+        if (pos.x < 0 || pos.y < 0 || pos.x > room.PixelWidth || pos.y > room.PixelHeight) Destroy();
+    }
+
+    private BodyChunk FindStartingOverlap(Vector2 origin)
+    {
+        foreach (AbstractCreature abstractCreature in room.abstractRoom.creatures)
+        {
+            Creature creature = abstractCreature.realizedCreature;
+            if (!IsTarget(creature, owner)) continue;
+            foreach (BodyChunk chunk in creature.bodyChunks)
+                if ((chunk.pos - origin).sqrMagnitude <= (HitRadius + chunk.rad) * (HitRadius + chunk.rad) &&
+                    ClearPath(room, origin, chunk.pos))
+                    return chunk;
+        }
+        return null;
+    }
+
+    private void Hit(BodyChunk chunk)
+    {
+        if (chunk.owner is Creature creature && IsTarget(creature, owner))
+        {
+            creature.SetKillTag(owner.abstractCreature);
+            creature.Violence(owner.mainBodyChunk, vel.normalized * 4f, chunk, null, Creature.DamageType.Stab, damage, 20f);
+            reportHit?.Invoke($"Flying sword hit {creature.Template.type}: damage={damage}.");
+        }
+        Impact(true);
+    }
+
+    private void Impact(bool creatureHit)
+    {
+        room.PlaySound(creatureHit ? SoundID.Spear_Stick_In_Creature : SoundID.Spear_Stick_In_Wall, pos, 0.65f, 1.35f);
+        for (int i = 0; i < 5; i++)
+            room.AddObject(new Spark(pos, Custom.RNV() * UnityEngine.Random.Range(1f, 5f), Gold, null, 6, 14));
+        Destroy();
+    }
+
+    public override void InitiateSprites(RoomCamera.SpriteLeaser leaser, RoomCamera camera)
+    {
+        leaser.sprites = new FSprite[TrailCount + 4];
+        for (int i = 0; i < TrailCount; i++)
+            leaser.sprites[i] = new FSprite("Futile_White") { color = Gold };
+        leaser.sprites[TrailCount] = new TriangleMesh("Futile_White",
+            new[] { new TriangleMesh.Triangle(0, 1, 2), new TriangleMesh.Triangle(0, 2, 3) }, false, false)
+            { color = new Color(1f, 0.97f, 0.72f) };
+        leaser.sprites[TrailCount + 1] = new FSprite("Futile_White") { color = Gold };
+        leaser.sprites[TrailCount + 2] = new FSprite("Futile_White") { color = Gold };
+        leaser.sprites[TrailCount + 3] = new FSprite("Futile_White") { color = Color.white };
+        AddToContainer(leaser, camera, null);
+    }
+
+    public override void DrawSprites(RoomCamera.SpriteLeaser leaser, RoomCamera camera, float timeStacker, Vector2 camPos)
+    {
+        base.DrawSprites(leaser, camera, timeStacker, camPos);
+        if (slatedForDeletetion || room != camera.room) return;
+        Vector2 center = Vector2.Lerp(lastPos, pos, timeStacker);
+        Vector2 direction = vel.normalized;
+        Vector2 side = Custom.PerpendicularVector(direction);
+        Vector2 start = center;
+        for (int i = 0; i < TrailCount; i++)
+        {
+            Vector2 next = trail[i];
+            Vector2 delta = next - start;
+            Bar(leaser.sprites[i], (start + next) * 0.5f - camPos, 3f * (1f - (float)i / TrailCount),
+                delta.magnitude + 1f, Custom.VecToDeg(delta));
+            leaser.sprites[i].alpha = 0.45f * (1f - (float)i / TrailCount);
+            start = next;
+        }
+        center -= camPos;
+        TriangleMesh blade = (TriangleMesh)leaser.sprites[TrailCount];
+        blade.MoveVertice(0, center + direction * 25f);
+        blade.MoveVertice(1, center - direction * 2f + side * 4f);
+        blade.MoveVertice(2, center - direction * 10f);
+        blade.MoveVertice(3, center - direction * 2f - side * 4f);
+        float angle = Custom.VecToDeg(direction);
+        Bar(leaser.sprites[TrailCount + 1], center - direction * 10f, 15f, 3f, angle);
+        Bar(leaser.sprites[TrailCount + 2], center - direction * 16f, 3f, 10f, angle);
+        Bar(leaser.sprites[TrailCount + 3], center + direction * 5f, 1.5f, 25f, angle);
+    }
+
+    private static void Bar(FSprite sprite, Vector2 center, float width, float height, float rotation)
+    {
+        sprite.x = center.x;
+        sprite.y = center.y;
+        sprite.width = width;
+        sprite.height = height;
+        sprite.rotation = rotation;
+    }
+}

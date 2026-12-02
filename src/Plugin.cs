@@ -1,0 +1,262 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Runtime.CompilerServices;
+using BepInEx;
+using BepInEx.Configuration;
+using HUD;
+using UnityEngine;
+
+namespace TheRadiance;
+
+[BepInPlugin(ModId, "The Radiance", "0.3.1")]
+[BepInDependency("slime-cubed.slugbase")]
+public sealed class Plugin : BaseUnityPlugin
+{
+    public const string ModId = "local.theradiance";
+    private const string CharacterId = "Radiance";
+    private const double SimulationStep = 1d / 40d;
+    private readonly ConditionalWeakTable<AbstractCreature, FaithState> states = new();
+    private readonly Dictionary<FoodMeter, FLabel> labels = new();
+    private ConfigEntry<double> initialFaith;
+    private ConfigEntry<double> passiveDecay;
+    private ConfigEntry<KeyCode> meditationKey;
+    private ConfigEntry<double> meditationRecovery;
+    private ConfigEntry<float> jumpMultiplier;
+    private ConfigEntry<double> swordCost;
+    private ConfigEntry<double> swordCooldown;
+    private ConfigEntry<float> swordDamage;
+    private readonly ConditionalWeakTable<AbstractCreature, SwordAttackState> swordStates = new();
+    private readonly ConditionalWeakTable<Player, LightSource> meditationLights = new();
+
+    private void OnEnable()
+    {
+        initialFaith = Config.Bind("Faith", "InitialFaith", 100d,
+            new ConfigDescription("Starting faith each cycle (0-100).", new AcceptableValueRange<double>(0, 100)));
+        passiveDecay = Config.Bind("Faith", "DecayPerSecond", 0.4d,
+            new ConfigDescription("Faith lost per simulation second. 0 disables passive decay. Applied on next cycle.", new AcceptableValueRange<double>(0, 20)));
+        meditationKey = Config.Bind("Meditation", "Key", KeyCode.F,
+            "Hold this key while stationary to meditate. Radiance cannot pick up items.");
+        meditationRecovery = Config.Bind("Meditation", "RecoveryPerSecond", FaithState.DefaultMeditationRecovery,
+            new ConfigDescription("Extra faith recovered per simulated second while meditating; passive decay still applies.", new AcceptableValueRange<double>(0, 100)));
+        jumpMultiplier = Config.Bind("Movement", "JumpMultiplier", JumpTuning.DefaultMultiplier,
+            new ConfigDescription("Normal standing jump vertical launch/held boost multiplier; 1 restores vanilla. Does not alter wall jumps, flips or long jumps.", new AcceptableValueRange<float>(0.5f, 3f)));
+        swordCost = Config.Bind("FlyingSword", "FaithCost", 2d,
+            new ConfigDescription("Faith spent per sword. No target or insufficient faith costs nothing.", new AcceptableValueRange<double>(0, 100)));
+        swordCooldown = Config.Bind("FlyingSword", "CooldownSeconds", 0.4d,
+            new ConfigDescription("Simulation seconds between swords while held.", new AcceptableValueRange<double>(0.1, 5)));
+        swordDamage = Config.Bind("FlyingSword", "Damage", SwordAttackState.DefaultDamage,
+            new ConfigDescription("Stab damage per sword.", new AcceptableValueRange<float>(0.1f, 20f)));
+        On.Player.Jump += PlayerJump;
+        On.Player.CanIPickThisUp += CanPickUp;
+        On.Player.ctor += PlayerCtor;
+        On.Player.Update += PlayerUpdate;
+        On.Player.AddFood += AddFood;
+        On.Player.AddQuarterFood += AddQuarterFood;
+        On.Player.FoodInRoom_bool += FoodInRoom;
+        On.Player.FoodInRoom_Room_bool += FoodInRoomAt;
+        On.ShelterDoor.Close += ShelterClose;
+        On.HUD.FoodMeter.Draw += DrawFoodMeter;
+        On.HUD.FoodMeter.ClearSprites += ClearFoodMeter;
+        Logger.LogInfo($"Faith and meditation loaded: decay={passiveDecay.Value}/s, hold {meditationKey.Value}, recovery={meditationRecovery.Value}/s before decay.");
+    }
+
+    private void OnDisable()
+    {
+        On.Player.Jump -= PlayerJump;
+        On.Player.CanIPickThisUp -= CanPickUp;
+        On.Player.ctor -= PlayerCtor;
+        On.Player.Update -= PlayerUpdate;
+        On.Player.AddFood -= AddFood;
+        On.Player.AddQuarterFood -= AddQuarterFood;
+        On.Player.FoodInRoom_bool -= FoodInRoom;
+        On.Player.FoodInRoom_Room_bool -= FoodInRoomAt;
+        On.ShelterDoor.Close -= ShelterClose;
+        On.HUD.FoodMeter.Draw -= DrawFoodMeter;
+        On.HUD.FoodMeter.ClearSprites -= ClearFoodMeter;
+        foreach (FLabel label in labels.Values) label.RemoveFromContainer();
+        labels.Clear();
+    }
+
+    private static bool IsRadiance(Player player) => player != null && player.SlugCatClass.value == CharacterId;
+
+    private FaithState StateFor(Player player) => states.GetValue(player.abstractCreature,
+        _ => new FaithState(initialFaith.Value, passiveDecay.Value));
+
+    private void PlayerCtor(On.Player.orig_ctor orig, Player self, AbstractCreature creature, World world)
+    {
+        orig(self, creature, world);
+        if (!IsRadiance(self)) return;
+        FaithState state = StateFor(self);
+        MirrorFood(self, state);
+        Logger.LogInfo($"Radiance initialized: faith={state.Remaining:F2}, decay={passiveDecay.Value:F2}/s.");
+    }
+
+    private void PlayerUpdate(On.Player.orig_Update orig, Player self, bool eu)
+    {
+        if (!IsRadiance(self)) { orig(self, eu); return; }
+        // Use this frame's input and actual displacement, not the previous frame's input.
+        orig(self, eu);
+        FaithState state = StateFor(self);
+        bool wasMeditating = state.IsMeditating;
+        Room room = self.room;
+        bool active = room != null && room.game.IsStorySession && room.game.pauseMenu == null && !self.dead
+            && (room.shelterDoor == null || (!room.shelterDoor.IsOpening && !room.shelterDoor.IsClosing));
+        SwordAttackState attack = swordStates.GetValue(self.abstractCreature, _ => new SwordAttackState());
+        bool attackActive = active && !SwordMath.IsSimulationPaused(room.game.pauseMenu != null, room.game.pauseUpdate, room.game.GamePaused);
+        attack.Advance(SimulationStep, attackActive);
+        bool attacking = self.input[0].thrw; // Follow the player-specific, remapped game action.
+        bool canAttack = attackActive && self.Consious && !self.inShortcut &&
+            !self.enteringShortCut.HasValue && self.grabbedBy.Count == 0 &&
+            SwordMath.CanUseInput(self.Sleeping, self.standStillOnMapButton && self.input[0].mp, self.controller != null);
+        Creature target = attacking && canAttack && attack.Ready
+            ? FlyingSword.FindTarget(room, self, self.mainBodyChunk.pos) : null;
+        if (attack.TryFire(attacking, canAttack, target != null, state, swordCost.Value, swordCooldown.Value))
+        {
+            room.AddObject(new FlyingSword(self, target, swordDamage.Value, message => Logger.LogInfo(message)));
+            room.PlaySound(SoundID.Slugcat_Throw_Spear, self.mainBodyChunk.pos, 0.6f, 1.4f);
+            Logger.LogDebug($"Flying sword fired: target={target.Template.type}, cost={swordCost.Value}.");
+        }
+        bool moving = self.input[0].x != 0 || self.input[0].y != 0 || self.input[0].jmp
+            || self.input[0].analogueDir.sqrMagnitude > 0.01f
+            || (self.mainBodyChunk.pos - self.mainBodyChunk.lastPos).sqrMagnitude > 1f
+            || (self.bodyChunks[1].pos - self.bodyChunks[1].lastPos).sqrMagnitude > 1f;
+        // F may also be bound to vanilla pickup. That input must not disqualify meditation.
+        bool meditate = active && !attacking && Input.GetKey(meditationKey.Value) && self.Consious && !moving
+            && !self.inShortcut && !self.enteringShortCut.HasValue && self.grabbedBy.Count == 0;
+        bool depleted = state.Tick(SimulationStep, active, meditate, meditationRecovery.Value);
+        if (wasMeditating != state.IsMeditating)
+            Logger.LogInfo($"Meditation {(state.IsMeditating ? "started" : "stopped")}: faith={state.Remaining:F2}.");
+        MirrorFood(self, state);
+        UpdateMeditationLight(self, state.IsMeditating);
+        if (depleted)
+        {
+            Logger.LogInfo("Radiance faith depleted: triggering death.");
+            self.Die();
+        }
+    }
+
+    private void PlayerJump(On.Player.orig_Jump orig, Player self)
+    {
+        // Capture vanilla's branch before Jump changes animation/body state.
+        bool normalJump = IsRadiance(self) && !self.dead && self.standing
+            && self.animation == Player.AnimationIndex.None && self.slideCounter <= 0
+            && (self.bodyMode == Player.BodyModeIndex.Stand || self.bodyMode == Player.BodyModeIndex.Default);
+        orig(self);
+        if (!normalJump) return;
+        float firstY = self.bodyChunks[0].vel.y;
+        float secondY = self.bodyChunks[1].vel.y;
+        float boost = self.jumpBoost;
+        JumpTuning.Apply(true, jumpMultiplier.Value, ref firstY, ref secondY, ref boost);
+        self.bodyChunks[0].vel.y = firstY;
+        self.bodyChunks[1].vel.y = secondY;
+        self.jumpBoost = boost;
+    }
+    private static bool CanPickUp(On.Player.orig_CanIPickThisUp orig, Player self, PhysicalObject item) =>
+        !IsRadiance(self) && orig(self, item);
+
+    private void UpdateMeditationLight(Player player, bool meditating)
+    {
+        meditationLights.TryGetValue(player, out LightSource light);
+        if (light != null && (light.slatedForDeletetion || light.room != player.room || !meditating))
+        {
+            light.Destroy();
+            meditationLights.Remove(player);
+            light = null;
+        }
+        if (!meditating || player.room == null) return;
+        if (light == null)
+        {
+            light = new LightSource(player.mainBodyChunk.pos, false, new Color(1f, 0.78f, 0.35f), player)
+            {
+                requireUpKeep = true,
+                affectedByPaletteDarkness = 0f,
+                noGameplayImpact = true
+            };
+            player.room.AddObject(light);
+            meditationLights.Add(player, light);
+        }
+        light.stayAlive = true;
+        light.setPos = player.mainBodyChunk.pos;
+        light.setRad = 85f + 5f * Mathf.Sin(Time.time * 3f);
+        light.setAlpha = 0.65f + 0.06f * Mathf.Sin(Time.time * 3f);
+    }
+    private static void MirrorFood(Player player, FaithState state)
+    {
+        // Write the mirror directly: AddFood/SubtractFood also alter score and shared co-op food.
+        player.playerState.foodInStomach = state.WholeFood;
+        player.playerState.quarterFoodPoints = state.QuarterFood;
+    }
+
+    private static void AddFood(On.Player.orig_AddFood orig, Player self, int amount)
+    {
+        if (!IsRadiance(self)) orig(self, amount);
+    }
+
+    private static void AddQuarterFood(On.Player.orig_AddQuarterFood orig, Player self)
+    {
+        if (!IsRadiance(self)) orig(self);
+    }
+
+    private int FoodInRoom(On.Player.orig_FoodInRoom_bool orig, Player self, bool eatAndDestroy) =>
+        IsRadiance(self) ? StateFor(self).WholeFood : orig(self, eatAndDestroy);
+
+    private int FoodInRoomAt(On.Player.orig_FoodInRoom_Room_bool orig, Player self, Room room, bool eatAndDestroy) =>
+        IsRadiance(self) ? StateFor(self).WholeFood : orig(self, room, eatAndDestroy);
+
+    private void ShelterClose(On.ShelterDoor.orig_Close orig, ShelterDoor self)
+    {
+        if (self.room.game.IsStorySession && self.room.game.StoryCharacter.value == CharacterId)
+        {
+            foreach (Player player in self.room.PlayersInRoom)
+                if (IsRadiance(player) && !player.dead &&
+                    StateFor(player).RefuseSleep(ref player.sleepCounter, ref player.forceSleepCounter, ref player.sleepCurlUp)) return;
+        }
+        orig(self);
+    }
+
+    private void DrawFoodMeter(On.HUD.FoodMeter.orig_Draw orig, FoodMeter self, float timeStacker)
+    {
+        Player player = self.hud.owner as Player;
+        if (IsRadiance(player) && !self.IsPupFoodMeter)
+        {
+            FaithState state = StateFor(player);
+            self.visibleCounter = 40;
+            self.fade = 1f;
+            self.survivalLimit = FaithState.SleepThreshold / 10;
+            // The vanilla meter normally animates loss only during shelter settlement.
+            if (self.showCount > state.WholeFood && self.eatCircleDelay > 7) self.eatCircleDelay = 7;
+            // Vanilla quarter pips only animate upward; explicitly mirror passive loss.
+            if (self.quarterPipShower != null) self.quarterPipShower.displayQuarterFood = state.QuarterFood;
+            if (!labels.TryGetValue(self, out FLabel label))
+            {
+                string font = RWCustom.Custom.GetFont();
+                label = new FLabel(font, "") { alignment = FLabelAlignment.Left };
+                self.hud.fContainers[1].AddChild(label);
+                labels.Add(self, label);
+                Logger.LogInfo($"Faith HUD initialized using current-language font: {font}.");
+            }
+            label.text = string.Format(CultureInfo.InvariantCulture, "FAITH {0:F1} / 100{1}", state.Remaining, state.IsMeditating ? "  MEDITATING" : "");
+            if (swordStates.TryGetValue(player.abstractCreature, out SwordAttackState attack))
+            {
+                if (attack.Feedback == SwordFeedback.NoTarget) label.text += "  SWORD: NO TARGET";
+                else if (attack.Feedback == SwordFeedback.LowFaith) label.text += "  SWORD: LOW FAITH";
+            }
+            label.x = self.pos.x - 8f;
+            label.y = self.pos.y + 30f;
+            label.color = state.Remaining <= 20 ? new Color(1f, 0.4f, 0.2f) : new Color(1f, 0.86f, 0.5f);
+            label.alpha = 1f;
+        }
+        orig(self, timeStacker);
+    }
+
+    private void ClearFoodMeter(On.HUD.FoodMeter.orig_ClearSprites orig, FoodMeter self)
+    {
+        if (labels.TryGetValue(self, out FLabel label))
+        {
+            label.RemoveFromContainer();
+            labels.Remove(self);
+        }
+        orig(self);
+    }
+}

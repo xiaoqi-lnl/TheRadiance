@@ -1,0 +1,11 @@
+{
+  "id": "local.theradiance",
+  "name": "The Radiance - Faith Prototype",
+  "version": "0.3.1",
+  "authors": "Local project",
+  "description": "Faith, stationary meditation and gold homing swords against visible hostile creatures.",
+  "requirements": ["slime-cubed.slugbase"],
+  "requirements_names": ["SlugBase"],
+  "tags": ["Custom Slugcat"],
+  "checksum_override_version": false
+}

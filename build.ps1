@@ -1,0 +1,44 @@
+param([switch]$Deploy, [switch]$PluginOnly)
+$ErrorActionPreference = 'Stop'
+if ($PluginOnly -and !$Deploy) { throw '-PluginOnly requires -Deploy.' }
+$root = $PSScriptRoot
+$env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'
+$env:NUGET_PACKAGES = 'D:\DevTools\NuGetCache'
+foreach ($project in @('tests\FaithTests.csproj', 'src\Radiance.csproj')) {
+    & dotnet restore (Join-Path $root $project) --configfile (Join-Path $root 'NuGet.Config')
+    if ($LASTEXITCODE -ne 0) { throw "Restore failed: $project" }
+}
+& dotnet run --project (Join-Path $root 'tests\FaithTests.csproj') -c Release --no-restore
+if ($LASTEXITCODE -ne 0) { throw 'Faith tests failed' }
+& dotnet build (Join-Path $root 'src\Radiance.csproj') -c Release --no-restore
+if ($LASTEXITCODE -ne 0) { throw 'Plugin build failed' }
+$mod = Join-Path $root 'mod'
+$dlls = @(Get-ChildItem -LiteralPath $mod -Recurse -File -Filter '*.dll')
+if ($dlls.Count -ne 1 -or $dlls[0].Name -ne 'TheRadiance.dll') { throw 'Unexpected DLLs in distribution' }
+$artifactDir = Join-Path $root 'artifacts'
+New-Item -ItemType Directory -Path $artifactDir -Force | Out-Null
+$zip = Join-Path $artifactDir 'TheRadiance-0.3.1.zip'
+Compress-Archive -Path "$mod\*" -DestinationPath $zip -Force
+Write-Output "Package: $zip"
+if ($Deploy) {
+    if (Get-Process -Name RainWorld -ErrorAction SilentlyContinue) { throw 'Close Rain World before deploying.' }
+    $destination = 'D:\SteamLibrary\steamapps\common\Rain World\RainWorld_Data\StreamingAssets\mods\the-radiance'
+    if (Test-Path -LiteralPath $destination) {
+        $metadata = Join-Path $destination 'modinfo.json'
+        if (!(Test-Path -LiteralPath $metadata) -or (Get-Content -LiteralPath $metadata -Raw | ConvertFrom-Json).id -ne 'local.theradiance') {
+            throw 'Destination is not this project; refusing overwrite.'
+        }
+    }
+    if ($PluginOnly) {
+        if (!(Test-Path -LiteralPath (Join-Path $destination 'modinfo.json'))) {
+            throw 'Plugin-only update needs an existing installation. Use -Deploy for initial installation.'
+        }
+        Copy-Item -LiteralPath (Join-Path $mod 'newest\plugins\TheRadiance.dll') -Destination (Join-Path $destination 'newest\plugins\TheRadiance.dll') -Force
+        Copy-Item -LiteralPath (Join-Path $mod 'modinfo.json') -Destination (Join-Path $destination 'modinfo.json') -Force
+    } else {
+        New-Item -ItemType Directory -Path $destination -Force | Out-Null
+        Copy-Item -Path "$mod\*" -Destination $destination -Recurse -Force
+    }
+    Write-Output "Deployed: $destination"
+    Write-Output 'Enable The Radiance - Faith Prototype and SlugBase in Remix, then restart. No save or enabled-mod list was edited.'
+}
