@@ -97,6 +97,7 @@ public sealed class Plugin : BaseUnityPlugin
         On.Player.FoodInRoom_bool += FoodInRoom;
         On.Player.FoodInRoom_Room_bool += FoodInRoomAt;
         On.ShelterDoor.Close += ShelterClose;
+        On.RainWorldGame.Win += RainWorldGameWin;
         On.HUD.FoodMeter.Draw += DrawFoodMeter;
         On.HUD.FoodMeter.ClearSprites += ClearFoodMeter;
         Logger.LogInfo($"Faith and meditation loaded: decay={passiveDecay.Value}/s, hold {meditationKey.Value}, recovery={meditationRecovery.Value}/s before decay.");
@@ -119,6 +120,7 @@ public sealed class Plugin : BaseUnityPlugin
         On.Player.FoodInRoom_bool -= FoodInRoom;
         On.Player.FoodInRoom_Room_bool -= FoodInRoomAt;
         On.ShelterDoor.Close -= ShelterClose;
+        On.RainWorldGame.Win -= RainWorldGameWin;
         On.HUD.FoodMeter.Draw -= DrawFoodMeter;
         On.HUD.FoodMeter.ClearSprites -= ClearFoodMeter;
         foreach (FLabel label in labels.Values) label.RemoveFromContainer();
@@ -328,13 +330,29 @@ public sealed class Plugin : BaseUnityPlugin
     private int FoodInRoomAt(On.Player.orig_FoodInRoom_Room_bool orig, Player self, Room room, bool eatAndDestroy) =>
         IsRadiance(self) ? StateFor(self).WholeFood : orig(self, room, eatAndDestroy);
 
+    private void RainWorldGameWin(On.RainWorldGame.orig_Win orig, RainWorldGame self, bool malnourished, bool fromWarpPoint)
+    {
+        bool radianceStory = self != null && self.IsStorySession && self.StoryCharacter.value == CharacterId;
+        if (radianceStory && !fromWarpPoint && malnourished) return;
+        if (radianceStory && !fromWarpPoint)
+        {
+            foreach (AbstractCreature abstractPlayer in self.Players)
+            {
+                if (abstractPlayer?.state?.dead == true) continue;
+                FaithState state = states.GetValue(abstractPlayer, _ => new FaithState(initialFaith.Value, passiveDecay.Value));
+                if (!FaithState.SleepWinAllowed(true, fromWarpPoint, state.CanHibernate)) return;
+            }
+        }
+        orig(self, malnourished, fromWarpPoint);
+    }
     private void ShelterClose(On.ShelterDoor.orig_Close orig, ShelterDoor self)
     {
         if (self.room.game.IsStorySession && self.room.game.StoryCharacter.value == CharacterId)
         {
+            bool malnourished = self.room.game.GetStorySession.saveState.malnourished;
             foreach (Player player in self.room.PlayersInRoom)
                 if (IsRadiance(player) && !player.dead &&
-                    StateFor(player).RefuseSleep(ref player.sleepCounter, ref player.forceSleepCounter, ref player.sleepCurlUp)) return;
+                    StateFor(player).RefuseSleep(ref player.sleepCounter, ref player.forceSleepCounter, ref player.sleepCurlUp, malnourished)) return;
         }
         orig(self);
     }

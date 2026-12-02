@@ -46,20 +46,18 @@ internal static class DivineProgressionSettlement
         bool survived, bool shelterClosed, bool malnourished, Action nativeSessionEnd)
     {
         int current = DivineProgressionRules.MigrateKarma(karma, karmaCap);
+        karma = current;
         karmaCap = DivineProgressionRules.MaximumKarma;
         bool successfulHibernation = survived && shelterClosed && !malnourished;
-        int settled = DivineProgressionRules.AfterSession(current, survived, successfulHibernation);
-        karma = survived
-            ? DivineProgressionRules.PrepareSurvivalKarmaForVanillaIncrement(current, successfulHibernation)
-            : DivineProgressionRules.PrepareDeathKarmaForSerialization(settled, reinforcedKarma);
+        if (survived && !malnourished)
+            karma = DivineProgressionRules.PrepareSurvivalKarmaForVanillaIncrement(current, successfulHibernation);
         try { nativeSessionEnd(); }
         finally
         {
-            karma = settled;
+            karma = DivineProgressionRules.ClampKarma(karma);
             karmaCap = DivineProgressionRules.MaximumKarma;
         }
     }
-
     internal static string SerializePreservedStoryRank(ref int karma, ref int karmaCap, int currentRank, Func<string> nativeSave)
     {
         int nativeValue = karma;

@@ -27,10 +27,11 @@ internal sealed class FaithState
     internal int WholeFood => QuarterPips / 4;
     internal int QuarterFood => QuarterPips % 4;
     internal bool CanHibernate => remaining >= SleepThreshold;
+    internal static bool SleepWinAllowed(bool radianceStory, bool fromWarpPoint, bool canHibernate) => !radianceStory || fromWarpPoint || canHibernate;
 
-    internal bool RefuseSleep(ref int sleepCounter, ref int forceSleepCounter, ref float curl)
+    internal bool RefuseSleep(ref int sleepCounter, ref int forceSleepCounter, ref float curl, bool malnourished = false)
     {
-        if (CanHibernate) return false;
+        if (CanHibernate && !malnourished) return false;
         // Vanilla enters forced sleep before asking the shelter to close.
         // If closure is refused, undo that sleep state so inputs remain usable.
         sleepCounter = 0;

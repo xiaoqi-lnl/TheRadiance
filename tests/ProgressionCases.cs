@@ -19,13 +19,14 @@ internal static class ProgressionCases
                 bool eligible = shelterClosed && !malnourished;
                 DivineProgressionSettlement.ApplySessionEnd(ref karma, ref cap, false, true, shelterClosed, malnourished, () =>
                 {
-                    Equal(eligible ? 4 : 3, karma); // Value seen by native karma++.
+                    Equal(malnourished || eligible ? 4 : 3, karma); // Native starvation path increments then death-serializes.
                     Equal(9, cap);
                     karma++; // Native SaveState.SessionEnded survival branch.
                     persisted = karma; // Native SaveState serialization writes the resulting field.
                 });
-                Equal(eligible ? 5 : 4, karma);
-                Equal(eligible ? 5 : 4, persisted);
+                Equal(malnourished || eligible ? 5 : 4, karma);
+                int diskKarma = malnourished ? Math.Max(0, persisted - 1) : persisted;
+                Equal(malnourished ? 4 : eligible ? 5 : 4, diskKarma);
                 Equal(9, cap);
             }
         }),
@@ -38,14 +39,14 @@ internal static class ProgressionCases
                 int settled = Math.Max(0, current - 1);
                 DivineProgressionSettlement.ApplySessionEnd(ref karma, ref cap, reinforced, false, false, false, () =>
                 {
-                    Equal(reinforced ? settled : settled + 1, karma);
+                    Equal(current, karma);
                     Equal(9, cap);
-                    first = reinforced ? karma : karma - 1;
-                    second = reinforced ? karma : karma - 1;
+                    first = Math.Max(0, karma - 1);
+                    second = Math.Max(0, karma - 1);
                 });
                 Equal(settled, first);
                 Equal(first, second); // Native serializes the same pre-adjusted value on repeated writes.
-                Equal(settled, karma);
+                Equal(current, karma);
                 Equal(9, cap);
             }
         }),

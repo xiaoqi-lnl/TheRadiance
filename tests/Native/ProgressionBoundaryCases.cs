@@ -1,5 +1,6 @@
 using System;
 using System.Reflection;
+using System.Collections.Generic;
 using TheRadiance;
 
 internal static class ProgressionBoundaryCases
@@ -32,12 +33,12 @@ internal static class ProgressionBoundaryCases
                 if (mode == 2) typeof(SaveState).GetField("sessionEndingFromSpinningTopEncounter", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)!.SetValue(f.Save, true);
                 int persisted = -1;
                 On.SaveState.orig_SessionEnded orig = (self, game, survived, malnourished) => {
-                    Equal(3, self.deathPersistentSaveData.karma);
+                    Equal(mode == 1 ? 4 : 3, self.deathPersistentSaveData.karma);
                     self.deathPersistentSaveData.karma++;
                     persisted = self.deathPersistentSaveData.karma;
                 };
                 CallHook("SessionEnded", orig, f.Save, f.Game, true, mode == 1);
-                Equal(4, persisted); Equal(4, f.Data.karma); Equal(9, f.Data.karmaCap);
+                Equal(mode == 1 ? 5 : 4, persisted); Equal(4, f.Data.karma); Equal(9, f.Data.karmaCap);
             }
         }),
         ("Radiance death hook exposes adjusted values before repeated native save calls", () => {
@@ -46,16 +47,81 @@ internal static class ProgressionBoundaryCases
                 int settled = Math.Max(0, current - 1), first = -1, second = -1, calls = 0;
                 On.SaveState.orig_SessionEnded orig = (self, game, survived, malnourished) => {
                     calls++;
-                    Equal(reinforced, self.deathPersistentSaveData.reinforcedKarma);
-                    Equal(reinforced ? settled : settled + 1, self.deathPersistentSaveData.karma);
+                    Equal(false, self.deathPersistentSaveData.reinforcedKarma);
+                    Equal(current, self.deathPersistentSaveData.karma);
                     Equal(9, self.deathPersistentSaveData.karmaCap);
-                    first = DeathOutput(self.deathPersistentSaveData.karma, reinforced);
-                    second = DeathOutput(self.deathPersistentSaveData.karma, reinforced);
+                    first = Math.Max(0, DeathOutput(self.deathPersistentSaveData.karma, false));
+                    second = Math.Max(0, DeathOutput(self.deathPersistentSaveData.karma, false));
                 };
                 CallHook("SessionEnded", orig, f.Save, f.Game, false, false);
-                Equal(1, calls); Equal(settled, first); Equal(first, second); Equal(settled, f.Data.karma); Equal(9, f.Data.karmaCap);
+                Equal(1, calls); Equal(settled, first); Equal(first, second); Equal(current, f.Data.karma); Equal(9, f.Data.karmaCap);
                 CallHook("SessionEnded", orig, f.Save, f.Game, false, false);
-                Equal(1, calls); Equal(settled, f.Data.karma);
+                Equal(1, calls); Equal(current, f.Data.karma);
+            }
+        }),
+        ("Repeated Radiance death serialization after SessionEnded persists one bounded loss", () => {
+            foreach (int karma in new[] { 0, 4 }) {
+                var f = Story(karma, false); string during = null;
+                On.SaveState.orig_SessionEnded orig = (self, game, survived, malnourished) => {
+                    On.DeathPersistentSaveData.orig_SaveToString saveOrig = (data, died, quit) => "KARMA=" + (died ? Math.Max(0, data.karma - 1) : data.karma);
+                    during = (string)CallHook("DeathPersistentDataToString", saveOrig, self.deathPersistentSaveData, true, false);
+                };
+                CallHook("SessionEnded", orig, f.Save, f.Game, false, false);
+                Equal(karma == 0 ? "KARMA=0" : "KARMA=3", during);
+                Equal(karma, f.Data.karma);
+                On.DeathPersistentSaveData.orig_SaveToString laterOrig = (data, died, quit) => "KARMA=" + (died ? Math.Max(0, data.karma - 1) : data.karma);
+                Equal(during, (string)CallHook("DeathPersistentDataToString", laterOrig, f.Data, true, false));
+                var next = Story(0, false);
+                StoryGameSession reused = Program.Bare<StoryGameSession>();
+                On.StoryGameSession.orig_ctor ctorOrig = (session, slugcat, game) => { session.saveState = f.Save; };
+                CallHook("StorySessionCtor", ctorOrig, reused, new SlugcatStats.Name("Radiance", false), next.Game);
+                Equal(karma == 0 ? 0 : 3, f.Data.karma);
+                string nextDeath = (string)CallHook("DeathPersistentDataToString", laterOrig, f.Data, true, false);
+                Equal(karma == 0 ? "KARMA=0" : "KARMA=2", nextDeath);
+            }
+        }),
+        ("Malnourished Radiance hibernation routes native death save and preserves disk rank", () => {
+            foreach (int karma in new[] { 0, 4 }) {
+                var f = Story(karma, true); RecordShelterClose(f.Game); string serialized = null; int routing = 0;
+                On.SaveState.orig_SessionEnded orig = (self, game, survived, malnourished) => {
+                    Equal(true, survived); Equal(true, malnourished); self.deathPersistentSaveData.karma++; self.deathPersistentSaveData.reinforcedKarma = false;
+                    routing++;
+                    On.DeathPersistentSaveData.orig_SaveToString saveOrig = (data, died, quit) => "KARMA=" + (died ? Math.Max(0, data.karma - 1) : data.karma);
+                    serialized = (string)CallHook("DeathPersistentDataToString", saveOrig, self.deathPersistentSaveData, true, false);
+                };
+                CallHook("SessionEnded", orig, f.Save, f.Game, true, true);
+                Equal(1, routing); Equal("KARMA=" + karma, serialized); Equal(karma, f.Data.karma); Equal(false, f.Data.reinforcedKarma);
+            }
+        }),
+        ("Radiance death transition package and ladder target the persisted loss", () => {
+            var f = Story(4, true);
+            On.SaveState.orig_SessionEnded orig = (self, game, survived, malnourished) => {
+                int packageKarma = self.deathPersistentSaveData.karma; bool reinforced = self.deathPersistentSaveData.reinforcedKarma;
+                int mapTarget = reinforced ? packageKarma : Math.Max(0, Math.Min(packageKarma - 1, self.deathPersistentSaveData.karmaCap));
+                int ladderTarget = packageKarma - (reinforced ? 0 : 1);
+                Equal(4, packageKarma); Equal(false, reinforced); Equal(3, mapTarget); Equal(3, ladderTarget);
+                On.DeathPersistentSaveData.orig_SaveToString saveOrig = (data, died, quit) => "KARMA=" + (died ? Math.Max(0, data.karma - 1) : data.karma);
+                Equal("KARMA=3", (string)CallHook("DeathPersistentDataToString", saveOrig, self.deathPersistentSaveData, true, false));
+            };
+            CallHook("SessionEnded", orig, f.Save, f.Game, false, false); Equal(4, f.Data.karma);
+        }),
+        ("Radiance RainWorldGame.Win blocks both normal and starvation sleep below 60 faith", () => {
+            foreach (var attempt in new[] { (Faith: 59d, Malnourished: false), (Faith: 100d, Malnourished: true) }) {
+                var f = Story(4, false);
+                var abstractPlayer = Program.Bare<AbstractCreature>();
+                var session = (StoryGameSession)typeof(RainWorldGame).GetField("session", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)!.GetValue(f.Game);
+                session.Players = new List<AbstractCreature> { abstractPlayer };
+                Type faithType = typeof(Plugin).Assembly.GetType("TheRadiance.FaithState", true);
+                object lowFaith = Activator.CreateInstance(faithType, BindingFlags.Instance | BindingFlags.NonPublic, null, new object[] { attempt.Faith, 0d }, null);
+                Type tableType = typeof(System.Runtime.CompilerServices.ConditionalWeakTable<,>).MakeGenericType(typeof(AbstractCreature), faithType);
+                object states = Activator.CreateInstance(tableType);
+                tableType.GetMethod("Add").Invoke(states, new[] { abstractPlayer, lowFaith });
+                var plugin = Program.Bare<Plugin>();
+                typeof(Plugin).GetField("states", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(plugin, states);
+                int calls = 0;
+                On.RainWorldGame.orig_Win orig = (game, starved, warp) => calls++;
+                CallInstanceHook("RainWorldGameWin", plugin, orig, f.Game, attempt.Malnourished, false);
+                Equal(0, calls);
             }
         }),
         ("Echo encounter restores its native side effects without raising Radiance karma", () => {
@@ -124,10 +190,16 @@ internal static class ProgressionBoundaryCases
     {
         Room room = Program.Bare<Room>(); room.game = game;
         ShelterDoor door = Program.Bare<ShelterDoor>(); door.room = room;
-        On.ShelterDoor.orig_Close orig = _ => { };
+        On.ShelterDoor.orig_Close orig = door => typeof(ShelterDoor).GetField("closeSpeed", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)!.SetValue(door, 0.003125f);
         CallHook("ShelterClose", orig, door);
     }
 
+    private static object CallInstanceHook(string name, object instance, Delegate orig, params object[] args)
+    {
+        var method = typeof(Plugin).GetMethod(name, BindingFlags.Instance | BindingFlags.NonPublic) ?? throw new Exception($"missing instance hook {name}");
+        var all = new object[args.Length + 1]; all[0] = orig; Array.Copy(args, 0, all, 1, args.Length);
+        return method.Invoke(instance, all);
+    }
     private static object CallHook(string name, Delegate orig, params object[] args)
     {
         var method = Hooks.GetMethod(name, PrivateStatic) ?? throw new Exception($"missing hook {name}");

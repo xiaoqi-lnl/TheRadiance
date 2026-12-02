@@ -2,45 +2,43 @@
 
 ## Status and scope
 
-Implemented in commit `29deeabfbb8bd7ca080b5bfdfb01c0bd2d28404d` on branch `codex/divine-progression` in the isolated repository `D:\SteamLibrary\steamapps\common\Rain World\RainWorld_Data\StreamingAssets\mods\the-radiance\gpt\TheRadiance-second-batch-20261202`, based on `08ec19a6da7dd58ae811bab4d827f3e889031419`. This report covers Task 1 only; it does not claim first-batch integration, user-save migration, deployment, or live game validation.
+Implemented on `codex/divine-progression`, based on `08ec19a6da7dd58ae811bab4d827f3e889031419`. Task 1 only. No first-batch integration, save deployment, game launch, or live user-save validation is claimed.
 
 ## Behavior and interfaces
 
-- `internal static bool DivineProgression.TryGetTier(Player player, out int tier)` returns false (tier 0) unless the player belongs to Radiance story. It reads the current `SaveState.deathPersistentSaveData.karma`; `karma 0..9` maps to tiers `1..10`.
-- Radiance `karmaCap` is 9 in new-source `mod/slugbase/radiance.json`. `SaveState.SaveToString`, `SessionEnded`, and story-restoration paths migrate old save caps to 9 without replacing the saved rank; saved karma is clamped to 0..9.
-- Only a survived session with a recorded ShelterDoor close, `newMalnourished == false`, and no SpinningTop ending gets native `SessionEnded`'s +1. The native increment is offset for unmarked, underfed, or SpinningTop survivals. Ten is the ceiling.
-- Death decreases one rank to a floor of tier 1 even when `reinforcedKarma` is true. Pre-adjustment occurs before native death-save calls; no `Player.Die` charge or parallel progression record was added.
-- Per-`RainWorldGame` settlement guard rejects duplicate end callbacks. Echo `GhostEncounter`, `IncreaseKarmaCapOneStep`, and `ApplyCustomEndGame` retain their native side effects but preserve the current rank at the save boundary. Other slugcats follow native paths.
-- Attach/Detach is paired for all new hooks. The project exposes the actual saved tier, not a constant placeholder; no sword-stat changes or gate-bypass hook were added.
+- `DivineProgression.TryGetTier(Player player, out int tier)` reports the effective Radiance story rank from saved karma; karma 0..9 maps to tiers 1..10. No combat-stat score or gate bypass was added.
+- New Radiance saves use karma cap 9. Old saved ranks migrate without resetting valid karma; invalid values clamp to 0..9.
+- Radiance can hibernate only with Faith ≥ 60 and while not malnourished. Shelter close refuses low-faith/malnourished sleep and restores forced-sleep controls. Native `RainWorldGame.Win` also rejects direct/forced normal and starvation wins that violate these conditions. Warp and other campaigns retain their native path.
+- Only a native accepted shelter close (the door close transition actually advances), a non-malnourished survival, and no SpinningTop ending earns native `SessionEnded`'s +1. Unmarked and SpinningTop survivals offset native increment. Karma is capped at 9.
+- Death loses exactly one rank to a floor of tier 1, even when reinforcement was set. The native pre-death karma stays in memory with reinforcement cleared, so the map and ladder show one loss. A weak in-memory context makes repeated death/ordinary serializer flags write the same bounded terminal outcome; `StoryGameSession` normalizes a reused save to that outcome and clears the context. No second persistent rank or `Player.Die` charge was added.
+- Echo/story restoration preserves the rank at the native save boundary while retaining the other native side effects. Other slugcats use native paths.
 
-## Evidence
+## Native evidence and test approach
 
-Native source read from `D:\SteamLibrary\steamapps\common\Rain World\RainWorld_Data\StreamingAssets\mods\the-radiance\gpt\second-batch-design-20261202\artifacts\native\{SaveState,DeathPersistentSaveData}.cs`:
+Read supplied decompiled `SaveState.cs` and `DeathPersistentSaveData.cs`: `SessionEnded` increments karma on survival; malnourishment clears reinforcement and routes through `SaveWorldStateAndProgression(true)`, which saves DP as death. Native death serialization writes karma-1 unless reinforced. `RainWorldGame.CommunicateWithUpcomingProcess` also subtracts one for the death map when unreinforced; `SleepAndDeathScreen.FoodCountDownDone` targets karma.x-1. `ShelterDoor.Close` only sets positive `closeSpeed` after its native acceptance checks. The installed API decompilation confirms the Win path calls `RainWorldGame.Win(malnourished, fromWarpPoint)`.
 
-- `SaveState.SessionEnded` increments karma inside its survived branch, then calls `SaveWorldStateAndProgression` before returning; death calls `SaveProgressionAndDeathPersistentDataOfCurrentState(saveAsDeath:true, ...)` before returning.
-- Death serialization writes the supplied `karma` if reinforced, otherwise `karma - 1`, and writes `karmaCap`. The hook pre-adjusts the value for this formula before the native save.
-- `GhostEncounter`, `IncreaseKarmaCapOneStep`, and `ApplyCustomEndGame` each assign `karma = karmaCap`; GhostEncounter saves within its method. Their hooks preserve that rank at `DeathPersistentSaveData.SaveToString`/`SaveState.SaveToString` time and restore it after native logic.
-- `sessionEndingFromSpinningTopEncounter` is a public `SaveState` field. Missing reflection metadata fails closed for progression eligibility.
+Controlled-orig tests call actual private production hook handlers, inspect the death save boundary during and after `SessionEnded`, perform the malnourished increment/reinforcement-reset/death-serialization route, check native transition values, exercise save reuse through `StoryGameSession` construction, and call the actual `Plugin.RainWorldGameWin` handler for low-faith and malnourished refusals. Other-campaign/warp eligibility is covered by the shared predicate suite.
 
-Controlled-orig tests invoke the actual private hook handlers through reflection and observe karma, cap, and reinforcement at their save boundaries. The `21/20` intermediate native run exposed that the SpinningTop field lookup ignored its public visibility; the correction made that case pass. A subsequent task-1 native-source audit found EchoEncounter and cap-step rank restoration; targeted RED tests initially failed with `missing hook GhostEncounter`, then passed after adding the required handlers.
-
-A direct attempt to execute the game's `DeathPersistentSaveData.SaveToString(true, false)` outside Unity throws `System.Security.SecurityException: ECall 方法必须打包到系统模块中`, including when `COMPlus_JitMinOpts=1`. The final controlled-orig suite validates the actual production hooks' pre-save values; the native method's output formula is characterized from the supplied decompiled source, not executed in Unity.
+Direct invocation of the native game's `DeathPersistentSaveData.SaveToString(true, false)` outside Unity throws `System.Security.SecurityException: ECall 方法必须打包到系统模块中`, including with `COMPlus_JitMinOpts=1`. Native output formula is therefore characterized from decompiled source; production hooks are behaviorally tested with controlled orig delegates at the actual boundary.
 
 ## Final commands and results
 
-All projects were restored into repository-local short package cache `p` to avoid Windows MAX_PATH issues after relocation; no shared package cache was used.
+Projects were restored using repository-local short cache `p` to avoid Windows MAX_PATH after relocation:
 
 - `dotnet restore tests/FaithTests.csproj --configfile NuGet.Config --packages p`
 - `dotnet restore src/Radiance.csproj --configfile NuGet.Config --packages p`
 - `dotnet restore tests/Native/PlagueNativeTests.csproj --configfile NuGet.Config --packages p`
-- `dotnet run --project tests/FaithTests.csproj -c Release --no-restore` — **100/100 passed**.
-- `dotnet build src/Radiance.csproj -c Release --no-restore -p:RainWorldDir='D:\SteamLibrary\steamapps\common\Rain World'` — **0 warnings, 0 errors** against installed Rain World API assemblies.
-- `dotnet build tests/Native/PlagueNativeTests.csproj -c Release --no-restore -p:RainWorldDir='D:\SteamLibrary\steamapps\common\Rain World'` — **0 warnings, 0 errors**.
-- `tests/RunPlagueNativeTests.ps1` — **23/23 native-boundary regressions passed**, including Task 1 actual-hook tests.
-- `tests/VerifyPlagueIntegration.ps1` and `tests/VerifyFeatherIntegration.ps1` — both passed.
-
-Logs are in `artifacts/second-batch/task-1-{full-tests,plugin-build,native-build,native-tests,plague-integration,feather-integration}.txt`.
+- `dotnet build src/Radiance.csproj -c Release --no-restore -p:RainWorldDir='D:\SteamLibrary\steamapps\common\Rain World'` — 0 warnings, 0 errors.
+- `dotnet build tests/Native/PlagueNativeTests.csproj -c Release --no-restore -p:RainWorldDir='D:\SteamLibrary\steamapps\common\Rain World'` — 0 warnings, 0 errors.
+- `dotnet run --project tests/FaithTests.csproj -c Release --no-restore` — 102/102 passed.
+- `$env:COMPlus_JitMinOpts='1'; .\tests\RunPlagueNativeTests.ps1` — 27/27 passed.
+- `.	estsVerifyPlagueIntegration.ps1` and `.	estsVerifyFeatherIntegration.ps1` — passed.
+- `git diff --check` — passed.
 
 ## Remaining validation
 
-No Rain World process was launched, and no installed user saves or configuration were changed. Live shelter closure, cycle reload, death persistence, story ending, and actual Unity native serialization remain unverified. Direct serializer invocation is blocked by the ECall requirement above; the game must be available in Unity for that acceptance.
+No Rain World process was launched and no installed saves/configuration were changed. Live shelter close, cycle reload, death persistence, actual Unity serializer output, and menu animation remain unverified because the native serializer requires Unity's ECall runtime.
+
+## Review round 1 corrections and latest user rule
+
+The three review findings are addressed in this candidate: repeated post-handler saves are idempotent and bounded; malnourished legacy callbacks preserve the on-disk rank despite native death routing; and death map/ladder consume native pre-death karma rather than a pre-settled field. The latest user rule is implemented at both shelter close and `RainWorldGame.Win`: malnourishment blocks sleep at any faith, and faith below 60 blocks sleep at normal and forced/starvation paths.

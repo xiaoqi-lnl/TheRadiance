@@ -7,16 +7,20 @@ namespace TheRadiance;
 internal static class DivineProgression
 {
     private sealed class PendingHibernation { }
+    private sealed class DeathContext { internal int TerminalKarma; }
     private static ConditionalWeakTable<SaveState, PendingHibernation> pendingHibernation = new();
     private static ConditionalWeakTable<RainWorldGame, ProgressionSessionGuard> settledSessions = new();
+    private static ConditionalWeakTable<DeathPersistentSaveData, DeathContext> deathContexts = new();
     private static SaveState storyRestoreSave;
     private static int storyRestoreKarma;
     private static readonly FieldInfo spinningTopEndingField = typeof(SaveState).GetField("sessionEndingFromSpinningTopEncounter", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+    private static readonly FieldInfo shelterCloseSpeedField = typeof(ShelterDoor).GetField("closeSpeed", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
 
     internal static void Attach()
     {
         On.ShelterDoor.Close += ShelterClose;
         On.SaveState.SessionEnded += SessionEnded;
+        On.StoryGameSession.ctor += StorySessionCtor;
         On.SaveState.ApplyCustomEndGame += ApplyCustomEndGame;
         On.SaveState.GhostEncounter += GhostEncounter;
         On.SaveState.IncreaseKarmaCapOneStep += IncreaseKarmaCapOneStep;
@@ -28,6 +32,7 @@ internal static class DivineProgression
     {
         On.ShelterDoor.Close -= ShelterClose;
         On.SaveState.SessionEnded -= SessionEnded;
+        On.StoryGameSession.ctor -= StorySessionCtor;
         On.SaveState.ApplyCustomEndGame -= ApplyCustomEndGame;
         On.SaveState.GhostEncounter -= GhostEncounter;
         On.SaveState.IncreaseKarmaCapOneStep -= IncreaseKarmaCapOneStep;
@@ -35,6 +40,7 @@ internal static class DivineProgression
         On.DeathPersistentSaveData.SaveToString -= DeathPersistentDataToString;
         pendingHibernation = new ConditionalWeakTable<SaveState, PendingHibernation>();
         settledSessions = new ConditionalWeakTable<RainWorldGame, ProgressionSessionGuard>();
+        deathContexts = new ConditionalWeakTable<DeathPersistentSaveData, DeathContext>();
         storyRestoreSave = null;
         storyRestoreKarma = 0;
     }
@@ -45,7 +51,8 @@ internal static class DivineProgression
         if (player == null || player.room == null || player.room.game == null || !IsRadianceStory(player.room.game)) return false;
         SaveState save = player.room.game.GetStorySession.saveState;
         if (save?.deathPersistentSaveData == null) return false;
-        tier = DivineProgressionRules.TierFromKarma(save.deathPersistentSaveData.karma);
+        int karma = deathContexts.TryGetValue(save.deathPersistentSaveData, out DeathContext context) ? context.TerminalKarma : save.deathPersistentSaveData.karma;
+        tier = DivineProgressionRules.TierFromKarma(karma);
         return true;
     }
 
@@ -79,10 +86,26 @@ internal static class DivineProgression
 
     private static void ShelterClose(On.ShelterDoor.orig_Close orig, ShelterDoor self)
     {
+        float before = self == null || shelterCloseSpeedField == null ? 0f : (float)shelterCloseSpeedField.GetValue(self);
         orig(self);
         if (self?.room?.game == null || !IsRadianceStory(self.room.game)) return;
+        float after = shelterCloseSpeedField == null ? before : (float)shelterCloseSpeedField.GetValue(self);
+        if (after <= before) return;
         SaveState save = self.room.game.GetStorySession.saveState;
         if (save != null) pendingHibernation.GetValue(save, _ => new PendingHibernation());
+    }
+
+    private static void StorySessionCtor(On.StoryGameSession.orig_ctor orig, StoryGameSession self,
+        SlugcatStats.Name saveStateNumber, RainWorldGame game)
+    {
+        orig(self, saveStateNumber, game);
+        if (self?.saveState?.deathPersistentSaveData == null || !IsRadianceStory(game)) return;
+        DeathPersistentSaveData data = self.saveState.deathPersistentSaveData;
+        if (!deathContexts.TryGetValue(data, out DeathContext context)) return;
+        data.karma = context.TerminalKarma;
+        data.karmaCap = DivineProgressionRules.MaximumKarma;
+        deathContexts.Remove(data);
+        pendingHibernation.Remove(self.saveState);
     }
 
     private static void SessionEnded(On.SaveState.orig_SessionEnded orig, SaveState self,
@@ -98,9 +121,17 @@ internal static class DivineProgression
         bool shelterClosed = pendingHibernation.TryGetValue(self, out _) && !IsSpinningTopEnding(self);
         pendingHibernation.Remove(self);
         DeathPersistentSaveData data = self.deathPersistentSaveData;
+        int current = DivineProgressionRules.MigrateKarma(data.karma, data.karmaCap);
+        if (!survived || newMalnourished)
+        {
+            int terminal = survived ? current : Math.Max(0, current - 1);
+            deathContexts.Remove(data);
+            deathContexts.Add(data, new DeathContext { TerminalKarma = terminal });
+        }
         DivineProgressionSettlement.ApplySessionEnd(ref data.karma, ref data.karmaCap,
             data.reinforcedKarma, survived, shelterClosed, newMalnourished,
-            () => orig(self, game, survived, newMalnourished));
+            () => { if (!survived) data.reinforcedKarma = false; orig(self, game, survived, newMalnourished); });
+        if (newMalnourished) data.karma = current;
     }
 
     private static void ApplyCustomEndGame(On.SaveState.orig_ApplyCustomEndGame orig, SaveState self,
@@ -149,6 +180,17 @@ internal static class DivineProgression
     private static string DeathPersistentDataToString(On.DeathPersistentSaveData.orig_SaveToString orig,
         DeathPersistentSaveData self, bool saveAsIfPlayerDied, bool saveAsIfPlayerQuit)
     {
+        if (deathContexts.TryGetValue(self, out DeathContext context))
+        {
+            int nativeKarma = self.karma;
+            bool nativeReinforced = self.reinforcedKarma;
+            int nativeCap = self.karmaCap;
+            self.karma = saveAsIfPlayerDied ? context.TerminalKarma + 1 : context.TerminalKarma;
+            self.reinforcedKarma = false;
+            self.karmaCap = DivineProgressionRules.MaximumKarma;
+            try { return orig(self, saveAsIfPlayerDied, saveAsIfPlayerQuit); }
+            finally { self.karma = nativeKarma; self.reinforcedKarma = nativeReinforced; self.karmaCap = nativeCap; }
+        }
         if (storyRestoreSave == null || !ReferenceEquals(self, storyRestoreSave.deathPersistentSaveData))
             return orig(self, saveAsIfPlayerDied, saveAsIfPlayerQuit);
         return DivineProgressionSettlement.SerializePreservedStoryRank(
