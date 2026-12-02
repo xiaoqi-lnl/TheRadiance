@@ -184,9 +184,8 @@ public sealed class Plugin : BaseUnityPlugin
 
     private static bool IsGrounded(Player player)
     {
-        if (player.standing) return true;
         for (int i = 0; i < player.bodyChunks.Length; i++)
-            if (player.bodyChunks[i] != null && player.bodyChunks[i].ContactPoint.y < 0) return true;
+            if (player.bodyChunks[i] != null && FlightMath.HasGroundContact(player.bodyChunks[i].ContactPoint.y)) return true;
         return false;
     }
 
