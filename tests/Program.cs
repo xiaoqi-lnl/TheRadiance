@@ -66,6 +66,15 @@ var cases = new (string, Action)[] {
     ("Rage attacks other living creatures but never Radiance or itself", () => { True(PlagueRules.RageTarget(false,false,false)); False(PlagueRules.RageTarget(true,false,false)); False(PlagueRules.RageTarget(false,true,false)); False(PlagueRules.RageTarget(false,false,true)); }),
     ("Abstract and inactive-room deaths do not settle in a cached room", () => { False(PlagueRules.CanSettleDeath(false,true)); False(PlagueRules.CanSettleDeath(true,false)); True(PlagueRules.CanSettleDeath(true,true)); }),
     ("Visible faith motes do not depend on gain at the cap", () => { var f=new FaithState(100,0.8); Near(0,f.Recover(5)); True(PlagueRules.ShowMotes(true,true)); False(PlagueRules.ShowMotes(false,true)); False(PlagueRules.ShowMotes(true,false)); }),
+    ("Feather tail has seven ordered visual layers", () => { Equal(7,FeatherLayout.Count); for(int i=0;i<7;i++){var p=FeatherLayout.Pose(i,0); True(p.Anchor>=0 && p.Anchor<=1); True(p.LengthScale>0);} }),
+    ("Paired feathers mirror their image orientation", () => { for(int i=0;i<6;i+=2){True(FeatherLayout.Pose(i,0).Mirror); False(FeatherLayout.Pose(i+1,0).Mirror);} False(FeatherLayout.Pose(6,0).Mirror); }),
+    ("Center feather covers distal layered seam", () => { var center=FeatherLayout.Pose(6,0); True(center.Anchor>FeatherLayout.Pose(0,0).Anchor); True(center.LengthScale>=FeatherLayout.Pose(4,0).LengthScale); }),
+    ("Feather phase gives bounded independent movement", () => { var a=FeatherLayout.Pose(0,0); var b=FeatherLayout.Pose(0,1); True(System.Math.Abs(a.AngleDegrees-b.AngleDegrees)>0.01); for(int i=0;i<6;i++) True(System.Math.Abs(FeatherLayout.Pose(i,99).AngleDegrees)<=32); }),
+    ("Tail path measures actual segment arc length", () => Near(7,FeatherLayout.PathLength(new[]{new TailPoint(0,0),new TailPoint(3,0),new TailPoint(3,4)}))),
+    ("Feather roots interpolate by arc length instead of segment index", () => {var p=FeatherLayout.Sample(new[]{new TailPoint(0,0),new TailPoint(2,0),new TailPoint(2,8)},0.5,out var t); Near(2,p.X);Near(3,p.Y);Near(0,t.X);Near(1,t.Y);}),
+    ("Repeated tail points do not create invalid tangents", () => {var p=FeatherLayout.Sample(new[]{new TailPoint(1,2),new TailPoint(1,2),new TailPoint(5,2)},0.5,out var t);Near(3,p.X);Near(2,p.Y);Near(1,t.X);Near(0,t.Y);}),
+    ("Tail endpoints are clamped safely", () => {var points=new[]{new TailPoint(2,3),new TailPoint(6,3)};Near(2,FeatherLayout.Sample(points,-1,out _).X);Near(6,FeatherLayout.Sample(points,2,out _).X);}),
+    ("Collapsed tail path has a finite usable fallback", () => {var p=FeatherLayout.Sample(new[]{new TailPoint(4,5),new TailPoint(4,5)},0.4,out var t);Near(4,p.X);Near(5,p.Y);Near(1,t.X);Near(0,t.Y);}),
 };
 int failed = 0;
 foreach (var (name, test) in cases) { try { test(); Console.WriteLine("PASS " + name); } catch (Exception e) { failed++; Console.WriteLine("FAIL " + name + ": " + e.Message); } }
