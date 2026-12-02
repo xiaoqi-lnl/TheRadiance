@@ -139,7 +139,7 @@ internal class PlagueRing : CosmeticSprite
         FAtlasElement image = art?.GetElement(lifetime > 0);
         if (image != null)
         {
-            leaser.sprites = new FSprite[] { new FSprite(image) { color = Color.white, alpha = opacity,
+            leaser.sprites = new FSprite[] { new PlagueRingRender.Image(image, camera.game.rainWorld.Shaders["Background"]) { color = Color.white, alpha = opacity,
                 scale = radius * 2f / image.sourceSize.x } };
             AddToContainer(leaser, camera, null);
             return;
@@ -152,14 +152,20 @@ internal class PlagueRing : CosmeticSprite
             triangles[a] = new TriangleMesh.Triangle(a, a + 1, b);
             triangles[a + 1] = new TriangleMesh.Triangle(a + 1, b + 1, b);
         }
-        leaser.sprites = new FSprite[] { new TriangleMesh("Futile_White", triangles, false, false) {
+        leaser.sprites = new FSprite[] { new PlagueRingRender.Mesh(triangles, camera.game.rainWorld.Shaders["Background"]) {
             color = owner == null ? PlagueEyes.Orange : new Color(1f, 0.72f, 0.25f), alpha = opacity
         } };
         AddToContainer(leaser, camera, null);
     }
 
-    public override void AddToContainer(RoomCamera.SpriteLeaser leaser, RoomCamera camera, FContainer container) =>
+    public override void AddToContainer(RoomCamera.SpriteLeaser leaser, RoomCamera camera, FContainer container)
+    {
         base.AddToContainer(leaser, camera, container ?? camera.ReturnFContainer("Foreground"));
+        // The masked overlay must render AFTER the terrain's shadow/creature grab.
+        // Its shader clips character silhouettes rather than joining their shadow pass.
+        if (container == null)
+            foreach (FSprite sprite in leaser.sprites) sprite.MoveInFrontOfOtherNode(camera.levelGraphic);
+    }
 
     public override void DrawSprites(RoomCamera.SpriteLeaser leaser, RoomCamera camera, float timeStacker, Vector2 camPos)
     {

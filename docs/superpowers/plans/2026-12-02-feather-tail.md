@@ -11,4 +11,4 @@ DMS changes tail[]/index2 mesh; native container puts appended sprites in Foregr
 - [x] Implement image loading and appended sprites after native init; post-draw layering/tail visibility, per-camera cleanup and pause-aware phase; compile native APIs.
 - [x] Add single-PNG deployment helper/guide, update version0.5.0/build; independent review and targeted repairs.
 - [x] After user exit, found installed flight/plague updates; integrated main80a90e1, rebuilt/reviewed, backed up current DLL/metadata and deployed0.5.0 only. Config/JSON/skins untouched.
-- [ ] Final PNG from user, then actual tail image/animation/DMS and shape checks.
+- [ ] User PNG received, inspected and selectively deployed (128x32). Await user-operated actual tail image/animation/DMS and shape checks.

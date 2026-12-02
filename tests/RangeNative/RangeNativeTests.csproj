@@ -13,5 +13,6 @@
     <Reference Include="UnityEngine.CoreModule"><HintPath>$(RainWorldDir)\RainWorld_Data\Managed\UnityEngine.CoreModule.dll</HintPath></Reference>
     <Reference Include="UnityEngine.ImageConversionModule"><HintPath>$(RainWorldDir)\RainWorld_Data\Managed\UnityEngine.ImageConversionModule.dll</HintPath></Reference>
     <Reference Include="System.Drawing" />
+    <Reference Include="Mono.Cecil"><HintPath>$(RainWorldDir)\BepInEx\core\Mono.Cecil.dll</HintPath></Reference>
   </ItemGroup>
 </Project>

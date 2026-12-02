@@ -9,6 +9,7 @@
     <Compile Include="..\src\SwordGrowth.cs" Link="SwordGrowth.cs" />
     <Compile Include="..\src\PlagueState.cs" Link="PlagueState.cs" />
     <Compile Include="..\src\TeleportState.cs" Link="TeleportState.cs" />
+    <Compile Include="..\src\FaceLaserState.cs" Link="FaceLaserState.cs" />
     <Compile Include="..\src\FlightState.cs" Link="FlightState.cs" />
     <Compile Include="..\src\FlightMath.cs" Link="FlightMath.cs" />
     <Compile Include="..\src\FeatherLayout.cs" Link="FeatherLayout.cs" />

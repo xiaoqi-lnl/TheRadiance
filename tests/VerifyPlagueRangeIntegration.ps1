@@ -47,6 +47,24 @@ try {
     if ($visible.Count -ne 1 -or $upload.Count -ne 1 -or $visible[0].Offset -ge $upload[0].Offset) {
         throw 'A fully transparent PNG must be rejected before atlas registration can hide its fallback marker.'
     }
+    $render = $assembly.MainModule.Types | Where-Object Name -eq 'PlagueRingRender'
+    $configure = $render.Methods | Where-Object Name -eq 'Configure'
+    $strings = @($configure.Body.Instructions | Where-Object { $_.OpCode.Name -eq 'ldstr' } | ForEach-Object Operand)
+    if ($strings.Count -ne 2 -or $strings[0] -ne '_LevelTex' -or $strings[1] -ne '_SlopedTerrainMask' -or
+        (Calls $configure 'get_whiteTexture').Count -ne 1 -or (Calls $configure 'get_blackTexture').Count -ne 1 -or
+        (Calls $configure 'SetTexture').Count -ne 2) {
+        throw 'Ring materials must privately ignore terrain depth while retaining the native creature grab mask.'
+    }
+    foreach ($name in @('ImageLayer','MeshLayer')) {
+        $layer = $render.NestedTypes | Where-Object Name -eq $name
+        if ((Calls ($layer.Methods | Where-Object Name -eq '.ctor') 'Configure').Count -ne 1) {
+            throw "$name must configure its own Futile material."
+        }
+    }
+    if (@($render.NestedTypes.Methods.Body.Instructions | Where-Object {
+        $_.Operand -is [Mono.Cecil.MethodReference] -and $_.Operand.Name.StartsWith('SetGlobal')
+    }).Count -ne 0) { throw 'Ring rendering must not override global world textures.' }
+    'PASS compiled ring render: image and mesh use isolated materials with native creature masking'
     'PASS compiled range contract: meditation infection precedes terrain-gated repulsion'
     'PASS compiled range contract: death spread uses shared radius/layer policy without terrain gating'
     'PASS compiled range contract: ring lifecycle runs on every player tick'

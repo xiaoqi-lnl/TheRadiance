@@ -22,12 +22,13 @@ if ($LASTEXITCODE -ne 0) { throw 'Range regression build failed' }
 & (Join-Path $root 'tests\VerifyPlagueRangeIntegration.ps1')
 & (Join-Path $root 'tests\VerifyFeatherIntegration.ps1')
 & (Join-Path $root 'tests\VerifyTeleportIntegration.ps1')
+& (Join-Path $root 'tests\VerifyFlightBeamIntegration.ps1')
 $mod = Join-Path $root 'mod'
 $dlls = @(Get-ChildItem -LiteralPath $mod -Recurse -File -Filter '*.dll')
 if ($dlls.Count -ne 1 -or $dlls[0].Name -ne 'TheRadiance.dll') { throw 'Unexpected DLLs in distribution' }
 $artifactDir = Join-Path $root 'artifacts'
 New-Item -ItemType Directory -Path $artifactDir -Force | Out-Null
-$zip = Join-Path $artifactDir 'TheRadiance-0.5.2.zip'
+$zip = Join-Path $artifactDir 'TheRadiance-0.6.1.zip'
 Compress-Archive -Path "$mod\*" -DestinationPath $zip -Force
 Write-Output "Package: $zip"
 if ($Deploy) {

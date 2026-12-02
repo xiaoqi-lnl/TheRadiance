@@ -1,0 +1,60 @@
+辐光猫 The Radiance 0.5.1 — 朋友安装说明
+======================================
+
+一、先装两个依赖
+1. 安装雨世界。此包的编译和验证环境为 Windows / Rain World 1.11.8，先与作者保持相同游戏版本。
+2. 在 Steam 创意工坊订阅 SlugBase：
+   https://steamcommunity.com/sharedfiles/filedetails/?id=2933196558
+3. 要显示包内的王冠和光翼，再订阅 Dress My Slugcat（DMS）：
+   https://steamcommunity.com/sharedfiles/filedetails/?id=2948971756
+   若工坊提示其他依赖，也按提示订阅。依赖MOD请从各自作者页面获取，本ZIP不附它们的DLL。
+
+二、解压到哪里
+1. 先关闭游戏。
+2. 解压 TheRadiance-0.5.1-Friends.zip，会得到“the-radiance”文件夹和这份说明。
+3. Steam库右键雨世界 → 管理 → 浏览本地文件。
+4. 把整个 the-radiance 文件夹放进：
+   Rain World\RainWorld_Data\StreamingAssets\mods\
+5. 最终必须能找到：
+   Rain World\RainWorld_Data\StreamingAssets\mods\the-radiance\modinfo.json
+   不要再多套一层同名目录，也不要把DLL单独放到游戏根目录。
+6. 如果以前装过本MOD，关闭游戏后先把旧的 the-radiance 文件夹移到 mods 目录之外备份，再放入新文件夹；不要在 mods 内留下同ID的旧副本。
+
+三、启用角色和同款皮肤
+1. 启动游戏，在 Remix 中启用 SlugBase、The Radiance - Faith Prototype，以及 Dress My Slugcat。
+2. 应用MOD并按提示重启游戏。
+3. 进入故事模式，选择 The Radiance。对尚未设置DMS外观的新玩家，本包自动把辐光的默认部位绑定到 The Radiance 皮肤，无须逐部位手动配王冠和光翼。
+4. 已有DMS自定义部位、颜色和尾巴设置优先保留。若之前选了别的皮肤而希望改用本包，可在 Get Fancy 中为 Radiance 恢复该角色默认外观，或手动选择 The Radiance 的头部、胳膊等部位；不要用 Wipe All Presets 清空其他角色预设。
+5. 默认皮肤需要DMS已启用且包内皮肤素材存在。找不到时检查 the-radiance\dressmyslugcat\radiance\metadata.json，也可在主菜单进入Get Fancy使用 Reload Atlases，再退出Get Fancy回到主菜单，让默认绑定重新检查素材，然后进入故事模式。
+6. 没有DMS时角色核心玩法仍可运行，但不会自动显示这套王冠/光翼。
+
+四、怎么玩
+- 信仰值代替食物，归零死亡；不能靠普通进食回复，也不能拾取物品。
+- 原地按住 F：冥想回复并释放震退/感染脉冲。感染可穿墙，震退不会穿墙。
+- 按住游戏“投掷”动作：自动追踪飞剑；跟随游戏重绑定，不是额外固定的K键。
+- 正常跳离地面、松开跳跃后，再在空中点按跳跃开启飞行；再点一次退出，触地或有效受击自动关闭。
+- 带程序柔性尾羽、冥想范围环和死亡传播范围环。尾羽PNG已经包含，不需要自己再画或复制作者电脑上的素材。
+- 本版用于单人故事模式；尚未完成联机/混合猫本地合作适配。
+
+五、为什么朋友的数值可能和作者不一样
+本包不复制作者的个人配置或存档。首次启用会在游戏 BepInEx\config\local.theradiance.cfg 生成默认配置。
+插件默认是每秒消耗0.4信仰、冥想额外回复2.4（净回复2/s）、普通跳跃倍率1.2。
+如需作者目前使用的三项调参，先退出游戏，再在对应已有节内改值（不要重复添加整节，也不要删除其他项）：
+  [Faith]      DecayPerSecond = 0.8
+  [Meditation] RecoveryPerSecond = 2.8
+  [Movement]   JumpMultiplier = 1.3
+角色移动倍率使用包内源码角色定义，并非作者可能另行修改过的本机JSON。
+
+六、常见问题
+- Remix里看不到MOD：先检查上面的modinfo.json路径，通常是解压多套了一层目录。
+- 看得到角色但没有王冠/光翼：确认DMS与本MOD都已启用、完整皮肤目录存在，并重启。若已有其他换装选择，本包会保留它；可用Get Fancy恢复Radiance默认或手动选本包部位。本包不复制作者个人DMS记录。
+- 没有柔性尾羽：确认 the-radiance\illustrations\radiance_feather.png 存在，并且配置 [FeatherTail] Enabled = true。
+- 出现不兼容或报错：先确认游戏版本与依赖版本；保留游戏 BepInEx\LogOutput.log 发给作者，说明刚刚做了什么。不要发送自己的存档或整个游戏目录。
+- 卸载：先在Remix禁用本MOD并应用，再退出游戏。如果要移除文件，只移除本MOD的 the-radiance 文件夹，不删除别的MOD、依赖或存档。
+
+包内包含本插件、角色JSON、作者尾羽PNG和用户指定的DMS皮肤（原metadata保留ssln署名）。没有游戏文件、第三方MOD程序集、个人配置或存档。
+目前仍是开发版本：十阶神力、分级感染、其余四大神技、传送与专属终局还未实装。
+
+安装规则参考：
+SlugBase官方模板说明：https://slimecubed.github.io/slugbase/articles/template.html
+DMS作者皮肤指南：https://steamcommunity.com/sharedfiles/filedetails/?id=2902555797

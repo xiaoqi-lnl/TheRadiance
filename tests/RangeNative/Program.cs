@@ -274,6 +274,113 @@ internal static class Program
                 True(f.Hosts.Contains(target.abstractCreature),"Wall blocked meditation infection");
                 Near(0,target.mainBodyChunk.vel.sqrMagnitude); Equal(0,target.stun);
             }),
+            ("Actual meditation infection snapshots neutral eligibility for repeated sword hits", () => {
+                var f = new Fixture(); ClearTiles(f.Room);
+                var target=Creature(f.Room,160,100); f.Room.abstractRoom.creatures.Add(target.abstractCreature);
+                f.Tick(true);
+                True(f.Hosts.Contains(target.abstractCreature));
+                object host=f.Hosts[target.abstractCreature];
+                True((bool)host.GetType().GetField("OriginallyAttackable",Hidden).GetValue(host));
+                f.InstallSwordCallbacks();
+                True(SwordTarget(target,f.Owner));
+                True(SwordTarget(target,f.Owner));
+                Equal(1,HitTarget(f.Owner,target));
+                True(SwordTarget(target,f.Owner));
+                Equal(2,HitTarget(f.Owner,target));
+            }),
+            ("Actual infection snapshots hostile targets while retaining friendTracker and SocialMemory protection", () => {
+                var f = new Fixture(); ClearTiles(f.Room);
+                var hostile=Creature(f.Room,140,100); SetHostile(hostile,f.Owner); f.Room.abstractRoom.creatures.Add(hostile.abstractCreature);
+                var pet=Creature(f.Room,150,100); SetRecognizedFriend(pet,f.Owner); f.Room.abstractRoom.creatures.Add(pet.abstractCreature);
+                var memoryPet=Creature(f.Room,170,100); SetSocialFriend(memoryPet,f.Owner,0.8f,0.8f); f.Room.abstractRoom.creatures.Add(memoryPet.abstractCreature);
+                f.Tick(true);
+                True(f.Hosts.Contains(hostile.abstractCreature)); True(f.Hosts.Contains(pet.abstractCreature)); True(f.Hosts.Contains(memoryPet.abstractCreature));
+                True(OriginallyAttackable(f.Hosts[hostile.abstractCreature]));
+                False(OriginallyAttackable(f.Hosts[pet.abstractCreature]));
+                False(OriginallyAttackable(f.Hosts[memoryPet.abstractCreature]));
+                f.InstallSwordCallbacks();
+                True(SwordTarget(hostile,f.Owner));
+                False(SwordTarget(pet,f.Owner));
+                False(SwordTarget(memoryPet,f.Owner));
+                SetRecognizedFriend(hostile,f.Owner);
+                False(SwordTarget(hostile,f.Owner)); // Current protection cannot be overridden by stale true snapshot.
+            }),
+            ("FindTarget chooses nearest neutral and rejects wall, range, ripple and weapon-ineligible targets", () => {
+                var f=new Fixture(); ClearTiles(f.Room);
+                var farHostile=Creature(f.Room,300,100); SetHostile(farHostile,f.Owner);
+                var nearestNeutral=Creature(f.Room,180,100);
+                f.Room.abstractRoom.creatures.Add(farHostile.abstractCreature); f.Room.abstractRoom.creatures.Add(nearestNeutral.abstractCreature);
+                True(ReferenceEquals(nearestNeutral,FindTarget(f.Room,f.Owner,new Vector2(100,100))));
+                SetRipple(farHostile,1); SetCanBeHit(nearestNeutral,false);
+                False(ReferenceEquals(farHostile,FindTarget(f.Room,f.Owner,new Vector2(100,100))));
+                var tooFar=Creature(f.Room,901,100); f.Room.abstractRoom.creatures.Add(tooFar.abstractCreature);
+                False(ReferenceEquals(tooFar,FindTarget(f.Room,f.Owner,new Vector2(100,100))));
+                SetCanBeHit(nearestNeutral,true); SetRipple(nearestNeutral,0);
+                FillVerticalWall(f.Room,7);
+                False(ReferenceEquals(nearestNeutral,FindTarget(f.Room,f.Owner,new Vector2(100,100))));
+            }),
+            ("Integrated laser independently promotes Light to Heavy before lethal native damage", () => {
+                var first=new Fixture(); first.InstallSwordCallbacks();
+                var firstFatal=NativeCreature(first.Room,180,100); SetResistance(firstFatal,2f,1f,2f);
+                first.Room.abstractRoom.creatures.Add(firstFatal.abstractCreature);
+                NativeLaserCreature.BeforeDieProbe=c=>HostSeverity(first.Hosts[c.abstractCreature])=="Light";
+                FireLaser(first); Equal(1,firstFatal.DeathCalls);
+                True(firstFatal.InfectedBeforeDeath,"first fatal laser must see Light before native Die");
+
+                var second=new Fixture(); second.InstallSwordCallbacks();
+                var target=NativeCreature(second.Room,180,100); SetResistance(target,2f,5f,2f);
+                second.Room.abstractRoom.creatures.Add(target.abstractCreature);
+                FireLaser(second); Equal(0,target.DeathCalls); Equal("Light",HostSeverity(second.Hosts[target.abstractCreature]));
+                SetResistance(target,2f,1f,2f);
+                NativeLaserCreature.BeforeDieProbe=c=>HostSeverity(second.Hosts[c.abstractCreature])=="Heavy";
+                FireLaser(second); Equal(1,target.DeathCalls);
+                True(target.InfectedBeforeDeath,"second independent fatal laser must see Heavy before native Die");
+                NativeLaserCreature.BeforeDieProbe=null;
+            }),
+            ("Production face laser crosses solid terrain, hits the full room ray once per creature, and infects before blunt violence", () => {
+                var f=new Fixture(); f.InstallSwordCallbacks();
+                var target=Creature(f.Room,180,100); Set(target,"bodyChunks",new[]{
+                    new BodyChunk(target,0,new Vector2(180,100),5f,1f),new BodyChunk(target,1,new Vector2(184,100),5f,1f)});
+                var second=Creature(f.Room,320,100); var behind=Creature(f.Room,70,100); var offRay=Creature(f.Room,180,125);
+                f.Room.abstractRoom.creatures.Add(target.abstractCreature); f.Room.abstractRoom.creatures.Add(second.abstractCreature); f.Room.abstractRoom.creatures.Add(behind.abstractCreature);
+                f.Room.abstractRoom.creatures.Add(offRay.abstractCreature);
+                RangeCreature.BeforeDamageProbe=c=>f.Hosts.Contains(c.abstractCreature);
+                var laserType=Plugin.GetType("TheRadiance.FaceLaser",true);
+                var laser=Activator.CreateInstance(laserType,Hidden,null,new object[]{f.Owner,1,0},null);
+                Set(laser,"room",f.Room);
+                laserType.GetMethod("Fire",Hidden).Invoke(laser,new object[]{new Vector2(100,100),10f,8f,f.Plague});
+                Equal(1,((RangeCreature)target).AcceptedHits); Equal(0,((RangeCreature)behind).AcceptedHits);
+                Equal(1,((RangeCreature)second).AcceptedHits);
+                Equal(0,((RangeCreature)offRay).AcceptedHits); True(((RangeCreature)target).WasInfectedBeforeDamage);
+                Equal((int)global::Creature.DamageType.Blunt,(int)((RangeCreature)target).LastDamageType);
+                Near(10,((RangeCreature)target).LastDamage); Near(0,((RangeCreature)target).LastStun);
+                RangeCreature.BeforeDamageProbe=null;
+            }),
+            ("Production diagonal face laser excludes out-of-room corner chunks but hits legal edge chunks", () => {
+                var f=new Fixture(); f.InstallSwordCallbacks();
+                var outside=Creature(f.Room,605,590); Set(outside,"bodyChunks",new[]{new BodyChunk(outside,0,new Vector2(605,590),14f,1f)});
+                var inside=Creature(f.Room,590,590); Set(inside,"bodyChunks",new[]{new BodyChunk(inside,0,new Vector2(590,590),14f,1f)});
+                f.Room.abstractRoom.creatures.Add(outside.abstractCreature); f.Room.abstractRoom.creatures.Add(inside.abstractCreature);
+                var laserType=Plugin.GetType("TheRadiance.FaceLaser",true);
+                var laser=Activator.CreateInstance(laserType,Hidden,null,new object[]{f.Owner,1,1},null); Set(laser,"room",f.Room);
+                laserType.GetMethod("Fire",Hidden).Invoke(laser,new object[]{new Vector2(100,100),10f,8f,f.Plague});
+                Equal(0,((RangeCreature)outside).AcceptedHits); Equal(1,((RangeCreature)inside).AcceptedHits);
+            }),
+            ("Production Blunt beam runs native Creature.Violence and applies base plus type resistance", () => {
+                var f=new Fixture(); f.InstallSwordCallbacks();
+                var resistant=NativeCreature(f.Room,180,100); SetResistance(resistant,2f,5f,2f);
+                var vulnerable=NativeCreature(f.Room,240,100); SetResistance(vulnerable,2f,1f,2f);
+                f.Room.abstractRoom.creatures.Add(resistant.abstractCreature); f.Room.abstractRoom.creatures.Add(vulnerable.abstractCreature);
+                NativeLaserCreature.BeforeDieProbe=c=>f.Hosts.Contains(c.abstractCreature);
+                var laserType=Plugin.GetType("TheRadiance.FaceLaser",true);
+                var laser=Activator.CreateInstance(laserType,Hidden,null,new object[]{f.Owner,1,0},null); Set(laser,"room",f.Room);
+                laserType.GetMethod("Fire",Hidden).Invoke(laser,new object[]{new Vector2(100,100),10f,8f,f.Plague});
+                Equal(0,resistant.DeathCalls); Equal(1,vulnerable.DeathCalls);
+                True(vulnerable.InfectedBeforeDeath,"infection did not precede native lethal Violence");
+                Equal(1,resistant.stun); // base blunt damage contributes native stun; laser adds zero bonus.
+                Near(0,resistant.mainBodyChunk.vel.sqrMagnitude); NativeLaserCreature.BeforeDieProbe=null;
+            }),
+            ("Production Futile face-laser warning and flash draw a software preview", WriteFaceLaserPreview),
             ("Unobstructed meditation still repels and stuns infected targets", () => {
                 var f=new Fixture(); var target=Creature(f.Room,160,100);
                 for(int x=0;x<30;x++)for(int y=0;y<30;y++)f.Room.Tiles[x,y].Terrain=Room.Tile.TerrainType.Air;
@@ -395,23 +502,45 @@ internal static class Program
                 var f=new Fixture(); f.ConfigureArt(Art(15)); f.Tick(true); var ring=Rings(f.Room)[0]; var view=View(ring,f.Room);
                 ring.DrawSprites(view.Item1,view.Item2,1,Vector2.zero); True(view.Item1.sprites[0].element.name=="AuraFixture");
             }),
+            ("Aura and death markers render after the shadow grab with native character masking", () => {
+                var f=new Fixture();
+                foreach(var ring in new[]{NewAura(f.Owner),NewBurst(new Vector2(100,100),120),ArtAura(f.Owner,Art(15)),ArtBurst(new Vector2(100,100),120,Art(15))}) {
+                    var view=View(ring,f.Room); var camera=view.Item2; var foreground=camera.ReturnFContainer("Foreground");
+                    var front=new FSprite("Futile_White"); foreground.AddChild(front);
+                    for(int i=0;i<2;i++) {
+                        ring.AddToContainer(view.Item1,camera,null); var sprite=view.Item1.sprites[0];
+                        True(ReferenceEquals(foreground,sprite.container),"Ring must not enter the Midground shadow-caster grab");
+                        Equal(foreground.GetChildIndex(camera.levelGraphic)+1,foreground.GetChildIndex(sprite));
+                        True(foreground.GetChildIndex(sprite)<foreground.GetChildIndex(front));
+                        True(ReferenceEquals(sprite.shader,f.Room.game.rainWorld.Shaders["Background"]),"Native object mask must keep the ring behind characters without recoloring PNG pixels");
+                        True(sprite.facetType.name.StartsWith("RadianceRing"),"Ring needs a private material, not changes to the game's Background material");
+                        var standard=new FSprite("Futile_White");
+                        False(ReferenceEquals(standard.facetType,sprite.facetType));
+                    }
+                }
+            }),
             ("Fully transparent pixels reject invisible artwork without rejecting faint visible art", () => {
                 var type=Plugin.GetType("TheRadiance.PlagueRingArt",true);
                 False((bool)Call(type,"HasVisiblePixels",(object)new[]{new Color32(255,255,255,0),new Color32(0,0,0,0)}));
                 True((bool)Call(type,"HasVisiblePixels",(object)new[]{new Color32(255,190,60,1),new Color32(0,0,0,0)}));
             })
         };
-        int failed=0;
+        int failed=0,total=0;
         foreach(var test in cases) {
+            if (args.Length > 0 && test.Item1.IndexOf(args[0],StringComparison.OrdinalIgnoreCase)<0) continue;
+            total++;
             try { test.Item2(); Console.WriteLine("PASS "+test.Item1); }
             catch(Exception e) { failed++; Console.WriteLine("FAIL "+test.Item1+": "+e.GetBaseException()); }
         }
-        Console.WriteLine($"{cases.Length-failed}/{cases.Length} native range/render tests passed");
-        return failed==0?0:1;
+        Console.WriteLine($"{total-failed}/{total} native range/render tests passed");
+        return failed==0 && total>0?0:1;
     }
-    private static object Call(object target,string method,params object[] args) =>
-        (target is Type type ? type : target.GetType()).GetMethod(method,Hidden)?.Invoke(target is Type?null:target,args)
-        ?? throw new Exception("Missing production behavior: "+method);
+    private static object Call(object target,string method,params object[] args)
+    {
+        var methodInfo = (target is Type type ? type : target.GetType()).GetMethod(method,Hidden)
+            ?? throw new Exception("Missing production behavior: "+method);
+        return methodInfo.Invoke(target is Type ? null : target,args);
+    }
     private static object NewTeleportSystem() => Activator.CreateInstance(TeleportType,Hidden,null,new object[]{120f,5d,1d,null},null);
     private static void TeleportTick(object system,Player player,object faith,bool eligible,bool controls,bool down,Vector2 direction) =>
         system.GetType().GetMethod("Tick",Hidden).Invoke(system,new object[]{player,faith,true,eligible,controls,down,direction});
@@ -462,6 +591,51 @@ internal static class Program
     }
     private static bool InRange(Creature target,Room room,AbstractCreature source,Vector2 origin,float radius) =>
         (bool)Call(Plugin.GetType("TheRadiance.PlagueSystem",true),"InInfectionRange",target,room,source,origin,radius);
+
+    private static string HostSeverity(object host) {
+        var state=host.GetType().GetField("State",Hidden)?.GetValue(host) ?? throw new Exception("Host has no graded state");
+        var severity=state.GetType().GetProperty("Severity",Hidden) ?? throw new Exception("Host state has no severity");
+        return severity.GetValue(state).ToString();
+    }
+    private static void FireLaser(Fixture f) {
+        var type=Plugin.GetType("TheRadiance.FaceLaser",true);
+        var laser=Activator.CreateInstance(type,Hidden,null,new object[]{f.Owner,1,0},null);
+        Set(laser,"room",f.Room);
+        type.GetMethod("Fire",Hidden).Invoke(laser,new object[]{new Vector2(100,100),10f,8f,f.Plague});
+    }
+    private static bool SwordTarget(Creature target,Player owner) => (bool)Call(Plugin.GetType("TheRadiance.FlyingSword",true),"IsTarget",target,owner);
+    private static Creature FindTarget(Room room,Player owner,Vector2 origin) => (Creature)Call(Plugin.GetType("TheRadiance.FlyingSword",true),"FindTarget",room,owner,origin);
+    private static bool OriginallyAttackable(object host) => (bool)host.GetType().GetField("OriginallyAttackable",Hidden).GetValue(host);
+    private static int HitTarget(Player owner,Creature target)
+    {
+        int count=0;
+        On.Creature.orig_Violence original=(self,source,momentum,chunk,appendage,type,damage,stun)=>{count++;};
+        var swordType=Plugin.GetType("TheRadiance.FlyingSword",true);
+        var ctor=swordType.GetConstructor(Hidden,null,new[]{typeof(Player),typeof(Creature),typeof(float),typeof(Action<string>)},null);
+        var sword=ctor.Invoke(new object[]{owner,target,10f,null});
+        Set(sword,"room",target.room);
+        try { swordType.GetMethod("Hit",Hidden).Invoke(sword,new object[]{target.mainBodyChunk}); }
+        catch(TargetInvocationException e) when(e.InnerException is System.Security.SecurityException) { }
+        return target is RangeCreature range ? range.AcceptedHits : count;
+    }
+    private static void ClearTiles(Room room) { for(int x=0;x<30;x++)for(int y=0;y<30;y++)room.Tiles[x,y].Terrain=Room.Tile.TerrainType.Air; }
+    private static void SetHostile(Creature creature,Player owner) => creature.Template.relationships[owner.Template.type.Index]=new CreatureTemplate.Relationship(CreatureTemplate.Relationship.Type.Attacks,1f);
+    private static void SetRipple(Creature creature,int layer) => creature.abstractCreature.rippleLayer=layer;
+    private static void SetCanBeHit(Creature creature,bool value) => Set(creature,"canBeHitByWeapons",value);
+    private static void FillVerticalWall(Room room,int x) { for(int y=0;y<30;y++)room.Tiles[x,y].Terrain=Room.Tile.TerrainType.Solid; }
+    private static void SetRecognizedFriend(Creature creature,Player owner)
+    {
+        var ai=Bare<LizardAI>(); var tracker=Bare<FriendTracker>(); Set(tracker,"friend",owner); Set(ai,"friendTracker",tracker);
+        object wrapper=FormatterServices.GetUninitializedObject(typeof(AbstractCreature).GetField("abstractAI",Hidden).FieldType);
+        Set(wrapper,"RealAI",ai); typeof(AbstractCreature).GetField("abstractAI",Hidden).SetValue(creature.abstractCreature,wrapper);
+    }
+    private static void SetSocialFriend(Creature creature,Player owner,float like,float tempLike)
+    {
+        var memory=Bare<SocialMemory>(); var relationship=Bare<SocialMemory.Relationship>();
+        Set(relationship,"subjectID",owner.abstractCreature.ID); Set(relationship,"like",like); Set(relationship,"tempLike",tempLike);
+        typeof(SocialMemory).GetField("relationShips",Hidden).SetValue(memory,new List<SocialMemory.Relationship>{relationship});
+        creature.abstractCreature.state.socialMemory=memory;
+    }
     private static CosmeticSprite NewAura(Player owner) => (CosmeticSprite)Activator.CreateInstance(
         Plugin.GetType("TheRadiance.PlagueRing",true),Hidden,null,new object[]{owner,85f},null);
     private static CosmeticSprite NewBurst(Vector2 center,float radius) => (CosmeticSprite)Activator.CreateInstance(
@@ -484,12 +658,84 @@ internal static class Program
     private static FAtlasElement Element(string name,int size) => new FAtlasElement{
         name=name,sourceSize=new Vector2(size,size),sourcePixelSize=new Vector2(size,size),sourceRect=new Rect(0,0,size,size),uvRect=new Rect(0,0,1,1)
     };
+    private static void WriteFaceLaserPreview()
+    {
+        var f=new Fixture();
+        var type=Plugin.GetType("TheRadiance.FaceLaser",true);
+        var directions=new[]{new[]{0,1},new[]{1,1},new[]{1,0},new[]{1,-1},new[]{0,-1},new[]{-1,-1},new[]{-1,0},new[]{-1,1}};
+        var warning=new List<Tuple<RoomCamera.SpriteLeaser,RoomCamera>>();
+        foreach(var d in directions) {
+            var laser=(CosmeticSprite)Activator.CreateInstance(type,Hidden,null,new object[]{f.Owner,d[0],d[1]},null);
+            Set(laser,"room",f.Room); var view=View(laser,f.Room);
+            laser.DrawSprites(view.Item1,view.Item2,1,Vector2.zero); warning.Add(view);
+        }
+        var wallTarget=Creature(f.Room,180,100); var secondTarget=Creature(f.Room,320,100);
+        f.Room.abstractRoom.creatures.Add(wallTarget.abstractCreature); f.Room.abstractRoom.creatures.Add(secondTarget.abstractCreature);
+        f.InstallSwordCallbacks();
+        var beam=(CosmeticSprite)Activator.CreateInstance(type,Hidden,null,new object[]{f.Owner,1,0},null);
+        Set(beam,"room",f.Room);
+        type.GetMethod("Fire",Hidden).Invoke(beam,new object[]{new Vector2(100,100),10f,8f,f.Plague});
+        var beamView=View(beam,f.Room); beam.DrawSprites(beamView.Item1,beamView.Item2,1,Vector2.zero);
+          // FNode.UpdateMatrix rotates vertices by -rotation in world space. Verify a
+          // diagonal sprite's rendered endpoint agrees with the actual +45° hit ray.
+          var diagonal=(CosmeticSprite)Activator.CreateInstance(type,Hidden,null,new object[]{f.Owner,1,1},null);
+          Set(diagonal,"room",f.Room); type.GetMethod("Fire",Hidden).Invoke(diagonal,new object[]{new Vector2(100,100),10f,8f,f.Plague});
+          var diagonalView=View(diagonal,f.Room); diagonal.DrawSprites(diagonalView.Item1,diagonalView.Item2,1,Vector2.zero);
+          float nativeAngle=-diagonalView.Item1.sprites[0].rotation*Mathf.Deg2Rad;
+          True(Mathf.Cos(nativeAngle)>0 && Mathf.Sin(nativeAngle)>0,"diagonal sprite endpoint must follow the +45-degree hit ray");
+        Directory.CreateDirectory("artifacts");
+        using(var bmp=new Bitmap(1480,620)) using(var g=System.Drawing.Graphics.FromImage(bmp)) {
+            g.SmoothingMode=SmoothingMode.AntiAlias; g.Clear(System.Drawing.Color.FromArgb(23,29,39));
+            using(var title=new Font("Segoe UI",18,FontStyle.Bold)) using(var label=new Font("Segoe UI",11,FontStyle.Regular))
+            using(var goldText=new SolidBrush(System.Drawing.Color.FromArgb(255,246,203,105)))
+            using(var dimText=new SolidBrush(System.Drawing.Color.FromArgb(255,192,202,216)))
+            using(var wallBrush=new SolidBrush(System.Drawing.Color.FromArgb(255,93,103,117)))
+            using(var targetBrush=new SolidBrush(System.Drawing.Color.FromArgb(255,228,119,82)))
+            using(var playerBrush=new SolidBrush(System.Drawing.Color.FromArgb(255,236,231,208)))
+            using(var border=new Pen(System.Drawing.Color.FromArgb(80,180,194,214),1))
+            using(var gold=new Pen(System.Drawing.Color.FromArgb(255,246,198,92),3))
+            using(var white=new Pen(System.Drawing.Color.FromArgb(255,255,249,220),2)) {
+                g.DrawString("FACE LASER · PRODUCTION FUTILE SPRITES",title,goldText,30,20);
+                g.DrawString("Warning · eight locked directions",label,dimText,30,62);
+                g.DrawString("Flash · same-room ray, through terrain and multiple targets",label,dimText,770,62);
+                g.DrawRectangle(border,20,88,700,500); g.DrawRectangle(border,750,88,710,500);
+                float cx=370,cy=360,zoom=2.35f;
+                foreach(var view in warning) DrawLaserSprites(g,view.Item1,warning[0].Item2,100,100,cx,cy,zoom);
+                g.FillEllipse(playerBrush,cx-10,cy-12,20,24); g.FillEllipse(System.Drawing.Brushes.Black,cx+2,cy-7,3,3);
+                g.DrawString("head origin",label,dimText,cx-38,cy+20);
+                  float ox=810,oy=360,scale=1.08f;
+                g.DrawRectangle(border,ox,oy-170,600*scale,340);
+                g.FillRectangle(wallBrush,ox+(150-100)*scale,oy-155,16,310);
+                g.DrawString("WALL",label,dimText,ox+(139-100)*scale,oy-180);
+                g.FillEllipse(playerBrush,ox-10,oy-12,20,24);
+                g.FillEllipse(targetBrush,ox+(180-100)*scale-7,oy-7,14,14);
+                g.FillEllipse(targetBrush,ox+(320-100)*scale-7,oy-7,14,14);
+                g.DrawString("targets",label,dimText,ox+(180-100)*scale-24,oy+20);
+                DrawLaserSprites(g,beamView.Item1,beamView.Item2,100,100,ox,oy,scale);
+                g.DrawString("Wall does not stop beam",label,goldText,ox+20,oy+190);
+            }
+            bmp.Save(Path.Combine("artifacts","face-laser-native-preview.png"));
+        }
+    }
+    private static void DrawLaserSprites(System.Drawing.Graphics g,RoomCamera.SpriteLeaser lease,RoomCamera camera,
+        float originX,float originY,float panelX,float panelY,float zoom)
+    {
+        foreach(var sprite in lease.sprites) {
+            if(sprite==null || !sprite.isVisible || sprite.alpha<=0) continue;
+            float sx=panelX+(sprite.x-originX)*zoom, sy=panelY-(sprite.y-originY)*zoom;
+            float w=16*sprite.scaleX*zoom,h=16*sprite.scaleY*zoom;
+            var tint=System.Drawing.Color.FromArgb(Mathf.RoundToInt(sprite.alpha*255),Mathf.RoundToInt(sprite.color.r*255),Mathf.RoundToInt(sprite.color.g*255),Mathf.RoundToInt(sprite.color.b*255));
+              var state=g.Save(); g.TranslateTransform(sx,sy); g.RotateTransform(sprite.rotation);
+            using(var brush=new SolidBrush(tint)) g.FillRectangle(brush,-w/2,-h/2,w,h); g.Restore(state);
+        }
+    }
     private static List<CosmeticSprite> Rings(Room room) => room.updateList.FindAll(x=>!x.slatedForDeletetion && x.GetType().Name=="PlagueRing").ConvertAll(x=>(CosmeticSprite)x);
     private static Tuple<RoomCamera.SpriteLeaser,RoomCamera> View(CosmeticSprite ring,Room room)
     {
         ring.room=room; var camera=Bare<RoomCamera>(); Set(camera,"room",room); camera.game=room.game;
-        Set(camera,"SpriteLayers",new[]{new FContainer()});
-        Set(camera,"SpriteLayerIndex",new Dictionary<string,int>{{"Foreground",0},{"Midground",0}});
+        Set(camera,"SpriteLayers",new[]{new FContainer(),new FContainer()});
+        Set(camera,"SpriteLayerIndex",new Dictionary<string,int>{{"Foreground",1},{"Midground",0}});
+        camera.levelGraphic=new FSprite("Futile_White"); camera.ReturnFContainer("Foreground").AddChild(camera.levelGraphic);
         var lease=Bare<RoomCamera.SpriteLeaser>(); ring.InitiateSprites(lease,camera);
         return Tuple.Create(lease,camera);
     }
@@ -569,13 +815,14 @@ internal static class Program
     {
         System.Runtime.CompilerServices.RuntimeHelpers.RunClassConstructor(typeof(Creature.DamageType).TypeHandle);
         Futile.atlasManager=new FAtlasManager();
-        var element=new FAtlasElement{name="Futile_White",sourceSize=new Vector2(1,1),sourcePixelSize=new Vector2(1,1),sourceRect=new Rect(0,0,1,1),uvRect=new Rect(0,0,1,1)};
+        var element=new FAtlasElement{name="Futile_White",sourceSize=new Vector2(16,16),sourcePixelSize=new Vector2(16,16),sourceRect=new Rect(0,0,16,16),uvRect=new Rect(0,0,1,1)};
         Set(Futile.atlasManager,"_allElementsByName",new Dictionary<string,FAtlasElement>{{"Futile_White",element}});
     }
     private sealed class Fixture
     {
         internal readonly Room Room=NewRoom(); internal readonly Player Owner;
         private readonly object system;
+        internal object Plague => system;
         internal IDictionary Hosts => (IDictionary)system.GetType().GetField("hosts",Hidden).GetValue(system);
         internal int AuraRingCount => ((IDictionary)system.GetType().GetField("auraRings",Hidden).GetValue(system)).Count;
         internal int OwnedRingCount => ((IDictionary)system.GetType().GetField("rangeRings",Hidden).GetValue(system)).Count;
@@ -593,6 +840,12 @@ internal static class Program
         internal void Tick(bool meditation) {
             // Invoke void method directly: null return is success, not missing behavior.
             system.GetType().GetMethod("PlayerTick",Hidden).Invoke(system,new object[]{Owner,meditation,true});
+        }
+        internal void InstallSwordCallbacks()
+        {
+            var sword=Plugin.GetType("TheRadiance.FlyingSword",true);
+            Func<Creature,Player,bool?> target=(creature,player)=>(bool?)Call(system,"SwordTarget",creature,player);
+            sword.GetField("TargetOverride",Hidden).SetValue(null,target);
         }
         internal void Shutdown() {
             On.RainWorldGame.orig_ShutDownProcess next = game => {};
@@ -618,13 +871,26 @@ internal static class Program
         room.game=Bare<RainWorldGame>(); Set(room.game,"cameras",new RoomCamera[0]);
         room.game.session=Bare<StoryGameSession>();
         room.game.rainWorld=Bare<RainWorld>(); room.game.rainWorld.options=Bare<Options>();
-        room.game.rainWorld.Shaders=new Dictionary<string,FShader>{{"FlatLight",Bare<FShader>()}};
+        room.game.rainWorld.Shaders=new Dictionary<string,FShader>{{"FlatLight",Bare<FShader>()},{"Background",Bare<FShader>()}};
         abs.size=new RWCustom.IntVector2(30,30); room.Tiles=new Room.Tile[30,30];
         Set(room,"Width",30); Set(room,"Height",30);
         for(int x=0;x<30;x++)for(int y=0;y<30;y++) room.Tiles[x,y]=new Room.Tile(x,y,Room.Tile.TerrainType.Solid,false,false,false,0,0);
         return room;
     }
     private static Creature Creature(Room room,float x,float y) => Make<RangeCreature>(room,x,y);
+    private static NativeLaserCreature NativeCreature(Room room,float x,float y)
+    {
+        var creature=Make<NativeLaserCreature>(room,x,y);
+        creature.abstractCreature.state=new StatelessCreatureState(creature.abstractCreature);
+        return creature;
+    }
+    private static void SetResistance(NativeLaserCreature creature,float baseResistance,float bluntResistance,float deathLimit)
+    {
+        creature.Template.baseDamageResistance=baseResistance;
+        creature.Template.baseStunResistance=300f;
+        creature.Template.instantDeathDamageLimit=deathLimit;
+        creature.Template.damageRestistances[global::Creature.DamageType.Blunt.Index,0]=bluntResistance;
+    }
     private static T Make<T>(Room room,float x,float y) where T:Creature
     {
         var creature=Bare<T>(); var abs=Bare<AbstractCreature>(); abs.realizedCreature=creature; abs.creatureTemplate=Bare<CreatureTemplate>();
@@ -634,7 +900,7 @@ internal static class Program
             field.SetValue(template,Array.CreateInstance(field.FieldType.GetElementType(),lengths));
         }
         for(int i=0;i<template.relationships.Length;i++)template.relationships[i]=new CreatureTemplate.Relationship(CreatureTemplate.Relationship.Type.Ignores,0);
-        abs.state=new HealthState(abs); creature.abstractPhysicalObject=abs; creature.room=room;
+        abs.state=new HealthState(abs); creature.abstractPhysicalObject=abs; creature.room=room; Set(creature,"canBeHitByWeapons",true);
         Set(creature,"bodyChunks",new[]{new BodyChunk(creature,0,new Vector2(x,y),5f,1f)}); return creature;
     }
     private static T Bare<T>() => (T)FormatterServices.GetUninitializedObject(typeof(T));
@@ -650,6 +916,24 @@ internal static class Program
     private static void True(bool x,string message="expected true") {if(!x)throw new Exception(message);}
     private static void False(bool x) => True(!x,"expected false");
     private static void Equal(int a,int b) => True(a==b,$"expected {a}, got {b}");
+    private static void Equal(string a,string b) => True(a==b,$"expected {a}, got {b}");
     private static void Near(double a,double b) => True(Math.Abs(a-b)<0.001,$"expected {a}, got {b}");
-    private sealed class RangeCreature:Creature { private RangeCreature():base(null,null){} public override void Die(){base.dead=true;} }
+    private sealed class RangeCreature:Creature {
+        private RangeCreature():base(null,null){}
+        internal static Func<Creature,bool> BeforeDamageProbe;
+        internal int AcceptedHits;
+        internal bool WasInfectedBeforeDamage;
+        internal DamageType LastDamageType;
+        internal float LastDamage,LastStun;
+        public override void Die(){base.dead=true;}
+        public override void Violence(BodyChunk source,Vector2? momentum,BodyChunk hitChunk,PhysicalObject.Appendage.Pos appendage,DamageType type,float damage,float stun){AcceptedHits++;WasInfectedBeforeDamage=BeforeDamageProbe?.Invoke(this)??false;LastDamageType=type;LastDamage=damage;LastStun=stun;}
+    }
+    private sealed class StatelessCreatureState:CreatureState { internal StatelessCreatureState(AbstractCreature creature):base(creature){} }
+    private sealed class NativeLaserCreature:Creature
+    {
+        private NativeLaserCreature():base(null,null){}
+        internal static Func<NativeLaserCreature,bool> BeforeDieProbe;
+        internal int DeathCalls; internal bool InfectedBeforeDeath;
+        public override void Die(){DeathCalls++;InfectedBeforeDeath=BeforeDieProbe?.Invoke(this)??false;base.dead=true;State.Die();}
+    }
 }
