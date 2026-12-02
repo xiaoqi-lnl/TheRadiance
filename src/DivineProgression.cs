@@ -27,6 +27,7 @@ internal static class DivineProgression
         On.SaveState.GhostEncounter += GhostEncounter;
         On.SaveState.IncreaseKarmaCapOneStep += IncreaseKarmaCapOneStep;
         On.SaveState.SaveToString += SaveToString;
+        On.DeathPersistentSaveData.ctor += DeathPersistentDataCtor;
         On.DeathPersistentSaveData.SaveToString += DeathPersistentDataToString;
     }
 
@@ -39,6 +40,7 @@ internal static class DivineProgression
         On.SaveState.GhostEncounter -= GhostEncounter;
         On.SaveState.IncreaseKarmaCapOneStep -= IncreaseKarmaCapOneStep;
         On.SaveState.SaveToString -= SaveToString;
+        On.DeathPersistentSaveData.ctor -= DeathPersistentDataCtor;
         On.DeathPersistentSaveData.SaveToString -= DeathPersistentDataToString;
         pendingHibernation = new ConditionalWeakTable<SaveState, PendingHibernation>();
         settledSessions = new ConditionalWeakTable<RainWorldGame, ProgressionSessionGuard>();
@@ -105,9 +107,10 @@ internal static class DivineProgression
         if (self?.saveState?.deathPersistentSaveData == null || !IsRadianceSave(self.saveState)) return;
         DeathPersistentSaveData data = self.saveState.deathPersistentSaveData;
         radianceOwned.GetValue(data, _ => new RadianceOwnership());
+        data.karma = DivineProgressionRules.MigrateKarma(data.karma, data.karmaCap);
+        data.karmaCap = DivineProgressionRules.MaximumKarma;
         if (!deathContexts.TryGetValue(data, out DeathContext context)) return;
         data.karma = context.TerminalKarma;
-        data.karmaCap = DivineProgressionRules.MaximumKarma;
         deathContexts.Remove(data);
         pendingHibernation.Remove(self.saveState);
     }
@@ -170,6 +173,14 @@ internal static class DivineProgression
         PreserveRankDuringNativeRestore(self, () => orig(self));
     }
 
+    private static void DeathPersistentDataCtor(On.DeathPersistentSaveData.orig_ctor orig,
+        DeathPersistentSaveData self, SlugcatStats.Name slugcat)
+    {
+        orig(self, slugcat);
+        if (slugcat == null || slugcat.value != "Radiance") return;
+        radianceOwned.GetValue(self, _ => new RadianceOwnership());
+        self.karmaCap = DivineProgressionRules.MaximumKarma;
+    }
     private static string SaveToString(On.SaveState.orig_SaveToString orig, SaveState self)
     {
         if (!IsRadianceSave(self)) return orig(self);
@@ -208,7 +219,7 @@ internal static class DivineProgression
         bool nativeReinforced = self.reinforcedKarma;
         int nativeCap = self.karmaCap;
         self.karma = saveAsIfPlayerDied ? terminalKarma + 1 : terminalKarma;
-        self.reinforcedKarma = false;
+        if (saveAsIfPlayerDied) self.reinforcedKarma = false;
         self.karmaCap = DivineProgressionRules.MaximumKarma;
         try { return orig(self, saveAsIfPlayerDied, saveAsIfPlayerQuit); }
         finally { self.karma = nativeKarma; self.reinforcedKarma = nativeReinforced; self.karmaCap = nativeCap; }

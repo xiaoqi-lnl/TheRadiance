@@ -116,7 +116,35 @@ internal static class ProgressionBoundaryCases
             On.DeathPersistentSaveData.orig_SaveToString dpOrig = (data, died, quit) => "KARMA=" + (died ? data.karma - 1 : data.karma);
             Equal("KARMA=0", (string)CallHook("DeathPersistentDataToString", dpOrig, f.Data, true, false));
         }),
-        ("Malnourished Radiance hibernation routes native death save and preserves disk rank", () => {
+        ("Fresh Radiance DP is owned before first load-time death save", () => {
+            var data = Program.Bare<DeathPersistentSaveData>();
+            On.DeathPersistentSaveData.orig_ctor dpCtorOrig = (self, slugcat) => { self.karma = 0; self.karmaCap = 4; };
+            CallHook("DeathPersistentDataCtor", dpCtorOrig, data, new SlugcatStats.Name("Radiance", false));
+            var freshSave = Program.Bare<SaveState>();
+            freshSave.saveStateNumber = new SlugcatStats.Name("Radiance", false);
+            freshSave.deathPersistentSaveData = data;
+            RainWorldGame loadingGame = Program.Bare<RainWorldGame>();
+            FieldInfo sessionField = typeof(RainWorldGame).GetField("session", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)!;
+            sessionField.SetValue(loadingGame, null);
+            StoryGameSession loadingSession = Program.Bare<StoryGameSession>();
+            On.StoryGameSession.orig_ctor sessionCtorOrig = (self, slugcat, game) => {
+                data.karma = 0; data.karmaCap = 4; // LoadGame/FromString of an old file.
+                self.saveState = freshSave;
+                On.DeathPersistentSaveData.orig_SaveToString saveOrig = (dp, died, quit) => $"KARMA={dp.karma - (died ? 1 : 0)};CAP={dp.karmaCap}";
+                Equal("KARMA=0;CAP=9", (string)CallHook("DeathPersistentDataToString", saveOrig, data, true, true));
+            };
+            CallHook("StorySessionCtor", sessionCtorOrig, loadingSession, new SlugcatStats.Name("Radiance", false), loadingGame);
+            sessionField.SetValue(loadingGame, loadingSession);
+            Equal(0, data.karma); Equal(9, data.karmaCap);
+        }),
+        ("Radiance-owned ordinary save preserves native reinforcement", () => {
+            var f = Story(4, true);
+            On.SaveState.orig_SaveToString stateOrig = self => "SAVE";
+            CallHook("SaveToString", stateOrig, f.Save); // Establish ownership through the production save hook.
+            f.Data.karma = 4; f.Data.karmaCap = 4; f.Data.reinforcedKarma = true;
+            On.DeathPersistentSaveData.orig_SaveToString saveOrig = (self, died, quit) => $"KARMA={self.karma};CAP={self.karmaCap};REINFORCED={(self.reinforcedKarma ? 1 : 0)}";
+            Equal("KARMA=4;CAP=9;REINFORCED=1", (string)CallHook("DeathPersistentDataToString", saveOrig, f.Data, false, false));
+        }),        ("Malnourished Radiance hibernation routes native death save and preserves disk rank", () => {
             foreach (int karma in new[] { 0, 4 }) {
                 var f = Story(karma, true); RecordShelterClose(f.Game); string serialized = null; int routing = 0;
                 On.SaveState.orig_SessionEnded orig = (self, game, survived, malnourished) => {
