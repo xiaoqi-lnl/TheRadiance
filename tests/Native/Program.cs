@@ -148,6 +148,7 @@ internal static class Program
             })
         }).ToArray();
         cases = cases.Concat(ProgressionBoundaryCases.Cases).ToArray();
+        cases = cases.Concat(SwordVolleyBoundaryCases.Cases).ToArray();
         int total = 0, failed = 0;
         foreach (var test in cases) {
             if (args.Length > 0 && test.Name.IndexOf(args[0], StringComparison.OrdinalIgnoreCase) < 0) continue;

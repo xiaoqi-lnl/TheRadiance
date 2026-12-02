@@ -6,6 +6,7 @@
     <Compile Include="..\src\JumpTuning.cs" Link="JumpTuning.cs" />
     <Compile Include="..\src\SwordAttackState.cs" Link="SwordAttackState.cs" />
     <Compile Include="..\src\SwordMath.cs" Link="SwordMath.cs" />
+    <Compile Include="..\src\SwordGrowth.cs" Link="SwordGrowth.cs" />
     <Compile Include="..\src\PlagueState.cs" Link="PlagueState.cs" />
     <Compile Include="..\src\FlightState.cs" Link="FlightState.cs" />
     <Compile Include="..\src\FlightMath.cs" Link="FlightMath.cs" />

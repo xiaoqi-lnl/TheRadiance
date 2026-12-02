@@ -186,9 +186,11 @@ public sealed class Plugin : BaseUnityPlugin
             SwordMath.CanUseInput(self.Sleeping, self.standStillOnMapButton && self.input[0].mp, self.controller != null);
         Creature target = attacking && canAttack && attack.Ready
             ? FlyingSword.FindTarget(room, self, self.mainBodyChunk.pos) : null;
-        if (attack.TryFire(attacking, canAttack, target != null, state, swordCost.Value, swordCooldown.Value))
+        if (FlyingSword.TryFireVolley(self, target, attacking, canAttack, attack, state,
+            swordCost.Value, swordDamage.Value, swordCooldown.Value,
+            (shotTarget, damage, speed, offset) => room.AddObject(new FlyingSword(self, shotTarget, damage, speed, offset,
+                message => Logger.LogInfo(message)))))
         {
-            room.AddObject(new FlyingSword(self, target, swordDamage.Value, message => Logger.LogInfo(message)));
             room.PlaySound(SoundID.Slugcat_Throw_Spear, self.mainBodyChunk.pos, 0.6f, 1.4f);
             Logger.LogDebug($"Flying sword fired: target={target.Template.type}, cost={swordCost.Value}.");
         }
