@@ -17,6 +17,7 @@ internal static class Program
             ("Beam departure jump requires a fresh airborne press for flight", FlightBeamTests.JumpOffNeedsNewPress),
             ("Beam grab cancels flight and cannot immediately reopen it", FlightBeamTests.GrabCancelsFlight),
             ("Beam tile brushing without attachment preserves flight", FlightBeamTests.BrushingDoesNotCancel),
+            ("Face laser priority, exact spend, cooldown and true throw release run through Plugin.PlayerUpdate", FaceLaserPluginTests.ValidIntentAndLowFaithBlockSwordThroughPlayerUpdate),
             ("Curved feather mesh preserves artwork geometry", FeatherGraphicsTests.Run),
 #if HAS_DMS
             ("DMS default registration preserves choices through the real DMS merge", DmsDefaultSkinBindingTests.Run),

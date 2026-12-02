@@ -5,7 +5,6 @@ internal sealed class SkillPlayerState
     internal readonly SkillInputState Input = new();
     internal SkillIntent Cast;
     internal double CastRemaining;
-    internal float DirectionX, DirectionY;
     internal double LaserCooldown, OrbCooldown, SpikesCooldown, RainCooldown;
     internal Room CastRoom;
     internal SkillWarning Warning;

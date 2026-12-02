@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using System.Runtime.CompilerServices;
 using BepInEx;
 using BepInEx.Bootstrap;
@@ -10,7 +11,7 @@ using UnityEngine;
 
 namespace TheRadiance;
 
-[BepInPlugin(ModId, "The Radiance", "0.5.2")]
+[BepInPlugin(ModId, "The Radiance", "0.6.0")]
 [BepInDependency("slime-cubed.slugbase")]
 [BepInDependency("dressmyslugcat", BepInDependency.DependencyFlags.SoftDependency)]
 public sealed class Plugin : BaseUnityPlugin
@@ -30,22 +31,6 @@ public sealed class Plugin : BaseUnityPlugin
     private ConfigEntry<double> swordCost;
     private ConfigEntry<double> swordCooldown;
     private ConfigEntry<float> swordDamage;
-    private ConfigEntry<KeyCode> skillLKey, skillIKey;
-    private ConfigEntry<double> orbHoldSeconds, laserCost, laserCooldown, laserTelegraph, laserFlash;
-    private ConfigEntry<float> laserWidth;
-    private ConfigEntry<float> laserDamage;
-    private ConfigEntry<double> orbCost, orbCooldown;
-    private ConfigEntry<float> orbDamage, orbRadius, orbSpeed;
-    private ConfigEntry<double> orbLifetime;
-    private ConfigEntry<double> spikesCost, spikesCooldown, spikesTelegraph;
-    private ConfigEntry<float> spikesDamage, spikeHeight, spikeSpacing;
-    private ConfigEntry<int> maxSpikeAnchors, spikeActiveTicks;
-    private ConfigEntry<double> rainCost, rainCooldown, rainTelegraph;
-    private ConfigEntry<float> rainDamage, rainWidth;
-    private ConfigEntry<int> rainLanes;
-    private ConfigEntry<double> rainTravel;
-    private readonly Dictionary<AbstractCreature, SkillPlayerState> skillStates = new();
-    private readonly List<UpdatableAndDeletable> skillObjects = new();
     private PlagueSystem plague;
     private FeatherTailGraphics featherTail;
     private ConfigEntry<float> flightGravityScale;
@@ -55,6 +40,18 @@ public sealed class Plugin : BaseUnityPlugin
     private readonly ConditionalWeakTable<AbstractCreature, SwordAttackState> swordStates = new();
     private readonly ConditionalWeakTable<AbstractCreature, FlightState> flightStates = new();
     private readonly ConditionalWeakTable<Player, LightSource> meditationLights = new();
+    private ConfigEntry<KeyCode> faceLaserKey;
+    private ConfigEntry<double> faceLaserCost, faceLaserTelegraph, faceLaserCooldown, faceLaserFlash;
+    private ConfigEntry<float> faceLaserDamage, faceLaserWidth;
+    private readonly ConditionalWeakTable<AbstractCreature, FaceLaserState> faceLaserStates = new();
+    private readonly ConditionalWeakTable<AbstractCreature, FaceLaser> faceLaserEffects = new();
+    private readonly HashSet<FaceLaser> activeFaceLasers = new();
+    private ConfigEntry<KeyCode> groundSkillsKey;
+    private ConfigEntry<double> orbHoldSeconds, orbCost, orbCooldown, orbLifetime, spikesCost, spikesCooldown, spikesTelegraph, rainCost, rainCooldown, rainTelegraph, rainTravel;
+    private ConfigEntry<float> orbDamage, orbRadius, orbSpeed, spikesDamage, spikeHeight, spikeSpacing, rainDamage, rainWidth;
+    private ConfigEntry<int> maxSpikeAnchors, spikeActiveTicks, rainLanes;
+    private readonly Dictionary<AbstractCreature, SkillPlayerState> skillStates = new();
+    private readonly List<UpdatableAndDeletable> skillObjects = new();
     private bool dmsMainMenuHooked;
     private bool dmsBindingWarningReported;
     private bool dmsBindingRegistered;
@@ -78,36 +75,44 @@ public sealed class Plugin : BaseUnityPlugin
             new ConfigDescription("Simulation seconds between swords while held.", new AcceptableValueRange<double>(0.1, 5)));
         swordDamage = Config.Bind("FlyingSword", "Damage", SwordAttackState.DefaultDamage,
             new ConfigDescription("Stab damage per sword.", new AcceptableValueRange<float>(0.1f, 20f)));
-        skillLKey = Config.Bind("FaceLaser", "Key", KeyCode.L, "Shared key for directional laser and no-direction homing orb.");
-        skillIKey = Config.Bind("GroundSkills", "Key", KeyCode.I, "Shared key for up+I ground spikes and down+I sword rain.");
-        orbHoldSeconds = Config.Bind("HomingOrb", "HoldSeconds", 0.35d, new ConfigDescription("Hold L without direction this long to launch one orb.", new AcceptableValueRange<double>(0.05, 2)));
-        laserCost = Config.Bind("FaceLaser", "FaithCost", 4d, new ConfigDescription("Prototype faith cost; spent only when the beam appears.", new AcceptableValueRange<double>(0,100)));
-        laserDamage = Config.Bind("FaceLaser", "Damage", 10f, new ConfigDescription("Prototype native stab damage.", new AcceptableValueRange<float>(0,100)));
-        laserTelegraph = Config.Bind("FaceLaser", "TelegraphSeconds", 0.2d, new ConfigDescription("Prototype warning duration in active simulation seconds.", new AcceptableValueRange<double>(0,3)));
-        laserCooldown = Config.Bind("FaceLaser", "CooldownSeconds", 1d, new ConfigDescription("Prototype cooldown in active simulation seconds.", new AcceptableValueRange<double>(0,10)));
-        laserWidth = Config.Bind("FaceLaser", "BeamWidth", 8f, new ConfigDescription("Prototype beam width in pixels.", new AcceptableValueRange<float>(1,32)));
-        laserFlash = Config.Bind("FaceLaser", "FlashSeconds", 0.15d, new ConfigDescription("Prototype visible flash duration; damage occurs only once.", new AcceptableValueRange<double>(0.025,1)));
-        orbCost = Config.Bind("HomingOrb", "FaithCost", 6d, new ConfigDescription("Prototype faith cost, checked at launch.", new AcceptableValueRange<double>(0,100)));
-        orbDamage = Config.Bind("HomingOrb", "Damage", 10f, new ConfigDescription("Prototype native explosion damage.", new AcceptableValueRange<float>(0,100)));
-        orbCooldown = Config.Bind("HomingOrb", "CooldownSeconds", 1.5d, new ConfigDescription("Prototype cooldown in active simulation seconds.", new AcceptableValueRange<double>(0,10)));
-        orbRadius = Config.Bind("HomingOrb", "ExplosionRadius", 100f, new ConfigDescription("Prototype explosion radius in pixels.", new AcceptableValueRange<float>(10,400)));
-        orbSpeed = Config.Bind("HomingOrb", "SpeedPerTick", 12f, new ConfigDescription("Prototype speed in world units per simulation tick.", new AcceptableValueRange<float>(1,40)));
-        orbLifetime = Config.Bind("HomingOrb", "LifetimeSeconds", 4d, new ConfigDescription("Prototype maximum lifetime in active simulation seconds.", new AcceptableValueRange<double>(0.1,20)));
-        spikesCost = Config.Bind("GroundSpikes", "FaithCost", 8d, new ConfigDescription("Prototype faith cost, spent when spikes appear.", new AcceptableValueRange<double>(0,100)));
-        spikesDamage = Config.Bind("GroundSpikes", "Damage", 10f, new ConfigDescription("Prototype native stab damage.", new AcceptableValueRange<float>(0,100)));
-        spikesTelegraph = Config.Bind("GroundSpikes", "TelegraphSeconds", 0.3d, new ConfigDescription("Prototype warning duration in active simulation seconds.", new AcceptableValueRange<double>(0,3)));
-        spikesCooldown = Config.Bind("GroundSpikes", "CooldownSeconds", 2d, new ConfigDescription("Prototype cooldown in active simulation seconds.", new AcceptableValueRange<double>(0,10)));
-        maxSpikeAnchors = Config.Bind("GroundSpikes", "MaxAnchors", 24, new ConfigDescription("Prototype whole-room spike cap.", new AcceptableValueRange<int>(1,64)));
-        spikeSpacing = Config.Bind("GroundSpikes", "MinSpacing", 40f, new ConfigDescription("Prototype minimum surface-anchor spacing in pixels.", new AcceptableValueRange<float>(10,200)));
-        spikeHeight = Config.Bind("GroundSpikes", "Height", 100f, new ConfigDescription("Prototype rise height in pixels, clipped by solid ceilings.", new AcceptableValueRange<float>(10,400)));
-        spikeActiveTicks = Config.Bind("GroundSpikes", "ActiveTicks", 8, new ConfigDescription("Prototype visible/hit active duration in 40Hz ticks.", new AcceptableValueRange<int>(1,40)));
-        rainCost = Config.Bind("SwordRain", "FaithCost", 10d, new ConfigDescription("Prototype faith cost, spent when rain appears.", new AcceptableValueRange<double>(0,100)));
-        rainDamage = Config.Bind("SwordRain", "Damage", 10f, new ConfigDescription("Prototype native stab damage.", new AcceptableValueRange<float>(0,100)));
-        rainTelegraph = Config.Bind("SwordRain", "TelegraphSeconds", 0.4d, new ConfigDescription("Prototype warning duration in active simulation seconds.", new AcceptableValueRange<double>(0,3)));
-        rainCooldown = Config.Bind("SwordRain", "CooldownSeconds", 3d, new ConfigDescription("Prototype cooldown in active simulation seconds.", new AcceptableValueRange<double>(0,10)));
-        rainLanes = Config.Bind("SwordRain", "Lanes", 20, new ConfigDescription("Prototype number of evenly spaced room-width lanes.", new AcceptableValueRange<int>(1,80)));
-        rainWidth = Config.Bind("SwordRain", "LaneWidth", 8f, new ConfigDescription("Prototype lane width in pixels.", new AcceptableValueRange<float>(1,32)));
-        rainTravel = Config.Bind("SwordRain", "TravelSeconds", 0.6d, new ConfigDescription("Prototype top-to-bottom travel duration in active simulation seconds.", new AcceptableValueRange<double>(0.1,5)));        var plagueDamage = Config.Bind("Plague", "DamagePerSecond", 0.25f,
+        faceLaserKey = Config.Bind("FaceLaser", "Key", KeyCode.L,
+            "Tap with a direction to fire the face laser. Its physical key is independent of the remapped throw action.");
+        faceLaserCost = Config.Bind("FaceLaser", "FaithCost", 4d,
+            new ConfigDescription("Faith spent when the beam fires, after its warning.", new AcceptableValueRange<double>(0, 100)));
+        faceLaserDamage = Config.Bind("FaceLaser", "Damage", 10f,
+            new ConfigDescription("Native blunt damage per creature hit once per beam.", new AcceptableValueRange<float>(0.1f, 100f)));
+        faceLaserTelegraph = Config.Bind("FaceLaser", "TelegraphSeconds", 0.2d,
+            new ConfigDescription("Warning time before the beam fires.", new AcceptableValueRange<double>(0, 3)));
+        faceLaserCooldown = Config.Bind("FaceLaser", "CooldownSeconds", 1d,
+            new ConfigDescription("Cooldown after firing.", new AcceptableValueRange<double>(0, 10)));
+        faceLaserWidth = Config.Bind("FaceLaser", "BeamWidth", 8f,
+            new ConfigDescription("Beam width in world pixels.", new AcceptableValueRange<float>(1, 64)));
+        faceLaserFlash = Config.Bind("FaceLaser", "FlashSeconds", 0.15d,
+            new ConfigDescription("Visible beam time; damage is applied only once when it appears.", new AcceptableValueRange<double>(0, 2)));
+        groundSkillsKey = Config.Bind("GroundSkills", "Key", KeyCode.I, "Up+I launches floor spikes; down+I launches sword rain.");
+        orbHoldSeconds = Config.Bind("HomingOrb", "HoldSeconds", .35d, new ConfigDescription("Hold L without a direction this long to launch one homing orb.", new AcceptableValueRange<double>(.05, 2)));
+        orbCost = Config.Bind("HomingOrb", "FaithCost", 6d, new ConfigDescription("Spent when a targetable orb launches.", new AcceptableValueRange<double>(0,100)));
+        orbDamage = Config.Bind("HomingOrb", "Damage", 10f, new ConfigDescription("Native explosion damage.", new AcceptableValueRange<float>(0,100)));
+        orbCooldown = Config.Bind("HomingOrb", "CooldownSeconds", 1.5d, new ConfigDescription("Active simulation cooldown after launch.", new AcceptableValueRange<double>(0,10)));
+        orbRadius = Config.Bind("HomingOrb", "ExplosionRadius", 100f, new ConfigDescription("Explosion radius in room pixels.", new AcceptableValueRange<float>(10,400)));
+        orbSpeed = Config.Bind("HomingOrb", "SpeedPerTick", 12f, new ConfigDescription("Projectile speed per 40Hz simulation tick.", new AcceptableValueRange<float>(1,40)));
+        orbLifetime = Config.Bind("HomingOrb", "LifetimeSeconds", 4d, new ConfigDescription("Maximum active flight time.", new AcceptableValueRange<double>(.1,20)));
+        spikesCost = Config.Bind("GroundSpikes", "FaithCost", 8d, new ConfigDescription("Spent when floor spikes appear.", new AcceptableValueRange<double>(0,100)));
+        spikesDamage = Config.Bind("GroundSpikes", "Damage", 10f, new ConfigDescription("Native stab damage per creature.", new AcceptableValueRange<float>(0,100)));
+        spikesTelegraph = Config.Bind("GroundSpikes", "TelegraphSeconds", .3d, new ConfigDescription("Active-time warning before spikes rise.", new AcceptableValueRange<double>(0,3)));
+        spikesCooldown = Config.Bind("GroundSpikes", "CooldownSeconds", 2d, new ConfigDescription("Active simulation cooldown after emergence.", new AcceptableValueRange<double>(0,10)));
+        maxSpikeAnchors = Config.Bind("GroundSpikes", "MaxAnchors", 24, new ConfigDescription("Room-wide cap on spike anchors.", new AcceptableValueRange<int>(1,64)));
+        spikeSpacing = Config.Bind("GroundSpikes", "MinSpacing", 40f, new ConfigDescription("Minimum distance between anchors.", new AcceptableValueRange<float>(10,200)));
+        spikeHeight = Config.Bind("GroundSpikes", "Height", 100f, new ConfigDescription("Spike rise height, clipped by solid ceilings.", new AcceptableValueRange<float>(10,400)));
+        spikeActiveTicks = Config.Bind("GroundSpikes", "ActiveTicks", 8, new ConfigDescription("Rise/damage lifetime in 40Hz ticks.", new AcceptableValueRange<int>(1,40)));
+        rainCost = Config.Bind("SwordRain", "FaithCost", 10d, new ConfigDescription("Spent when sword rain begins.", new AcceptableValueRange<double>(0,100)));
+        rainDamage = Config.Bind("SwordRain", "Damage", 10f, new ConfigDescription("Native stab damage per creature.", new AcceptableValueRange<float>(0,100)));
+        rainTelegraph = Config.Bind("SwordRain", "TelegraphSeconds", .4d, new ConfigDescription("Active-time warning before rain starts.", new AcceptableValueRange<double>(0,3)));
+        rainCooldown = Config.Bind("SwordRain", "CooldownSeconds", 3d, new ConfigDescription("Active simulation cooldown after rain begins.", new AcceptableValueRange<double>(0,10)));
+        rainLanes = Config.Bind("SwordRain", "Lanes", 20, new ConfigDescription("Number of evenly spaced room-width lanes.", new AcceptableValueRange<int>(1,80)));
+        rainWidth = Config.Bind("SwordRain", "LaneWidth", 8f, new ConfigDescription("Visual and hit lane width in pixels.", new AcceptableValueRange<float>(1,32)));
+        rainTravel = Config.Bind("SwordRain", "TravelSeconds", .6d, new ConfigDescription("Top-to-bottom active travel time.", new AcceptableValueRange<double>(.1,5)));
+        var plagueDamage = Config.Bind("Plague", "DamagePerSecond", 0.25f,
             new ConfigDescription("Base infection damage each simulated second; native resistances still apply.", new AcceptableValueRange<float>(0, 10)));
         var plagueFaith = Config.Bind("Plague", "FaithPerDamageTick", 1d,
             new ConfigDescription("Faith from a successful infection damage tick.", new AcceptableValueRange<double>(0, 20)));
@@ -151,8 +156,8 @@ public sealed class Plugin : BaseUnityPlugin
         On.Player.CanIPickThisUp += CanPickUp;
         On.Player.ctor += PlayerCtor;
         On.Player.Update += PlayerUpdate;
-        On.PlayerGraphics.DrawSprites += PlayerGraphicsDrawSprites;
-        On.RainWorldGame.ShutDownProcess += SkillsShutdown;
+        On.RainWorldGame.Update += RainWorldGameUpdate;
+        On.RainWorldGame.ShutDownProcess += RainWorldGameShutDownProcess;
         On.Player.checkInput += PlayerCheckInput;
         On.BodyChunk.Update += BodyChunkUpdate;
         On.Player.AddFood += AddFood;
@@ -176,6 +181,10 @@ public sealed class Plugin : BaseUnityPlugin
         dmsBindingWarningReported = false;
         dmsBindingRegistered = false;
         DmsDefaultSkinBinding.Remove(GetDmsAssembly());
+        foreach (FaceLaser laser in activeFaceLasers.ToArray()) ReleaseFaceLaser(laser);
+        foreach (UpdatableAndDeletable item in skillObjects) item?.Destroy();
+        skillObjects.Clear();
+        skillStates.Clear();
         featherTail?.Detach();
         plague?.Detach();
         On.Player.Jump -= PlayerJump;
@@ -183,11 +192,8 @@ public sealed class Plugin : BaseUnityPlugin
         On.Player.CanIPickThisUp -= CanPickUp;
         On.Player.ctor -= PlayerCtor;
         On.Player.Update -= PlayerUpdate;
-        On.PlayerGraphics.DrawSprites -= PlayerGraphicsDrawSprites;
-        On.RainWorldGame.ShutDownProcess -= SkillsShutdown;
-        foreach (UpdatableAndDeletable item in skillObjects) item?.Destroy();
-        skillObjects.Clear();
-        skillStates.Clear();
+        On.RainWorldGame.Update -= RainWorldGameUpdate;
+        On.RainWorldGame.ShutDownProcess -= RainWorldGameShutDownProcess;
         On.Player.checkInput -= PlayerCheckInput;
         On.BodyChunk.Update -= BodyChunkUpdate;
         On.Player.AddFood -= AddFood;
@@ -269,188 +275,196 @@ public sealed class Plugin : BaseUnityPlugin
 
     private void PlayerUpdate(On.Player.orig_Update orig, Player self, bool eu)
     {
-        skillObjects.RemoveAll(item => item==null || item.slatedForDeletetion);
+        skillObjects?.RemoveAll(item => item == null || item.slatedForDeletetion);
         if (!IsRadiance(self)) { orig(self, eu); return; }
-
         FlightState flight = flightStates.GetValue(self.abstractCreature, _ => new FlightState());
         if (HasFlightSupport(self)) flight.Cancel();
-
-        // Use this frame's input and actual displacement after vanilla has processed input/physics.
         orig(self, eu);
-
-        // Native movement may have landed or grabbed a beam during this update.
         if (self.dead || HasFlightSupport(self)) flight.Cancel();
 
-        FaithState state = StateFor(self);
-        bool wasMeditating = state.IsMeditating;
-        Room room = self.room;
-        bool active = room != null && room.game.IsStorySession && room.game.pauseMenu == null && !self.dead
+        FaithState faith = StateFor(self); bool wasMeditating = faith.IsMeditating; Room room = self.room;
+        bool simulationFrozen=room==null || SwordMath.IsSimulationPaused(room.game.pauseMenu!=null,room.game.pauseUpdate,room.game.GamePaused);
+        bool active = room != null && room.game.IsStorySession && !simulationFrozen && !self.dead
             && (room.shelterDoor == null || (!room.shelterDoor.IsOpening && !room.shelterDoor.IsClosing));
         SwordAttackState attack = swordStates.GetValue(self.abstractCreature, _ => new SwordAttackState());
         bool attackActive = active && !SwordMath.IsSimulationPaused(room.game.pauseMenu != null, room.game.pauseUpdate, room.game.GamePaused);
         attack.Advance(SimulationStep, attackActive);
         bool canAttack = attackActive && self.Consious && !self.inShortcut && !self.enteringShortCut.HasValue && self.grabbedBy.Count == 0
             && SwordMath.CanUseInput(self.Sleeping, self.standStillOnMapButton && self.input[0].mp, self.controller != null);
-        SkillPlayerState skills = SkillStateFor(self);
-        skills.TickCooldowns(attackActive ? SimulationStep : 0);
-        if (skills.Cast != SkillIntent.None)
+        SkillPlayerState skills = SkillStateFor(self); skills.TickCooldowns(attackActive ? SimulationStep : 0);
+        FaceLaserState laserState = faceLaserStates.GetValue(self.abstractCreature, _ => new FaceLaserState());
+        bool castBusy=skills.Cast!=SkillIntent.None || laserState.IsActive;
+        bool castEligible=room!=null && room.game.IsStorySession && !self.dead && self.Consious && !self.inShortcut
+            && !self.enteringShortCut.HasValue && self.grabbedBy.Count==0
+            && SwordMath.CanUseInput(self.Sleeping,self.standStillOnMapButton && self.input[0].mp,self.controller!=null)
+            && (room.shelterDoor==null || (!room.shelterDoor.IsOpening && !room.shelterDoor.IsClosing));
+        if(skills.Cast!=SkillIntent.None)
         {
-            if (!canAttack || skills.CastRoom != room || self.dead || self.inShortcut || self.enteringShortCut.HasValue)
+            if(!castEligible || skills.CastRoom!=room){skills.ClearCast();skills.Input.Cancel();}
+            else if(attackActive){skills.CastRemaining-=SimulationStep;if(skills.CastRemaining<=1e-9)ResolveSkill(self,faith,skills);}
+        }
+        Options.ControlSetup controls = FaceLaserInput.ControlsFor(self);
+        bool lConflict = faceLaserKey.Value == meditationKey.Value || faceLaserKey.Value == groundSkillsKey.Value || FaceLaserInput.ThrowConflictReader(self, faceLaserKey.Value);
+        bool iConflict = groundSkillsKey.Value == meditationKey.Value || groundSkillsKey.Value == faceLaserKey.Value || FaceLaserInput.ThrowConflictReader(self, groundSkillsKey.Value);
+        if (!skills.HasConflictSnapshot || lConflict != skills.LastLConflict || iConflict != skills.LastIConflict)
+        {
+            if (lConflict || iConflict) Logger?.LogWarning($"Skill key conflict: L entry {(lConflict ? "disabled" : "enabled")}, I entry {(iConflict ? "disabled" : "enabled")}; meditation and Throw remain unchanged.");
+            skills.LastLConflict=lConflict;skills.LastIConflict=iConflict;skills.HasConflictSnapshot=true;
+        }
+        bool physicalL=SkillKeyDown(self,faceLaserKey.Value), physicalI=SkillKeyDown(self,groundSkillsKey.Value);
+        bool physicalThrow=PhysicalThrowOverride?.Invoke(self) ?? (controls != null ? controls.GetButton(4) : self.input[0].thrw);
+        bool throwReleaseObserved=FaceLaserInput.IsThrowReleased(self);
+        skills.Input.SetCasting(castBusy || skills.Cast!=SkillIntent.None || laserState.IsActive);
+        SkillInputResult input=simulationFrozen
+            ? new SkillInputResult(SkillIntent.None,0,0,false,true,skills.Input.Gesture!=SkillGesture.None)
+            : skills.Input.Step(physicalL,physicalI,physicalThrow,self.input[0].x,self.input[0].y,
+                self.input[0].analogueDir.x,self.input[0].analogueDir.y,SimulationStep,attackActive,!lConflict,!iConflict,
+                canAttack,canAttack,orbHoldSeconds.Value,throwReleaseObserved);
+        if(simulationFrozen)skills.Input.ObserveFrozen(physicalL,physicalI,physicalThrow,throwReleaseObserved);
+        FaceLaserAction laserAction=FaceLaserAction.None;
+        if (input.Intent == SkillIntent.FaceLaser)
+        {
+            laserAction=laserState.TryStart(attackActive,canAttack,input.DirectionX==0?0:(int)Math.Sign(input.DirectionX),
+                input.DirectionY==0?0:(int)Math.Sign(input.DirectionY),faceLaserTelegraph.Value);
+            if (laserAction == FaceLaserAction.Started)
             {
-                skills.ClearCast(); skills.Input.Cancel();
-            }
-            else if (attackActive)
-            {
-                skills.CastRemaining -= SimulationStep;
-                if (skills.CastRemaining <= 1e-9) ResolveSkill(self, state, skills);
+                var effect=new FaceLaser(self,laserState.DirectionX,laserState.DirectionY,(float)faceLaserFlash.Value);
+                faceLaserEffects.Remove(self.abstractCreature);faceLaserEffects.Add(self.abstractCreature,effect);
+                activeFaceLasers.Add(effect);room.AddObject(effect);
             }
         }
-        Options.ControlSetup controls = room.game.rainWorld.options.controls[self.playerState.playerNumber];
-        bool lConflict = skillLKey.Value == meditationKey.Value || skillLKey.Value == controls.KeyboardThrow || skillLKey.Value == skillIKey.Value;
-        bool iConflict = skillIKey.Value == meditationKey.Value || skillIKey.Value == controls.KeyboardThrow || skillIKey.Value == skillLKey.Value;
-        if (!skills.HasConflictSnapshot || skills.LastLConflict != lConflict || skills.LastIConflict != iConflict)
+        else if (input.Intent != SkillIntent.None && skills.Cast == SkillIntent.None) BeginSkill(self,faith,skills,input);
+
+        bool laserEffectInRoom=faceLaserEffects.TryGetValue(self.abstractCreature,out FaceLaser roomLaser)
+            && ReferenceEquals(roomLaser.room,room) && !roomLaser.slatedForDeletetion;
+        bool canContinueLaser=laserEffectInRoom && castEligible
+            && (room.shelterDoor==null || (!room.shelterDoor.IsOpening && !room.shelterDoor.IsClosing));
+        bool wasTelegraphing=laserState.IsTelegraphing;
+        FaceLaserAction laserProgress=laserState.Advance(SimulationStep,attackActive,canContinueLaser,faith,
+            faceLaserCost.Value,faceLaserTelegraph.Value,faceLaserCooldown.Value,faceLaserFlash.Value);
+        Vector2 laserDirection=new Vector2(laserState.DirectionX,laserState.DirectionY).normalized;
+        if(!castEligible && laserState.IsActive){laserState.CancelCast();if(faceLaserEffects.TryGetValue(self.abstractCreature,out FaceLaser invalidLaser))invalidLaser.Cancel();}
+        if(faceLaserEffects.TryGetValue(self.abstractCreature,out FaceLaser visualLaser))
+            visualLaser.AdvanceVisual((float)SimulationStep,attackActive,FaceLaser.HeadOrigin(self,laserDirection));
+        if(laserProgress==FaceLaserAction.Fire && faceLaserEffects.TryGetValue(self.abstractCreature,out FaceLaser activeLaser))
         {
-            if (lConflict || iConflict) Logger.LogWarning($"Skill key conflict: L entry {(lConflict ? "disabled" : "enabled")}, I entry {(iConflict ? "disabled" : "enabled")}; meditation and game throw remain unchanged.");
-            skills.LastLConflict=lConflict; skills.LastIConflict=iConflict; skills.HasConflictSnapshot=true;
+            activeLaser.Fire(FaceLaser.HeadOrigin(self,laserDirection),faceLaserDamage.Value,faceLaserWidth.Value,plague);
+            if(faith.Remaining<=0)self.Die();
         }
-        bool physicalL = SkillKeyDown(self,skillLKey.Value), physicalI = SkillKeyDown(self,skillIKey.Value), physicalThrow = PhysicalThrowOverride?.Invoke(self) ?? controls.GetButton(4);
-        SkillInputResult skillResult = skills.Input.Step(physicalL, physicalI, physicalThrow,
-            self.input[0].x, self.input[0].y, self.input[0].analogueDir.x, self.input[0].analogueDir.y,
-            SimulationStep, attackActive, !lConflict, !iConflict, canAttack, canAttack, orbHoldSeconds.Value);
-        skills.Input.SetCasting(skills.Cast != SkillIntent.None);
-        if (skillResult.Intent != SkillIntent.None && skills.Cast == SkillIntent.None)
-            BeginSkill(self, state, skills, skillResult);
-        bool attacking = physicalThrow && skillResult.AllowSword;
-        Creature target = attacking && canAttack && attack.Ready ? FlyingSword.FindTarget(room, self, self.mainBodyChunk.pos) : null;
-        if (attack.TryFire(attacking, canAttack, target != null, state, swordCost.Value, swordCooldown.Value))
-        {
-            room.AddObject(new FlyingSword(self, target, swordDamage.Value, message => Logger.LogInfo(message)));
-            room.PlaySound(SoundID.Slugcat_Throw_Spear, self.mainBodyChunk.pos, 0.6f, 1.4f);
-            Logger.LogDebug($"Flying sword fired: target={target.Template.type}, cost={swordCost.Value}.");
-        }        bool moving = self.input[0].x != 0 || self.input[0].y != 0 || self.input[0].jmp
-            || self.input[0].analogueDir.sqrMagnitude > 0.01f
-            || (self.mainBodyChunk.pos - self.mainBodyChunk.lastPos).sqrMagnitude > 1f
-            || (self.bodyChunks[1].pos - self.bodyChunks[1].lastPos).sqrMagnitude > 1f;
-        // F may also be bound to vanilla pickup. That input must not disqualify meditation.
-        bool meditate = active && !flight.IsFlying && !attacking && !skillResult.BlockMeditation && Input.GetKey(meditationKey.Value) && self.Consious && !moving
-            && !self.inShortcut && !self.enteringShortCut.HasValue && self.grabbedBy.Count == 0;
-        bool depleted = state.Tick(SimulationStep, active, meditate, meditationRecovery.Value);
-        if (wasMeditating != state.IsMeditating)
-            Logger.LogInfo($"Meditation {(state.IsMeditating ? "started" : "stopped")}: faith={state.Remaining:F2}.");
-        MirrorFood(self, state);
-        UpdateMeditationLight(self, state.IsMeditating);
-        plague.PlayerTick(self, state.IsMeditating, canAttack && !skillResult.BlockMeditation);
-        if (depleted)
-        {
-            Logger.LogInfo("Radiance faith depleted: triggering death.");
-            self.Die();
-        }
+        else if(((wasTelegraphing && !laserState.IsActive && laserState.Phase==FaceLaserPhase.Ready)
+            || (attackActive && !canContinueLaser)) && faceLaserEffects.TryGetValue(self.abstractCreature,out FaceLaser cancelledLaser))
+            cancelledLaser.Cancel();
+        activeFaceLasers.RemoveWhere(laser=>laser.slatedForDeletetion);
+        skills.Input.SetCasting(skills.Cast!=SkillIntent.None || laserState.IsActive);
+        bool attacking=!simulationFrozen && physicalThrow && input.AllowSword;
+        Creature target=attacking && canAttack && attack.Ready ? FlyingSword.FindTarget(room,self,self.mainBodyChunk.pos) : null;
+        if(attack.TryFire(attacking,canAttack,target!=null,faith,swordCost.Value,swordCooldown.Value))
+        {room.AddObject(new FlyingSword(self,target,swordDamage.Value,message=>Logger.LogInfo(message)));room.PlaySound(SoundID.Slugcat_Throw_Spear,self.mainBodyChunk.pos,.6f,1.4f);}
+        bool moving=self.input[0].x!=0 || self.input[0].y!=0 || self.input[0].jmp || self.input[0].analogueDir.sqrMagnitude>.01f
+            || (self.mainBodyChunk.pos-self.mainBodyChunk.lastPos).sqrMagnitude>1f || (self.bodyChunks[1].pos-self.bodyChunks[1].lastPos).sqrMagnitude>1f;
+        bool meditate=active && !flight.IsFlying && !attacking && !input.BlockMeditation && !laserState.IsActive
+            && input.Intent!=SkillIntent.FaceLaser && FaceLaserInput.IsDown(meditationKey.Value) && self.Consious && !moving
+            && !self.inShortcut && !self.enteringShortCut.HasValue && self.grabbedBy.Count==0;
+        bool depleted=faith.Tick(SimulationStep,active,meditate,meditationRecovery.Value);
+        if(wasMeditating!=faith.IsMeditating)Logger.LogInfo($"Meditation {(faith.IsMeditating?"started":"stopped")}: faith={faith.Remaining:F2}.");
+        MirrorFood(self,faith);UpdateMeditationLight(self,faith.IsMeditating);
+        plague.PlayerTick(self,faith.IsMeditating,canAttack && !input.BlockMeditation && !laserState.IsActive);
+        if(depleted){Logger.LogInfo("Radiance faith depleted: triggering death.");self.Die();}
     }
 
-    private static bool SkillKeyDown(Player player,KeyCode key) => PhysicalSkillKeyOverride?.Invoke(player,key) ?? Input.GetKey(key);
-
+    private static bool SkillKeyDown(Player player,KeyCode key)=>PhysicalSkillKeyOverride?.Invoke(player,key) ?? FaceLaserInput.IsDown(key);
     private SkillPlayerState SkillStateFor(Player player)
-    {
-        if (!skillStates.TryGetValue(player.abstractCreature, out SkillPlayerState value))
-            skillStates[player.abstractCreature] = value = new SkillPlayerState();
-        return value;
-    }
+    {if(!skillStates.TryGetValue(player.abstractCreature,out SkillPlayerState state))skillStates[player.abstractCreature]=state=new SkillPlayerState();return state;}
 
-    private void BeginSkill(Player player, FaithState faith, SkillPlayerState skills, SkillInputResult input)
+    private void BeginSkill(Player player,FaithState faith,SkillPlayerState skills,SkillInputResult input)
     {
-        SkillIntent intent=input.Intent;
-        double cost, cooldown, warning;
+        SkillIntent intent=input.Intent;double cost,cooldown,warning;
         switch(intent)
         {
-            case SkillIntent.FaceLaser: cost=laserCost.Value;cooldown=laserCooldown.Value;warning=laserTelegraph.Value;break;
-            case SkillIntent.Orb: cost=orbCost.Value;cooldown=orbCooldown.Value;warning=0;break;
-            case SkillIntent.GroundSpikes: cost=spikesCost.Value;cooldown=spikesCooldown.Value;warning=spikesTelegraph.Value;break;
-            case SkillIntent.SwordRain: cost=rainCost.Value;cooldown=rainCooldown.Value;warning=rainTelegraph.Value;break;
+            case SkillIntent.Orb:cost=orbCost.Value;cooldown=orbCooldown.Value;warning=0;break;
+            case SkillIntent.GroundSpikes:cost=spikesCost.Value;cooldown=spikesCooldown.Value;warning=spikesTelegraph.Value;break;
+            case SkillIntent.SwordRain:cost=rainCost.Value;cooldown=rainCooldown.Value;warning=rainTelegraph.Value;break;
             default:return;
         }
-        if (skills.Cooldown(intent)>0 || faith.Remaining<=0 || faith.Remaining+1e-9<cost)
-        {
-            Logger?.LogInfo($"{intent} rejected: {(skills.Cooldown(intent)>0 ? "cooldown" : "insufficient faith")}; gesture consumed.");
-            return;
-        }
-        if (intent==SkillIntent.Orb && NearestSkillTarget(player,player.mainBodyChunk.pos)==null)
-        {
-            Logger.LogInfo("HomingOrb rejected: no eligible target; no faith or cooldown consumed.");
-            return;
-        }
-        if (intent==SkillIntent.GroundSpikes && !GroundSpikesEffect.HasAnchors(player.room,maxSpikeAnchors.Value,spikeSpacing.Value))
-        {
-            Logger.LogInfo("GroundSpikes rejected: no eligible room floor/platform anchors.");
-            return;
-        }
-        skills.Cast=intent;skills.CastRemaining=warning;skills.CastRoom=player.room;skills.DirectionX=input.DirectionX;skills.DirectionY=input.DirectionY;skills.Input.SetCasting(true);
-        if (warning>0)
-        {
-            Vector2 direction=input.Intent==SkillIntent.FaceLaser ? new Vector2(input.DirectionX,input.DirectionY) : Vector2.up;
-            skills.Warning=new SkillWarning(player,intent,direction,maxSpikeAnchors.Value,spikeSpacing.Value,rainLanes.Value);player.room.AddObject(skills.Warning);skillObjects.Add(skills.Warning);
-        }
-        if (warning<=0) ResolveSkill(player,faith,skills);
+        if(skills.Cooldown(intent)>0 || faith.Remaining<=0 || faith.Remaining+1e-9<cost){Logger?.LogInfo($"{intent} rejected; gesture consumed.");return;}
+        if(intent==SkillIntent.Orb && NearestSkillTarget(player,player.mainBodyChunk.pos)==null){Logger?.LogInfo("HomingOrb rejected: no eligible target.");return;}
+        if(intent==SkillIntent.GroundSpikes && !GroundSpikesEffect.HasAnchors(player.room,maxSpikeAnchors.Value,spikeSpacing.Value)){Logger?.LogInfo("GroundSpikes rejected: no anchors.");return;}
+        skills.Cast=intent;skills.CastRemaining=warning;skills.CastRoom=player.room;skills.Input.SetCasting(true);
+        if(warning>0){skills.Warning=new SkillWarning(player,intent,maxSpikeAnchors.Value,spikeSpacing.Value,rainLanes.Value);player.room.AddObject(skills.Warning);skillObjects.Add(skills.Warning);}
+        if(warning<=0)ResolveSkill(player,faith,skills);
     }
 
-    private void ResolveSkill(Player player, FaithState faith, SkillPlayerState skills)
+    private void ResolveSkill(Player player,FaithState faith,SkillPlayerState skills)
     {
-        SkillIntent intent=skills.Cast;
-        if (intent==SkillIntent.None)return;
-        if (player.dead||player.room==null||player.room!=skills.CastRoom||!player.Consious||player.inShortcut||player.enteringShortCut.HasValue||player.grabbedBy.Count>0||faith.Remaining<=0)
+        SkillIntent intent=skills.Cast;if(intent==SkillIntent.None)return;
+        if(player.dead||player.room==null||player.room!=skills.CastRoom||!player.Consious||player.inShortcut||player.enteringShortCut.HasValue||player.grabbedBy.Count>0||faith.Remaining<=0)
         {skills.ClearCast();skills.Input.Cancel();return;}
-        Creature orbTarget=null;
-        if(intent==SkillIntent.Orb)
-        {
-            orbTarget=NearestSkillTarget(player,player.mainBodyChunk.pos);
-            if(orbTarget==null){Logger?.LogInfo("HomingOrb cancelled at launch: no eligible target.");skills.ClearCast();return;}
-        }
-        double cost=intent switch {SkillIntent.FaceLaser=>laserCost.Value,SkillIntent.Orb=>orbCost.Value,SkillIntent.GroundSpikes=>spikesCost.Value,SkillIntent.SwordRain=>rainCost.Value,_=>double.MaxValue};
-        if(faith.Remaining+1e-9<cost||!faith.TrySpend(cost)){Logger?.LogInfo($"{intent} cancelled at release: faith unavailable.");skills.ClearCast();return;}
+        Creature orbTarget=intent==SkillIntent.Orb?NearestSkillTarget(player,player.mainBodyChunk.pos):null;
+        if(intent==SkillIntent.Orb && orbTarget==null){skills.ClearCast();return;}
+        if(intent==SkillIntent.GroundSpikes && !GroundSpikesEffect.HasAnchors(player.room,maxSpikeAnchors.Value,spikeSpacing.Value)){skills.ClearCast();return;}
+        double cost=intent switch{SkillIntent.Orb=>orbCost.Value,SkillIntent.GroundSpikes=>spikesCost.Value,SkillIntent.SwordRain=>rainCost.Value,_=>double.MaxValue};
+        if(faith.Remaining+1e-9<cost){skills.ClearCast();return;}
         UpdatableAndDeletable effect;
         switch(intent)
         {
-            case SkillIntent.FaceLaser: effect=new FaceLaserEffect(player,new Vector2(skills.DirectionX,skills.DirectionY),laserDamage.Value,laserWidth.Value,Math.Max(1,Mathf.RoundToInt((float)laserFlash.Value*40f)),plague);skills.SetCooldown(intent,laserCooldown.Value);break;
-            case SkillIntent.Orb: effect=new HomingOrb(player,orbTarget,orbDamage.Value,orbRadius.Value,orbSpeed.Value,orbLifetime.Value,plague,item=>skillObjects.Add(item));skills.SetCooldown(intent,orbCooldown.Value);break;
-            case SkillIntent.GroundSpikes: effect=new GroundSpikesEffect(player,spikesDamage.Value,maxSpikeAnchors.Value,spikeSpacing.Value,spikeHeight.Value,spikeActiveTicks.Value,plague);skills.SetCooldown(intent,spikesCooldown.Value);break;
-            case SkillIntent.SwordRain: effect=new SwordRainEffect(player,rainDamage.Value,rainLanes.Value,rainWidth.Value,rainTravel.Value,plague);skills.SetCooldown(intent,rainCooldown.Value);break;
+            case SkillIntent.Orb:effect=new HomingOrb(player,orbTarget,orbDamage.Value,orbRadius.Value,orbSpeed.Value,orbLifetime.Value,plague,item=>skillObjects.Add(item));skills.SetCooldown(intent,orbCooldown.Value);break;
+            case SkillIntent.GroundSpikes:effect=new GroundSpikesEffect(player,spikesDamage.Value,maxSpikeAnchors.Value,spikeSpacing.Value,spikeHeight.Value,spikeActiveTicks.Value,plague);if(!((GroundSpikesEffect)effect).HasAnyAnchor){skills.ClearCast();return;}break;
+            case SkillIntent.SwordRain:effect=new SwordRainEffect(player,rainDamage.Value,rainLanes.Value,rainWidth.Value,rainTravel.Value,plague);break;
             default:skills.ClearCast();return;
         }
+        if(!faith.TrySpend(cost)){skills.ClearCast();return;}
         player.room.AddObject(effect);skillObjects.Add(effect);
-        Logger?.LogInfo($"{intent} launched; faith={faith.Remaining:F2}.");
-        skills.ClearCast();
+        skills.SetCooldown(intent,intent==SkillIntent.Orb?orbCooldown.Value:intent==SkillIntent.GroundSpikes?spikesCooldown.Value:rainCooldown.Value);
+        skills.ClearCast();if(faith.Remaining<=0)player.Die();
     }
 
-    private static Creature NearestSkillTarget(Player owner, Vector2 origin)
+    private static Creature NearestSkillTarget(Player owner,Vector2 origin)
+    {if(owner?.room==null)return null;Creature nearest=null;float best=800f*800f;foreach(AbstractCreature abs in owner.room.abstractRoom.creatures){Creature c=abs.realizedCreature;if(!SkillEffectMath.Eligible(c,owner))continue;float d=(c.mainBodyChunk.pos-origin).sqrMagnitude;if(d<best){best=d;nearest=c;}}return nearest;}
+
+    private void RainWorldGameUpdate(On.RainWorldGame.orig_Update orig, RainWorldGame self)
     {
-        if(owner?.room==null)return null;Creature nearest=null;float best=800f*800f;
-        foreach(AbstractCreature abs in owner.room.abstractRoom.creatures)
-        {
-            Creature candidate=abs.realizedCreature;
-            if(!SkillEffectMath.Eligible(candidate,owner))continue;
-            float distance=(candidate.mainBodyChunk.pos-origin).sqrMagnitude;
-            if(distance<best){best=distance;nearest=candidate;}
-        }
-        return nearest;
+        // The native paused branch skips Player.Update entirely. Observe physical L
+        // here so a press made while paused cannot become a fresh cast on resume.
+        if (self.IsStorySession && SwordMath.IsSimulationPaused(self.pauseMenu != null,self.pauseUpdate,self.GamePaused))
+            foreach (AbstractCreature abstractPlayer in self.Players)
+                if (abstractPlayer?.realizedCreature is Player player && IsRadiance(player))
+                {
+                    SkillPlayerState skills=SkillStateFor(player);
+                    bool l=SkillKeyDown(player,faceLaserKey.Value),i=SkillKeyDown(player,groundSkillsKey.Value);
+                    bool throwing=PhysicalThrowOverride?.Invoke(player) ?? self.rainWorld.options.controls[player.playerState.playerNumber].GetButton(4);
+                    bool release=FaceLaserInput.IsThrowReleased(player);
+                    skills.Input.ObserveFrozen(l,i,throwing,release);
+                    faceLaserStates.GetValue(abstractPlayer,_=>new FaceLaserState()).ObservePhysicalKey(l);
+                }
+        orig(self);
     }
 
-    private void SkillsShutdown(On.RainWorldGame.orig_ShutDownProcess orig, RainWorldGame game)
+    private void RainWorldGameShutDownProcess(On.RainWorldGame.orig_ShutDownProcess orig, RainWorldGame self)
     {
-        foreach (UpdatableAndDeletable item in skillObjects.ToArray())
-            if (item==null || item.room==null || item.room.game==game) { item?.Destroy(); skillObjects.Remove(item); }
-        foreach (SkillPlayerState state in skillStates.Values)
-            if (state.CastRoom==null || state.CastRoom.game==game) { state.ClearCast(); state.Input.Cancel(); }
-        orig(game);
+        foreach (FaceLaser laser in activeFaceLasers.Where(laser => laser.BelongsTo(self)).ToArray())
+            ReleaseFaceLaser(laser);
+        foreach(UpdatableAndDeletable item in skillObjects.ToArray())
+            if(item==null || item.room==null || item.room.game==self){item?.Destroy();skillObjects.Remove(item);}
+        foreach(SkillPlayerState state in skillStates.Values)
+            if(state.CastRoom==null || state.CastRoom.game==self){state.ClearCast();state.Input.Cancel();}
+        orig(self);
     }
-    private void PlayerGraphicsDrawSprites(On.PlayerGraphics.orig_DrawSprites orig, PlayerGraphics self, RoomCamera.SpriteLeaser sLeaser, RoomCamera rCam, float timeStacker, Vector2 camPos)
+
+    private void ReleaseFaceLaser(FaceLaser laser)
     {
-        orig(self,sLeaser,rCam,timeStacker,camPos);
-        if(self.owner is not Player player||!IsRadiance(player)||player.room==null)return;
-        RainWorldGame game=player.room.game;
-        if(!SwordMath.IsSimulationPaused(game.pauseMenu!=null,game.pauseUpdate,game.GamePaused))return;
-        bool throwHeld;
-        if (PhysicalThrowOverride!=null) throwHeld=PhysicalThrowOverride(player);
-        else throwHeld=game.rainWorld.options.controls[player.playerState.playerNumber].GetButton(4);
-        SkillStateFor(player).Input.ObserveFrozen(SkillKeyDown(player,skillLKey.Value),SkillKeyDown(player,skillIKey.Value),throwHeld);    }
+        if (laser == null) return;
+        Player owner = laser.Owner;
+        laser.Cancel();
+        activeFaceLasers.Remove(laser);
+        if (owner?.abstractCreature == null) return;
+        if (faceLaserStates.TryGetValue(owner.abstractCreature, out FaceLaserState state)) state.Cancel();
+        faceLaserStates.Remove(owner.abstractCreature);
+        faceLaserEffects.Remove(owner.abstractCreature);
+    }
+
+    private static Vector2 FaceLaserHeadOrigin(Player player, Vector2 direction)
+        => FaceLaser.HeadOrigin(player,direction);
+
     private void CreatureViolence(On.Creature.orig_Violence orig, Creature self, BodyChunk source,
         Vector2? directionAndMomentum, BodyChunk hitChunk, PhysicalObject.Appendage.Pos hitAppendage,
         Creature.DamageType type, float damage, float stunBonus)
@@ -652,19 +666,3 @@ public sealed class Plugin : BaseUnityPlugin
         return flight.UpdateToggle(jumpPressed, jumpReleased, airborne, canToggle, airborne);
     }
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-

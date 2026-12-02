@@ -28,16 +28,18 @@ internal sealed class SkillInputState
     private bool casting;
 
     internal bool IsCasting => casting;
+    internal bool ThrowSuppressed => suppressThrow;
     internal SkillGesture Gesture => gesture;
     internal void SetCasting(bool value) => casting=value;
 
-    // Called from PlayerGraphics.DrawSprites while the world is frozen: observes real releases only; never advances time or emits intents.
-    internal void ObserveFrozen(bool lHeld, bool iHeld, bool throwHeld)
+    // Called from RainWorldGame.Update while simulation is frozen: observes physical releases only.
+    internal void ObserveFrozen(bool lHeld, bool iHeld, bool throwHeld, bool throwReleaseObserved = true)
     {
         if (!lHeld) { suppressL=false; if (gesture==SkillGesture.Orb) { gesture=SkillGesture.Consumed; heldSeconds=0; } else if (gesture==SkillGesture.Laser) gesture=SkillGesture.None; }
         if (!iHeld) { suppressI=false; if (gesture==SkillGesture.GroundSpikes || gesture==SkillGesture.SwordRain) gesture=SkillGesture.None; }
-        if (!throwHeld) suppressThrow=false;
-        previousL=lHeld; previousI=iHeld; previousThrow=throwHeld;
+        if (!throwHeld && throwReleaseObserved) { suppressThrow=false; previousThrow=false; }
+        else if (throwHeld) previousThrow=true;
+        previousL=lHeld; previousI=iHeld;
     }
 
     internal void Cancel()
@@ -52,15 +54,17 @@ internal sealed class SkillInputState
 
     internal SkillInputResult Step(bool lHeld, bool iHeld, bool throwHeld,
         float x, float y, float analogX, float analogY, double dt, bool active,
-        bool lAvailable, bool iAvailable, bool canAct, bool swordCanAct, double orbHoldSeconds)
+        bool lAvailable, bool iAvailable, bool canAct, bool swordCanAct, double orbHoldSeconds,
+        bool throwReleaseObserved = true)
     {
         bool lPressed=lHeld && !previousL, iPressed=iHeld && !previousI;
         bool lReleased=!lHeld && previousL;
         bool throwPressed=throwHeld && !previousThrow;
         if (!lHeld) suppressL=false;
         if (!iHeld) suppressI=false;
-        if (!throwHeld) suppressThrow=false;
-        previousL=lHeld; previousI=iHeld; previousThrow=throwHeld;
+        if (!throwHeld && throwReleaseObserved) { suppressThrow=false; previousThrow=false; }
+        else if (throwHeld) previousThrow=true;
+        previousL=lHeld; previousI=iHeld;
 
         if (!active || !canAct)
         {

@@ -14,23 +14,12 @@ internal static class SkillEffectMath
         float t=denominator<1e-6f ? 0f : Mathf.Clamp01(Vector2.Dot(point-start,segment)/denominator);
         return Vector2.Distance(point,start+segment*t);
     }
-    internal static Vector2 RoomRayEnd(Room room, Vector2 start, Vector2 direction)
-    {
-        float distance=float.MaxValue;
-        if(direction.x>1e-6f) distance=Mathf.Min(distance,(room.PixelWidth-start.x)/direction.x);
-        else if(direction.x< -1e-6f) distance=Mathf.Min(distance,(0-start.x)/direction.x);
-        if(direction.y>1e-6f) distance=Mathf.Min(distance,(room.PixelHeight-start.y)/direction.y);
-        else if(direction.y< -1e-6f) distance=Mathf.Min(distance,(0-start.y)/direction.y);
-        return start+direction*Mathf.Max(0,distance);
-    }
-    internal static Vector2 HeadOrigin(Player player, Vector2 direction) => player.VisionPoint + direction*8f;
-
     internal static bool Eligible(Creature creature, Player owner) => FlyingSword.IsTarget(creature,owner);
     internal static void Hit(Creature creature, BodyChunk chunk, Player owner, Vector2 direction,
         float damage, Creature.DamageType type, PlagueSystem plague, Vector2? momentum=null)
     {
         if (creature==null || chunk==null || owner==null || owner.dead || !Eligible(creature,owner)) return;
-        plague.BeforeSkillHit(creature,owner);
+        plague.SkillHit(creature,owner);
         creature.SetKillTag(owner.abstractCreature);
         creature.Violence(owner.mainBodyChunk, momentum, chunk, null, type, damage, 0f);
     }
@@ -38,10 +27,10 @@ internal static class SkillEffectMath
 
 internal sealed class SkillWarning : CosmeticSprite
 {
-    private readonly Player owner; private readonly Vector2 direction; private readonly SkillIntent kind; private readonly List<Vector2> anchors; private readonly int laneCount;
+    private readonly Player owner; private readonly SkillIntent kind; private readonly List<Vector2> anchors; private readonly int laneCount;
     private double age;
-    internal SkillWarning(Player owner,SkillIntent kind,Vector2 direction,int maxAnchors,float spacing,int laneCount)
-    {this.owner=owner;this.kind=kind;this.direction=direction;this.laneCount=Math.Max(1,laneCount);anchors=kind==SkillIntent.GroundSpikes?GroundSpikesEffect.GetAnchors(owner.room,maxAnchors,spacing):new List<Vector2>();pos=lastPos=owner.mainBodyChunk.pos;}
+    internal SkillWarning(Player owner,SkillIntent kind,int maxAnchors,float spacing,int laneCount)
+    {this.owner=owner;this.kind=kind;this.laneCount=Math.Max(1,laneCount);anchors=kind==SkillIntent.GroundSpikes?GroundSpikesEffect.GetAnchors(owner.room,maxAnchors,spacing):new List<Vector2>();pos=lastPos=owner.mainBodyChunk.pos;}
     public override void Update(bool eu)
     {
         if(owner.dead||owner.room!=room||owner.inShortcut||owner.enteringShortCut.HasValue){Destroy();return;}
@@ -50,19 +39,14 @@ internal sealed class SkillWarning : CosmeticSprite
     }
     public override void InitiateSprites(RoomCamera.SpriteLeaser leaser,RoomCamera camera)
     {
-        int count=kind==SkillIntent.FaceLaser?1:kind==SkillIntent.GroundSpikes?anchors.Count:laneCount;
+        int count=kind==SkillIntent.GroundSpikes?anchors.Count:laneCount;
         leaser.sprites=new FSprite[count];for(int i=0;i<count;i++)leaser.sprites[i]=new FSprite("Futile_White"){color=new Color(1f,.78f,.22f)};AddToContainer(leaser,camera,null);
     }
     public override void DrawSprites(RoomCamera.SpriteLeaser leaser,RoomCamera camera,float timeStacker,Vector2 camPos)
     {
         base.DrawSprites(leaser,camera,timeStacker,camPos);if(slatedForDeletetion||room!=camera.room)return;
         float alpha=.25f+.4f*(float)(Math.Sin(age*60)*.5+.5f);
-        if(kind==SkillIntent.FaceLaser)
-        {
-            Vector2 start=SkillEffectMath.HeadOrigin(owner,direction)-camPos,end=SkillEffectMath.RoomRayEnd(room,SkillEffectMath.HeadOrigin(owner,direction),direction)-camPos;
-            FSprite line=leaser.sprites[0];line.SetPosition((start+end)*.5f);line.width=2;line.height=Vector2.Distance(start,end);line.rotation=Custom.VecToDeg(end-start);line.alpha=alpha;
-        }
-        else if(kind==SkillIntent.GroundSpikes)
+        if(kind==SkillIntent.GroundSpikes)
         {
             for(int i=0;i<anchors.Count;i++){Vector2 p=anchors[i]-camPos;FSprite marker=leaser.sprites[i];marker.SetPosition(p+Vector2.up*3);marker.width=7;marker.height=12;marker.alpha=alpha;}
         }
@@ -72,38 +56,10 @@ internal sealed class SkillWarning : CosmeticSprite
         }
     }
 }
-internal sealed class FaceLaserEffect : CosmeticSprite
-{
-    private readonly Player owner; private readonly Vector2 direction, start, end; private readonly float damage, width; private readonly int flashTicks; private int age;
-    internal FaceLaserEffect(Player owner,Vector2 direction,float damage,float width,int flashTicks,PlagueSystem plague)
-    {
-        this.owner=owner;this.direction=direction.normalized;this.damage=damage;this.width=width;this.flashTicks=flashTicks;pos=lastPos=owner.mainBodyChunk.pos;
-        start=SkillEffectMath.HeadOrigin(owner,this.direction);end=SkillEffectMath.RoomRayEnd(owner.room,start,this.direction);
-        var hit=new HashSet<AbstractCreature>();
-        foreach(AbstractCreature abs in owner.room.abstractRoom.creatures)
-        {
-            Creature creature=abs.realizedCreature;if(!SkillEffectMath.Eligible(creature,owner)||!hit.Add(abs))continue;
-            foreach(BodyChunk chunk in creature.bodyChunks)
-            {
-                Vector2 rel=chunk.pos-start;float along=Vector2.Dot(rel,this.direction);
-                if(along<0||along>Vector2.Distance(start,end))continue;
-                if(SkillEffectMath.DistanceToSegment(chunk.pos,start,end)<=width*0.5f+chunk.rad)
-                { SkillEffectMath.Hit(creature,chunk,owner,this.direction,damage,Creature.DamageType.Stab,plague);break; }
-            }
-        }
-    }
-    public override void Update(bool eu)
-    { if(owner.dead||owner.room!=room||owner.inShortcut||owner.enteringShortCut.HasValue){Destroy();return;} if(SwordMath.IsSimulationPaused(room.game.pauseMenu!=null,room.game.pauseUpdate,room.game.GamePaused))return; if(++age>=flashTicks)Destroy(); }
-    public override void InitiateSprites(RoomCamera.SpriteLeaser l,RoomCamera c){l.sprites=new[]{new FSprite("Futile_White"){color=new Color(1f,.98f,.82f)},new FSprite("Futile_White"){color=new Color(1f,.72f,.25f)}};AddToContainer(l,c,null);}
-    public override void DrawSprites(RoomCamera.SpriteLeaser l,RoomCamera c,float ts,Vector2 cam)
-    {base.DrawSprites(l,c,ts,cam);if(slatedForDeletetion||room!=c.room)return;Vector2 s=start,e=end;Draw(l.sprites[0],s,e,cam,width);Draw(l.sprites[1],s,e,cam,width*0.25f);}
-    private static void Draw(FSprite line,Vector2 start,Vector2 end,Vector2 cam,float width){start-=cam;end-=cam;line.SetPosition((start+end)*.5f);line.width=width;line.height=Vector2.Distance(start,end);line.rotation=Custom.VecToDeg(end-start);}
-}
-
 internal sealed class HomingOrb : CosmeticSprite
 {
     private readonly Player owner; private readonly PlagueSystem plague; private readonly Action<UpdatableAndDeletable> track; private readonly float damage,explosionRadius,speed; private readonly int lifetimeTicks; private readonly HashSet<AbstractCreature> hit=new(); private Creature target; private int age;
-    internal HomingOrb(Player owner,Creature target,float damage,float explosionRadius,float speed,double lifetimeSeconds,PlagueSystem plague,Action<UpdatableAndDeletable> track=null){this.owner=owner;this.target=target;this.damage=damage;this.explosionRadius=explosionRadius;this.speed=speed;this.lifetimeTicks=Math.Max(1,Mathf.RoundToInt((float)lifetimeSeconds*40f));this.plague=plague;this.track=track;pos=lastPos=SkillEffectMath.HeadOrigin(owner,(target.mainBodyChunk.pos-owner.mainBodyChunk.pos).normalized);vel=(target.mainBodyChunk.pos-pos).normalized*speed;if(vel.sqrMagnitude<0.01f)vel=Vector2.up*speed;}
+    internal HomingOrb(Player owner,Creature target,float damage,float explosionRadius,float speed,double lifetimeSeconds,PlagueSystem plague,Action<UpdatableAndDeletable> track=null){this.owner=owner;this.target=target;this.damage=damage;this.explosionRadius=explosionRadius;this.speed=speed;this.lifetimeTicks=Math.Max(1,Mathf.RoundToInt((float)lifetimeSeconds*40f));this.plague=plague;this.track=track;pos=lastPos=FaceLaser.HeadOrigin(owner,(target.mainBodyChunk.pos-owner.mainBodyChunk.pos).normalized);vel=(target.mainBodyChunk.pos-pos).normalized*speed;if(vel.sqrMagnitude<0.01f)vel=Vector2.up*speed;}
     public override void Update(bool eu)
     {
         if(owner.dead||owner.room!=room||owner.inShortcut||owner.enteringShortCut.HasValue){Destroy();return;}if(SwordMath.IsSimulationPaused(room.game.pauseMenu!=null,room.game.pauseUpdate,room.game.GamePaused))return;
@@ -141,6 +97,7 @@ internal sealed class GroundSpikesEffect : CosmeticSprite
     {this.owner=owner;this.damage=damage;this.spikeHeight=spikeHeight;this.activeTicks=Math.Max(1,activeTicks);this.plague=plague;anchors=FindAnchors(owner.room,cap,spacing);pos=lastPos=owner.mainBodyChunk.pos;}
     internal static bool HasAnchors(Room room,int cap,float spacing) => room != null && FindAnchors(room,cap,spacing).Count > 0;
     internal static List<Vector2> GetAnchors(Room room,int cap,float spacing) => FindAnchors(room,cap,spacing);
+      internal bool HasAnyAnchor => anchors.Count>0;
     private static List<Vector2> FindAnchors(Room room,int cap,float spacing)
     {
         var all=new List<Vector2>();

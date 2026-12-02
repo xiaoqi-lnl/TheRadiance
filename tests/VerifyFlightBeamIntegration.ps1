@@ -11,9 +11,10 @@ try {
     $support = Calls $update 'HasFlightSupport'
     $native = @((Calls $update 'Invoke') | Where-Object { $_.Operand.DeclaringType.Name -eq 'orig_Update' -and $_.Offset -gt $support[0].Offset })
     $state = Calls $update 'StateFor'
+    $flightCancels = @((Calls $update 'Cancel') | Where-Object { $_.Operand.DeclaringType.Name -eq 'FlightState' })
     if ($support.Count -ne 2 -or $native.Count -ne 1 -or $state.Count -ne 1 -or
         $support[0].Offset -ge $native[0].Offset -or $support[1].Offset -le $native[0].Offset -or
-        $support[1].Offset -ge $state[0].Offset -or (Calls $update 'Cancel').Count -ne 2) {
+        $support[1].Offset -ge $state[0].Offset -or $flightCancels.Count -ne 2) {
         throw 'Flight support must cancel before physics and after native beam grabs in the same update.'
     }
     $input = $plugin.Methods | Where-Object Name -eq 'PlayerCheckInput'
