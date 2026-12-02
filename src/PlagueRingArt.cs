@@ -60,6 +60,7 @@ internal sealed class PlagueRingArt
                 decoded = new Texture2D(1, 1, TextureFormat.ARGB32, false);
                 if (!ImageConversion.LoadImage(decoded, File.ReadAllBytes(path))) throw new InvalidDataException("PNG decoding failed.");
                 if (decoded.width != decoded.height) throw new InvalidDataException("Ring PNG must use a square canvas.");
+                if (!HasVisiblePixels(decoded.GetPixels32())) throw new InvalidDataException("Ring PNG has no visible pixels.");
                 decoded.filterMode = FilterMode.Bilinear;
                 decoded.wrapMode = TextureWrapMode.Clamp;
                 atlas = Futile.atlasManager.LoadAtlasFromTexture(atlasName, decoded, false);
@@ -79,5 +80,11 @@ internal sealed class PlagueRingArt
         {
             if (decoded != null) UnityEngine.Object.Destroy(decoded);
         }
+    }
+
+    internal static bool HasVisiblePixels(Color32[] pixels)
+    {
+        foreach (Color32 pixel in pixels) if (pixel.a != 0) return true;
+        return false;
     }
 }

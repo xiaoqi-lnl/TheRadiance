@@ -38,9 +38,17 @@ try {
         })
         if ($constructors.Count -ne 1) { throw ($entry[0] + ' must forward art to the created ring.') }
     }
+    $art = $assembly.MainModule.Types | Where-Object Name -eq 'PlagueRingArt'
+    $load = $art.Methods | Where-Object Name -eq 'Load'
+    $visible = Calls $load 'HasVisiblePixels'
+    $upload = Calls $load 'LoadAtlasFromTexture'
+    if ($visible.Count -ne 1 -or $upload.Count -ne 1 -or $visible[0].Offset -ge $upload[0].Offset) {
+        throw 'A fully transparent PNG must be rejected before atlas registration can hide its fallback marker.'
+    }
     'PASS compiled range contract: meditation infection precedes terrain-gated repulsion'
     'PASS compiled range contract: death spread uses shared radius/layer policy without terrain gating'
     'PASS compiled range contract: ring lifecycle runs on every player tick'
     'PASS compiled range contract: all markers have teardown ownership and expired markers are pruned'
     'PASS compiled range contract: configuration and both infection ring constructors forward custom art'
+    'PASS compiled range contract: uploaded PNG requires at least one visible pixel'
 } finally { $assembly.Dispose() }

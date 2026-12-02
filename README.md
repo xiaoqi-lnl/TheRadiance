@@ -55,7 +55,7 @@
 - 冥想：`D:\SteamLibrary\steamapps\common\Rain World\RainWorld_Data\StreamingAssets\mods\the-radiance\illustrations\radiance_aura.png`
 - 死亡传播：`D:\SteamLibrary\steamapps\common\Rain World\RainWorld_Data\StreamingAssets\mods\the-radiance\illustrations\radiance_death_ring.png`
 
-两种图片都可以独立缺省，缺图、无法解码或画布不是正方形时保留原有细圆环，不影响感染。补图、替换图片或改配置后要完整退出并重启游戏；不需要重新编译。插件更新仍只复制DLL/版本信息，不覆盖图片。
+两种图片都可以独立缺省，缺图、无法解码、全透明或画布不是正方形时保留原有细圆环，不影响感染。补图、替换图片或改配置后要完整退出并重启游戏；不需要重新编译。插件更新仍只复制DLL/版本信息，不覆盖图片。
 
 `BepInEx/config/local.theradiance.cfg` 启动后新增 `[PlagueVisuals]`：
 - `AuraImage = illustrations/radiance_aura.png`：冥想图片；设为空可强制使用细环。

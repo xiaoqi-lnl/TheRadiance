@@ -144,6 +144,11 @@ internal static class Program
             ("PlayerTick passes configured artwork to its owned meditation ring", () => {
                 var f=new Fixture(); f.ConfigureArt(Art(15)); f.Tick(true); var ring=Rings(f.Room)[0]; var view=View(ring,f.Room);
                 ring.DrawSprites(view.Item1,view.Item2,1,Vector2.zero); True(view.Item1.sprites[0].element.name=="AuraFixture");
+            }),
+            ("Fully transparent pixels reject invisible artwork without rejecting faint visible art", () => {
+                var type=Plugin.GetType("TheRadiance.PlagueRingArt",true);
+                False((bool)Call(type,"HasVisiblePixels",(object)new[]{new Color32(255,255,255,0),new Color32(0,0,0,0)}));
+                True((bool)Call(type,"HasVisiblePixels",(object)new[]{new Color32(255,190,60,1),new Color32(0,0,0,0)}));
             })
         };
         int failed=0;
