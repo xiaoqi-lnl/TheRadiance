@@ -107,7 +107,7 @@ internal sealed class PlagueSystem
         deaths.Clear();
     }
 
-    private void SkillHit(Creature target, Player owner)
+    internal void SkillHit(Creature target, Player owner)
     {
         if (isRadiance(owner) && target.room != null && owner.room?.game == target.room.game && SameLayer(target, owner))
             Infect(target, owner.abstractCreature);

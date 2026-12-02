@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using System.Runtime.CompilerServices;
 using BepInEx;
 using BepInEx.Bootstrap;
@@ -10,7 +11,7 @@ using UnityEngine;
 
 namespace TheRadiance;
 
-[BepInPlugin(ModId, "The Radiance", "0.5.2")]
+[BepInPlugin(ModId, "The Radiance", "0.6.0")]
 [BepInDependency("slime-cubed.slugbase")]
 [BepInDependency("dressmyslugcat", BepInDependency.DependencyFlags.SoftDependency)]
 public sealed class Plugin : BaseUnityPlugin
@@ -37,9 +38,16 @@ public sealed class Plugin : BaseUnityPlugin
     private readonly ConditionalWeakTable<AbstractCreature, SwordAttackState> swordStates = new();
     private readonly ConditionalWeakTable<AbstractCreature, FlightState> flightStates = new();
     private readonly ConditionalWeakTable<Player, LightSource> meditationLights = new();
+    private ConfigEntry<KeyCode> faceLaserKey;
+    private ConfigEntry<double> faceLaserCost, faceLaserTelegraph, faceLaserCooldown, faceLaserFlash;
+    private ConfigEntry<float> faceLaserDamage, faceLaserWidth;
+    private readonly ConditionalWeakTable<AbstractCreature, FaceLaserState> faceLaserStates = new();
+    private readonly ConditionalWeakTable<AbstractCreature, FaceLaser> faceLaserEffects = new();
+    private readonly HashSet<FaceLaser> activeFaceLasers = new();
     private bool dmsMainMenuHooked;
     private bool dmsBindingWarningReported;
     private bool dmsBindingRegistered;
+    private bool faceLaserConflictWarningReported;
 
     private void OnEnable()
     {
@@ -60,6 +68,21 @@ public sealed class Plugin : BaseUnityPlugin
             new ConfigDescription("Simulation seconds between swords while held.", new AcceptableValueRange<double>(0.1, 5)));
         swordDamage = Config.Bind("FlyingSword", "Damage", SwordAttackState.DefaultDamage,
             new ConfigDescription("Stab damage per sword.", new AcceptableValueRange<float>(0.1f, 20f)));
+        faceLaserKey = Config.Bind("FaceLaser", "Key", KeyCode.L,
+            "Tap with a direction to fire the face laser. Its physical key is independent of the remapped throw action.");
+        faceLaserConflictWarningReported = false;
+        faceLaserCost = Config.Bind("FaceLaser", "FaithCost", 4d,
+            new ConfigDescription("Faith spent when the beam fires, after its warning.", new AcceptableValueRange<double>(0, 100)));
+        faceLaserDamage = Config.Bind("FaceLaser", "Damage", 10f,
+            new ConfigDescription("Native blunt damage per creature hit once per beam.", new AcceptableValueRange<float>(0.1f, 100f)));
+        faceLaserTelegraph = Config.Bind("FaceLaser", "TelegraphSeconds", 0.2d,
+            new ConfigDescription("Warning time before the beam fires.", new AcceptableValueRange<double>(0, 3)));
+        faceLaserCooldown = Config.Bind("FaceLaser", "CooldownSeconds", 1d,
+            new ConfigDescription("Cooldown after firing.", new AcceptableValueRange<double>(0, 10)));
+        faceLaserWidth = Config.Bind("FaceLaser", "BeamWidth", 8f,
+            new ConfigDescription("Beam width in world pixels.", new AcceptableValueRange<float>(1, 64)));
+        faceLaserFlash = Config.Bind("FaceLaser", "FlashSeconds", 0.15d,
+            new ConfigDescription("Visible beam time; damage is applied only once when it appears.", new AcceptableValueRange<double>(0, 2)));
         var plagueDamage = Config.Bind("Plague", "DamagePerSecond", 0.25f,
             new ConfigDescription("Base infection damage each simulated second; native resistances still apply.", new AcceptableValueRange<float>(0, 10)));
         var plagueFaith = Config.Bind("Plague", "FaithPerDamageTick", 1d,
@@ -104,6 +127,8 @@ public sealed class Plugin : BaseUnityPlugin
         On.Player.CanIPickThisUp += CanPickUp;
         On.Player.ctor += PlayerCtor;
         On.Player.Update += PlayerUpdate;
+        On.RainWorldGame.Update += RainWorldGameUpdate;
+        On.RainWorldGame.ShutDownProcess += RainWorldGameShutDownProcess;
         On.Player.checkInput += PlayerCheckInput;
         On.BodyChunk.Update += BodyChunkUpdate;
         On.Player.AddFood += AddFood;
@@ -127,6 +152,7 @@ public sealed class Plugin : BaseUnityPlugin
         dmsBindingWarningReported = false;
         dmsBindingRegistered = false;
         DmsDefaultSkinBinding.Remove(GetDmsAssembly());
+        foreach (FaceLaser laser in activeFaceLasers.ToArray()) ReleaseFaceLaser(laser);
         featherTail?.Detach();
         plague?.Detach();
         On.Player.Jump -= PlayerJump;
@@ -134,6 +160,8 @@ public sealed class Plugin : BaseUnityPlugin
         On.Player.CanIPickThisUp -= CanPickUp;
         On.Player.ctor -= PlayerCtor;
         On.Player.Update -= PlayerUpdate;
+        On.RainWorldGame.Update -= RainWorldGameUpdate;
+        On.RainWorldGame.ShutDownProcess -= RainWorldGameShutDownProcess;
         On.Player.checkInput -= PlayerCheckInput;
         On.BodyChunk.Update -= BodyChunkUpdate;
         On.Player.AddFood -= AddFood;
@@ -234,7 +262,65 @@ public sealed class Plugin : BaseUnityPlugin
         SwordAttackState attack = swordStates.GetValue(self.abstractCreature, _ => new SwordAttackState());
         bool attackActive = active && !SwordMath.IsSimulationPaused(room.game.pauseMenu != null, room.game.pauseUpdate, room.game.GamePaused);
         attack.Advance(SimulationStep, attackActive);
-        bool attacking = self.input[0].thrw; // Follow the player-specific, remapped game action.
+        FaceLaserState laserState = faceLaserStates.GetValue(self.abstractCreature, _ => new FaceLaserState());
+        bool keyConflict = faceLaserKey.Value == meditationKey.Value
+            || FaceLaserInput.ThrowConflictReader(self, faceLaserKey.Value);
+        bool canStartLaser = attackActive && !keyConflict && self.Consious && !self.inShortcut &&
+            !self.enteringShortCut.HasValue && self.grabbedBy.Count == 0 &&
+            SwordMath.CanUseInput(self.Sleeping, self.standStillOnMapButton && self.input[0].mp, self.controller != null);
+        bool keyDown = FaceLaserInput.IsDown(faceLaserKey.Value);
+        FaceLaserAction laserAction;
+        if (keyConflict)
+        {
+            laserState.ObservePhysicalKey(keyDown);
+            laserAction = FaceLaserAction.None;
+        }
+        else laserAction = laserState.Step(SimulationStep, attackActive, canStartLaser,
+            keyDown, self.input[0].x, self.input[0].y, state, faceLaserCost.Value,
+            faceLaserTelegraph.Value, faceLaserCooldown.Value, faceLaserFlash.Value);
+        if (keyConflict && !faceLaserConflictWarningReported)
+        {
+            Logger.LogWarning("Face laser is disabled because its key conflicts with Meditation or the current Throw binding. Rebind FaceLaser/Key or the conflicting action.");
+            faceLaserConflictWarningReported = true;
+        }
+        if (laserAction == FaceLaserAction.Started)
+        {
+            var effect = new FaceLaser(self, laserState.DirectionX, laserState.DirectionY, (float)faceLaserFlash.Value);
+            faceLaserEffects.Remove(self.abstractCreature);
+            faceLaserEffects.Add(self.abstractCreature, effect);
+            activeFaceLasers.Add(effect);
+            room.AddObject(effect);
+        }
+        bool laserEffectInRoom = faceLaserEffects.TryGetValue(self.abstractCreature, out FaceLaser roomLaser)
+            && ReferenceEquals(roomLaser.room, room) && !roomLaser.slatedForDeletetion;
+        bool canContinueLaser = laserEffectInRoom && self.Consious && !self.dead && !self.inShortcut &&
+            !keyConflict &&
+            !self.enteringShortCut.HasValue && self.grabbedBy.Count == 0 &&
+            SwordMath.CanUseInput(self.Sleeping, self.standStillOnMapButton && self.input[0].mp, self.controller != null) &&
+            (room.shelterDoor == null || (!room.shelterDoor.IsOpening && !room.shelterDoor.IsClosing));
+        bool wasTelegraphing = laserState.IsTelegraphing;
+        FaceLaserAction laserProgress = laserState.Advance(SimulationStep, attackActive, canContinueLaser,
+            state, faceLaserCost.Value, faceLaserTelegraph.Value, faceLaserCooldown.Value, faceLaserFlash.Value);
+        Vector2 headOrigin = FaceLaserHeadOrigin(self, new Vector2(laserState.DirectionX, laserState.DirectionY).normalized);
+        if (faceLaserEffects.TryGetValue(self.abstractCreature, out FaceLaser visualLaser))
+            visualLaser.AdvanceVisual((float)SimulationStep, attackActive, headOrigin);
+        if (laserProgress == FaceLaserAction.Fire && faceLaserEffects.TryGetValue(self.abstractCreature, out FaceLaser activeLaser))
+        {
+            Vector2 direction = new Vector2(laserState.DirectionX, laserState.DirectionY).normalized;
+            Vector2 origin = FaceLaserHeadOrigin(self, direction);
+            activeLaser.Fire(origin, faceLaserDamage.Value, faceLaserWidth.Value, plague);
+            if (state.Remaining <= 0) self.Die();
+        }
+        else if (((wasTelegraphing && !laserState.IsActive && laserState.Phase == FaceLaserPhase.Ready)
+            || (attackActive && !canContinueLaser))
+            && faceLaserEffects.TryGetValue(self.abstractCreature, out FaceLaser cancelledLaser))
+            cancelledLaser.Cancel();
+        activeFaceLasers.RemoveWhere(laser => laser.slatedForDeletetion);
+        bool physicalThrowReleased = false;
+        if (laserState.RequiresThrowRelease) physicalThrowReleased = FaceLaserInput.IsThrowReleased(self);
+        bool laserAttemptThisFrame = laserAction == FaceLaserAction.Started || laserAction == FaceLaserAction.BlockSword
+            || laserProgress == FaceLaserAction.Fire || laserProgress == FaceLaserAction.BlockSword;
+        bool attacking = FaceLaserArbitration.AllowSword(self.input[0].thrw, physicalThrowReleased, laserState, laserAttemptThisFrame);
         bool canAttack = attackActive && self.Consious && !self.inShortcut &&
             !self.enteringShortCut.HasValue && self.grabbedBy.Count == 0 &&
             SwordMath.CanUseInput(self.Sleeping, self.standStillOnMapButton && self.input[0].mp, self.controller != null);
@@ -251,7 +337,8 @@ public sealed class Plugin : BaseUnityPlugin
             || (self.mainBodyChunk.pos - self.mainBodyChunk.lastPos).sqrMagnitude > 1f
             || (self.bodyChunks[1].pos - self.bodyChunks[1].lastPos).sqrMagnitude > 1f;
         // F may also be bound to vanilla pickup. That input must not disqualify meditation.
-        bool meditate = active && !flight.IsFlying && !attacking && Input.GetKey(meditationKey.Value) && self.Consious && !moving
+        bool meditate = active && !flight.IsFlying && !attacking && !laserState.IsActive && laserAction != FaceLaserAction.Started
+            && FaceLaserInput.IsDown(meditationKey.Value) && self.Consious && !moving
             && !self.inShortcut && !self.enteringShortCut.HasValue && self.grabbedBy.Count == 0;
         bool depleted = state.Tick(SimulationStep, active, meditate, meditationRecovery.Value);
         if (wasMeditating != state.IsMeditating)
@@ -264,6 +351,45 @@ public sealed class Plugin : BaseUnityPlugin
             Logger.LogInfo("Radiance faith depleted: triggering death.");
             self.Die();
         }
+    }
+
+    private void RainWorldGameUpdate(On.RainWorldGame.orig_Update orig, RainWorldGame self)
+    {
+        // The native paused branch skips Player.Update entirely. Observe physical L
+        // here so a press made while paused cannot become a fresh cast on resume.
+        if (self.GamePaused && self.IsStorySession)
+            foreach (AbstractCreature abstractPlayer in self.Players)
+                if (abstractPlayer?.realizedCreature is Player player && IsRadiance(player))
+                    faceLaserStates.GetValue(abstractPlayer, _ => new FaceLaserState())
+                        .ObservePhysicalKey(FaceLaserInput.IsDown(faceLaserKey.Value));
+        orig(self);
+    }
+
+    private void RainWorldGameShutDownProcess(On.RainWorldGame.orig_ShutDownProcess orig, RainWorldGame self)
+    {
+        foreach (FaceLaser laser in activeFaceLasers.Where(laser => laser.BelongsTo(self)).ToArray())
+            ReleaseFaceLaser(laser);
+        orig(self);
+    }
+
+    private void ReleaseFaceLaser(FaceLaser laser)
+    {
+        if (laser == null) return;
+        Player owner = laser.Owner;
+        laser.Cancel();
+        activeFaceLasers.Remove(laser);
+        if (owner?.abstractCreature == null) return;
+        if (faceLaserStates.TryGetValue(owner.abstractCreature, out FaceLaserState state)) state.Cancel();
+        faceLaserStates.Remove(owner.abstractCreature);
+        faceLaserEffects.Remove(owner.abstractCreature);
+    }
+
+    private static Vector2 FaceLaserHeadOrigin(Player player, Vector2 direction)
+    {
+        Vector2 head = player.bodyChunks[0].pos;
+        if (player.graphicsModule is PlayerGraphics graphics && graphics.head != null)
+            head = graphics.head.pos;
+        return head + direction * 4f; // brow/front edge of the native head, with a body-chunk fallback
     }
 
     private void CreatureViolence(On.Creature.orig_Violence orig, Creature self, BodyChunk source,

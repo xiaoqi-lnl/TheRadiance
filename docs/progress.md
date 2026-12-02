@@ -230,3 +230,12 @@
 - 新TheRadiance-0.5.1-Friends.zip包含24文件/19皮肤/1自身DLL，逐项字节比对当前输入一致，皮肤与用户原素材一致。说明更新为新外观自动绑定、已有选择保留、重载图集后回主菜单重新检查。
 - 新玩家实际王冠/光翼画面及真实菜单重载仍需用户或朋友开游戏确认。本任务未部署或启动游戏；皮肤/尾羽/朋友ZIP只供本地私用，不公开上传。
 - 飞剑中立目标需求只交付2026-12-02-sword-neutral-targets-handoff.md，由另一对话实现，本次未修改飞剑目标规则。
+
+## 0.6.0 face laser candidate — 2026-12-02
+- Based on local integrated source `856f2d4` on `codex/face-laser-20261202`, preserving the 0.5.2 ring/beam-flight fixes, accepted feather dynamics, DMS default binding and neutral sword targets. The main development workspace's existing uncommitted changes were not overwritten.
+- Direction + a fresh L press locks one of eight directions, warns in gold, then fires a terrain-piercing platinum beam to the current room boundary. Defaults: cost 4, Blunt damage 10, warning 0.2s, cooldown 1s, width 8px, flash 0.15s. No divine-tier gate is introduced. Damage occurs once; native resistances, target protection and infection-before-damage ordering remain active.
+- Independent GPT-6.1-Sol/high review identified a diagonal rendering sign error and six input/lifecycle/bounds defects. Corrections have regression coverage for delayed Throw presses, physical release locks, real paused-game input observation, moving shelter doors, session cleanup, remapped-key conflicts and out-of-room corner targets. See `docs/superpowers/plans/2026-12-02-face-laser-implementation.md` for the complete methods and evidence boundaries.
+- Final `build.ps1` passed: 114/114 logic, 28/28 native-boundary and 28/28 native range/render tests; all existing plague/range/feather/flight integration checks passed. All three builds reported 0 warnings and 0 errors. Evidence: `artifacts/face-laser-build.log`, `artifacts/face-laser-red-evidence.txt`, `artifacts/face-laser-red-green.txt`.
+- Actual production Futile sprite software preview inspected at `artifacts/face-laser-native-preview.png`. The native damage fixture temporarily substitutes only the Unity random getter in its isolated test-output assembly and restores original bytes in finally; installed game assemblies and native damage arithmetic are unchanged.
+- Candidate package `artifacts/TheRadiance-0.6.0.zip` contains four files: one own DLL, metadata, role JSON and the illustration README. It contains no private PNG, DMS skin or user configuration. No friend package was generated or published.
+- No remote push, merge, game deployment or game launch. Unity gameplay remains unverified: brow alignment, fast movement/flight readability and full species combat require a later authorized live test.
