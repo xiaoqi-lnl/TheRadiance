@@ -305,3 +305,9 @@
 ## Combined 0.6.2: live laser hotfix integration (isolated candidate)
 - Merged committed 0.6.1 live laser hotfix into the reviewed combined candidate without changing the active installation or its config. Warning remains 144 pixels, fired length remains 3× the firing-time room ray, the flash origin follows the head while direction/length remain fixed, and damage remains once per fire. Default laser faith cost is 6; existing configuration is not migrated.
 - Retained the prior graded explicit skill-hit callback, progression, neutral targeting, teleport, original-orange infection, DMS, beam-aware flight and closed meditation eyes. Standard local build: 133 pure, 66 native-boundary, 52 native room/render cases and all contracts passed. The actual game and live settings remain under the deployment owner's control.
+
+## 0.6.2 second-batch deployed — 2026-12-03
+- User authorized deployment and confirmed the other deployment owner had finished. Fresh installed baseline was0.6.1, matching the committed face-hotfix sourceef4dc87. Preserved144pxwarning/3xbeam/head-follow/cost6 and all existing cosmetic/input changes with the second-batch features.
+- Deployed reviewed product0c7019c: assembly0.6.2.0,113152bytes. OnlyDLL andmetadata replaced; directbytechecks verified configuration,22art/role/skinfiles and254savefiles unchanged. No game launched.
+- Recovery: D:\SteamLibrary\steamapps\common\Rain World\RainWorld_Data\StreamingAssets\mods\the-radiance\gpt\pre-second-batch-live-20261203-a6d21c\Restore.ps1. The script restores prior0.6.1 plugin/metadata only with game closed and rejects later changed installations. Actual pre-deployment save snapshot is alongside it in user-save.
+- Existing133pure/66native/52range-render andfivecontract-script evidence applies to this unchanged product. Gameplay controls/collisions/species/realpersistentload remain user live checks, not claimed complete by deployment.
