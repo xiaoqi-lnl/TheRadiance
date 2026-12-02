@@ -11,7 +11,7 @@
 - 基线 `17fa996c08a79284f2755760e30cea96a697e171`；分支 `codex/divine-progression`。D 盘未提交的 0.5.1/A 由第一批模型拥有，当前已读到它在准备 0.5.2；不复制整文件覆盖，不声称本分支已集成该候选。
 - 不改 D 盘工程、已安装游戏配置/存档/角色素材，不 push、merge 远程、部署或启动游戏。允许本分支限定文件的本地提交。
 - 现有 Faith 100/60、每轮回初始值、回信仰/零值死亡、不拾物、F 与 Grab 同绑、Throw 重绑定和飞行受击保护不退化。
-- 恢复包使用 `dotnet restore ... --configfile NuGet.Config --packages artifacts/packages`，不写共享 D 盘包缓存。后续 build/run 使用 --no-restore。build.ps1 的等效完整测试/构建均需运行，不必为只换路径再跑同候选。
+- 恢复包使用 `dotnet restore ... --configfile NuGet.Config --packages p`，不写共享 D 盘包缓存。后续 build/run 使用 --no-restore。build.ps1 的等效完整测试/构建均需运行，不必为只换路径再跑同候选。
 - 每步先写实际失败回归、观察 RED，再修改产品，保留完整日志于 artifacts/second-batch。测试新功能按功能放独立 case 文件，Program 只串行接入，不抢先替第一批执行 A 的大分组。
 - 实际游戏程序集与原生反编译资料只作本地验证，不提交/打包第三方 DLL 或游戏反编译代码。
 
@@ -20,6 +20,7 @@
 **Produces:** 实际故事存档阶数查询 `internal static bool DivineProgression.TryGetTier(Player player, out int tier)`（非 Radiance/非故事返回 false，不伪造 1 阶）；模块 Attach/Detach 对称。
 - [ ] 验证原生休眠/保存/死亡/回声调用顺序；不要 Player.Die 再扣或给任何存活 SessionEnded 随便升阶。
 - [ ] RED：新档 1 阶/最高 10、一次成功休眠 +1、失败/营养不良/剧情结束不升、重复结算不升、死亡含 reinforcedKarma 降 1 且最低 1、重复序列化不连扣、旧档保留阶数而提高上限、非辐光不变。
+- [ ] 用户追加：信仰不足60禁止普通及营养不良休眠，验证原生强制饥饿休眠入口并禁止绕过；只影响Radiance，普通猫原样。
 - [ ] 实现原生 0..9 karma 权威、保存前限幅和合法事件判定；回声等非休眠补 karma 不改阶数但保留其余剧情副作用。初始化源码 cap=9，不覆盖已安装 JSON。
 - [ ] 真实 API 编译、纯逻辑+实际处理器/存档输出边界测试；记录无法在无 Unity 环境执行的部分。检查数值业力门直接消费同一 karma，不新增绕过剧情锁的开门接口。
 - [ ] 本地提交，报告实际接口、测试/缺口，交独立审查。
