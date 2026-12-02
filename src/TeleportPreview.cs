@@ -1,3 +1,4 @@
+using System;
 using UnityEngine;
 
 namespace TheRadiance;
@@ -8,10 +9,15 @@ internal sealed class TeleportPreview : CosmeticSprite
     private static readonly Color ValidColor = new(1f, 0.90f, 0.65f);
     private static readonly Color InvalidColor = new(0.62f, 0.34f, 0.34f);
     private readonly Player owner;
+    private readonly Action<TeleportPreview, Vector2, bool> onDrawn;
     private Vector2 direction;
     private bool valid;
 
-    internal TeleportPreview(Player owner) { this.owner = owner; }
+    internal TeleportPreview(Player owner) : this(owner, null) { }
+    internal TeleportPreview(Player owner, Action<TeleportPreview, Vector2, bool> onDrawn)
+    {
+        this.owner = owner; this.onDrawn = onDrawn;
+    }
     internal void SetTarget(Vector2 target, Vector2 direction, bool valid)
     {
         pos = lastPos = target;
@@ -64,5 +70,10 @@ internal sealed class TeleportPreview : CosmeticSprite
             cross.x=center.x; cross.y=center.y; cross.width=2f; cross.height=20f;
             cross.rotation=i==0 ? 45f : -45f;
         }
+        // A camera acknowledges only a marker whose center it actually renders onscreen.
+        // Drawing acknowledges presentation; it never advances simulation or cooldown.
+        Vector2 size = camera.sSize;
+        if (show && center.x >= 0f && center.y >= 0f && center.x <= size.x && center.y <= size.y)
+            onDrawn?.Invoke(this, pos, valid);
     }
 }

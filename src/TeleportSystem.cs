@@ -15,8 +15,8 @@ internal sealed class TeleportSystem
         internal Room Room;
         internal RainWorldGame Game;
         internal TeleportPreview Preview;
-        internal Vector2 Shown;
-        internal bool ShownValid;
+        internal Vector2 Shown, Drawn;
+        internal bool ShownValid, DrawnValid, HasDrawn;
     }
     private readonly Dictionary<Player, Session> sessions = new();
     private readonly float range;
@@ -46,7 +46,10 @@ internal sealed class TeleportSystem
             {
                 Hide(session);
                 session.Room=room;
-                session.Preview=new TeleportPreview(player);
+                session.Preview=new TeleportPreview(player, (marker, position, valid) => {
+                    if (session.Preview != marker || session.Room != player.room) return;
+                    session.Drawn = position; session.DrawnValid = valid; session.HasDrawn = true;
+                });
                 room.AddObject(session.Preview);
             }
             session.Shown = found ?? player.mainBodyChunk.pos + direction * range;
@@ -54,8 +57,8 @@ internal sealed class TeleportSystem
             session.Preview.SetTarget(session.Shown, direction, session.ShownValid);
             return false;
         }
-        bool cast = input == TeleportInput.Cast && session.Room == room && session.ShownValid &&
-            TryCast(player, faith, session.State, session.Shown, range, cost, cooldown, resetFeathers);
+        bool cast = input == TeleportInput.Cast && session.Room == room && session.HasDrawn && session.DrawnValid &&
+            TryCast(player, faith, session.State, session.Drawn, range, cost, cooldown, resetFeathers);
         Hide(session);
         return cast;
     }
@@ -64,6 +67,7 @@ internal sealed class TeleportSystem
     {
         session.Preview?.Destroy();
         session.Preview=null; session.Room=null; session.ShownValid=false;
+        session.HasDrawn=false; session.DrawnValid=false;
     }
 
     internal void CancelGame(RainWorldGame game)
@@ -124,6 +128,13 @@ internal sealed class TeleportSystem
     {
         if (!state.Ready || !ValidDestination(player.room, player, destination, range) || !faith.TrySpend(cost)) return false;
         Vector2 delta = destination - player.bodyChunks[0].pos;
+        if (player.playerInAntlers != null)
+        {
+            player.playerInAntlers.playerDisconnected = true;
+            player.playerInAntlers = null;
+            player.animation = Player.AnimationIndex.None;
+            player.wantToGrab = 0;
+        }
         for (int i = 0; i < 2; i++)
         {
             BodyChunk chunk = player.bodyChunks[i];

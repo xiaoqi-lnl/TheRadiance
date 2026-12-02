@@ -19,11 +19,43 @@ internal static class Program
     {
         InitAtlas();
         var cases = new (string, Action)[] {
+            ("Teleport casts last actually drawn marker despite unseen catch-up updates", () => {
+                var f=new Fixture(); OpenRoom(f.Room); Pair(f.Owner); object system=NewTeleportSystem(), faith=NewFaith(20);
+                TeleportTick(system,f.Owner,faith,true,true,true,new Vector2(1,0));
+                var marker=TeleportMarker(f.Room); DrawMarker(marker,f.Room);
+                TeleportTick(system,f.Owner,faith,true,true,true,new Vector2(0,1));
+                TeleportTick(system,f.Owner,faith,true,true,false,new Vector2(0,1));
+                Near(220,f.Owner.mainBodyChunk.pos.x); Near(100,f.Owner.mainBodyChunk.pos.y); Near(15,FaithLeft(faith));
+            }),
+            ("A drawn invalid X cancels the previously drawn valid destination", () => {
+                var f=new Fixture(); OpenRoom(f.Room); Pair(f.Owner); object system=NewTeleportSystem(), faith=NewFaith(20);
+                TeleportTick(system,f.Owner,faith,true,true,true,new Vector2(1,0));
+                var marker=TeleportMarker(f.Room); DrawMarker(marker,f.Room);
+                for(int x=0;x<f.Room.TileWidth;x++)for(int y=0;y<f.Room.TileHeight;y++)f.Room.Tiles[x,y].Terrain=Room.Tile.TerrainType.Solid;
+                TeleportTick(system,f.Owner,faith,true,true,true,new Vector2(0,1)); DrawMarker(marker,f.Room);
+                OpenRoom(f.Room); TeleportTick(system,f.Owner,faith,true,true,false,new Vector2(0,1));
+                Near(100,f.Owner.mainBodyChunk.pos.x); Near(100,f.Owner.mainBodyChunk.pos.y); Near(20,FaithLeft(faith));
+            }),
+            ("An offscreen camera cannot acknowledge an unseen replacement candidate", () => {
+                var f=new Fixture(); OpenRoom(f.Room); Pair(f.Owner); object system=NewTeleportSystem(), faith=NewFaith(20);
+                TeleportTick(system,f.Owner,faith,true,true,true,new Vector2(1,0));
+                var marker=TeleportMarker(f.Room); DrawMarker(marker,f.Room);
+                TeleportTick(system,f.Owner,faith,true,true,true,new Vector2(0,1));
+                DrawMarker(marker,f.Room,new Vector2(2000,2000));
+                TeleportTick(system,f.Owner,faith,true,true,false,new Vector2(0,1));
+                Near(220,f.Owner.mainBodyChunk.pos.x); Near(100,f.Owner.mainBodyChunk.pos.y);
+            }),
+            ("Teleport cannot cast a preview that no camera has drawn", () => {
+                var f=new Fixture(); OpenRoom(f.Room); Pair(f.Owner); object system=NewTeleportSystem(), faith=NewFaith(20);
+                TeleportTick(system,f.Owner,faith,true,true,true,new Vector2(1,0));
+                TeleportTick(system,f.Owner,faith,true,true,false,new Vector2(1,0));
+                Near(100,f.Owner.mainBodyChunk.pos.x); Near(20,FaithLeft(faith));
+            }),
             ("Teleport held direction updates visible destination and release uses last shown point", () => {
                 var f=new Fixture(); OpenRoom(f.Room); Pair(f.Owner); object system=NewTeleportSystem(), faith=NewFaith(20);
                 TeleportTick(system,f.Owner,faith,true,true,true,new Vector2(1,0)); var mark=TeleportMarker(f.Room);
                 TeleportTick(system,f.Owner,faith,true,true,true,new Vector2(0,1));
-                Near(100,mark.pos.x); Near(220,mark.pos.y);
+                Near(100,mark.pos.x); Near(220,mark.pos.y); DrawMarker(mark,f.Room);
                 TeleportTick(system,f.Owner,faith,true,true,false,new Vector2(1,0));
                 Near(100,f.Owner.mainBodyChunk.pos.x); Near(220,f.Owner.mainBodyChunk.pos.y); Near(15,FaithLeft(faith));
             }),
@@ -74,12 +106,37 @@ internal static class Program
             ("Teleport cooldown ticks during preview without a premature second cast", () => {
                 var f=new Fixture(); OpenRoom(f.Room); Pair(f.Owner); object system=NewTeleportSystem(), faith=NewFaith(20);
                 TeleportTick(system,f.Owner,faith,true,true,true,new Vector2(1,0));
+                DrawMarker(TeleportMarker(f.Room),f.Room);
                 TeleportTick(system,f.Owner,faith,true,true,false,new Vector2(1,0)); Near(15,FaithLeft(faith));
                 TeleportTick(system,f.Owner,faith,true,true,true,new Vector2(1,0));
                 var mark=TeleportMarker(f.Room); False((bool)mark.GetType().GetField("valid",Hidden).GetValue(mark));
                 for(int i=0;i<40;i++)TeleportTick(system,f.Owner,faith,true,true,true,new Vector2(1,0));
-                True((bool)mark.GetType().GetField("valid",Hidden).GetValue(mark));
+                True((bool)mark.GetType().GetField("valid",Hidden).GetValue(mark)); DrawMarker(mark,f.Room);
                 TeleportTick(system,f.Owner,faith,true,true,false,new Vector2(1,0)); Near(10,FaithLeft(faith));
+            }),
+            ("Successful teleport disconnects native deer attachment before its next update", () => {
+                var f=new Fixture(); OpenRoom(f.Room); Pair(f.Owner);
+                var deer=Bare<Deer>(); var link=Bare<Deer.PlayerInAntlers>();
+                deer.playersInAntlers=new List<Deer.PlayerInAntlers>{link}; link.player=f.Owner; link.deer=deer;
+                f.Owner.playerInAntlers=link; f.Owner.animation=Player.AnimationIndex.AntlerClimb; f.Owner.wantToGrab=1;
+                f.Owner.mainBodyChunk.vel=new Vector2(2,3); object state=NewTeleportState(), faith=NewFaith(10);
+                True(CastTeleport(f.Owner,faith,state,new Vector2(220,100),120,5,1));
+                True(link.playerDisconnected); True(f.Owner.playerInAntlers==null);
+                True(f.Owner.animation==Player.AnimationIndex.None); Equal(0,f.Owner.wantToGrab);
+                // The native Deer.Update loop removes a disconnected entry rather than invoking link.Update.
+                if (!deer.playersInAntlers[0].playerDisconnected) throw new Exception("native deer would reapply attachment movement");
+                deer.playersInAntlers.RemoveAt(0);
+                Near(220,f.Owner.mainBodyChunk.pos.x); Near(2,f.Owner.mainBodyChunk.vel.x); Near(3,f.Owner.mainBodyChunk.vel.y);
+            }),
+            ("Failed teleport leaves native deer attachment intact", () => {
+                var f=new Fixture(); OpenRoom(f.Room); Pair(f.Owner);
+                var deer=Bare<Deer>(); var link=Bare<Deer.PlayerInAntlers>();
+                deer.playersInAntlers=new List<Deer.PlayerInAntlers>{link}; link.player=f.Owner; link.deer=deer;
+                f.Owner.playerInAntlers=link; f.Owner.animation=Player.AnimationIndex.AntlerClimb; f.Owner.wantToGrab=1;
+                object state=NewTeleportState(), faith=NewFaith(10); f.Room.Tiles[11,5].Terrain=Room.Tile.TerrainType.Solid;
+                False(CastTeleport(f.Owner,faith,state,new Vector2(220,100),120,5,1));
+                False(link.playerDisconnected); True(ReferenceEquals(link,f.Owner.playerInAntlers));
+                True(f.Owner.animation==Player.AnimationIndex.AntlerClimb); Equal(1,f.Owner.wantToGrab); Near(10,FaithLeft(faith));
             }),
             ("Teleport moves native graphics parts and resets feather interpolation", () => {
                 var f=new Fixture(); OpenRoom(f.Room); Pair(f.Owner);
@@ -102,7 +159,7 @@ internal static class Program
                 var f=new Fixture(); OpenRoom(f.Room); Pair(f.Owner);
                 object system=NewTeleportSystem(), faith=NewFaith(10);
                 TeleportTick(system,f.Owner,faith,true,true,true,new Vector2(1,0));
-                var marker=TeleportMarker(f.Room); True(marker!=null); Near(220,marker.pos.x);
+                var marker=TeleportMarker(f.Room); True(marker!=null); Near(220,marker.pos.x); DrawMarker(marker,f.Room);
                 f.Owner.bodyChunks[0].pos+=new Vector2(10,0); f.Owner.bodyChunks[1].pos+=new Vector2(10,0);
                 TeleportTick(system,f.Owner,faith,true,true,false,new Vector2(1,0));
                 Near(220,f.Owner.bodyChunks[0].pos.x); Near(90,f.Owner.bodyChunks[1].pos.y); Near(220,f.Owner.bodyChunks[1].pos.x);
@@ -113,7 +170,7 @@ internal static class Program
                 var f=new Fixture(); OpenRoom(f.Room); Pair(f.Owner);
                 object system=NewTeleportSystem(), faith=NewFaith(10);
                 TeleportTick(system,f.Owner,faith,true,true,true,new Vector2(1,0));
-                var marker=TeleportMarker(f.Room); f.Room.Tiles[11,5].Terrain=Room.Tile.TerrainType.Solid;
+                var marker=TeleportMarker(f.Room); DrawMarker(marker,f.Room); f.Room.Tiles[11,5].Terrain=Room.Tile.TerrainType.Solid;
                 TeleportTick(system,f.Owner,faith,true,true,false,new Vector2(1,0));
                 Near(100,f.Owner.mainBodyChunk.pos.x); Near(10,FaithLeft(faith)); True(marker.slatedForDeletetion);
                 f.Room.Tiles[11,5].Terrain=Room.Tile.TerrainType.Air;
@@ -359,6 +416,9 @@ internal static class Program
     private static void TeleportTick(object system,Player player,object faith,bool eligible,bool controls,bool down,Vector2 direction) =>
         system.GetType().GetMethod("Tick",Hidden).Invoke(system,new object[]{player,faith,true,eligible,controls,down,direction});
     private static CosmeticSprite TeleportMarker(Room room) => (CosmeticSprite)room.updateList.Find(x=>x.GetType().Name=="TeleportPreview" && !x.slatedForDeletetion);
+    private static void DrawMarker(CosmeticSprite marker,Room room,Vector2 cameraPos=default) {
+        var view=View(marker,room); marker.DrawSprites(view.Item1,view.Item2,1,cameraPos);
+    }
     private static CosmeticSprite NewTeleportPreview(Player owner) => (CosmeticSprite)Activator.CreateInstance(
         Plugin.GetType("TheRadiance.TeleportPreview",true),Hidden,null,new object[]{owner},null);
     private static void SetTeleportPreview(CosmeticSprite marker,Vector2 target,Vector2 direction,bool valid) =>
@@ -557,7 +617,8 @@ internal static class Program
         Set(room,"abstractRoom",abs); Set(room,"updateList",new List<UpdatableAndDeletable>()); Set(room,"drawableObjects",new List<IDrawable>());
         room.game=Bare<RainWorldGame>(); Set(room.game,"cameras",new RoomCamera[0]);
         room.game.session=Bare<StoryGameSession>();
-        room.game.rainWorld=Bare<RainWorld>(); room.game.rainWorld.Shaders=new Dictionary<string,FShader>{{"FlatLight",Bare<FShader>()}};
+        room.game.rainWorld=Bare<RainWorld>(); room.game.rainWorld.options=Bare<Options>();
+        room.game.rainWorld.Shaders=new Dictionary<string,FShader>{{"FlatLight",Bare<FShader>()}};
         abs.size=new RWCustom.IntVector2(30,30); room.Tiles=new Room.Tile[30,30];
         Set(room,"Width",30); Set(room,"Height",30);
         for(int x=0;x<30;x++)for(int y=0;y<30;y++) room.Tiles[x,y]=new Room.Tile(x,y,Room.Tile.TerrainType.Solid,false,false,false,0,0);

@@ -3,9 +3,9 @@ $ErrorActionPreference = 'Stop'
 if ($PluginOnly -and !$Deploy) { throw '-PluginOnly requires -Deploy.' }
 $root = $PSScriptRoot
 $env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'
-$env:NUGET_PACKAGES = 'D:\DevTools\NuGetCache'
+$env:NUGET_PACKAGES = Join-Path $root 'p'
 foreach ($project in @('tests\FaithTests.csproj', 'src\Radiance.csproj', 'tests\Native\PlagueNativeTests.csproj', 'tests\RangeNative\RangeNativeTests.csproj')) {
-    & dotnet restore (Join-Path $root $project) --configfile (Join-Path $root 'NuGet.Config')
+    & dotnet restore (Join-Path $root $project) --configfile (Join-Path $root 'NuGet.Config') --packages $env:NUGET_PACKAGES
     if ($LASTEXITCODE -ne 0) { throw "Restore failed: $project" }
 }
 & dotnet run --project (Join-Path $root 'tests\FaithTests.csproj') -c Release --no-restore
@@ -21,6 +21,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Range regression build failed' }
 & (Join-Path $root 'tests\VerifyPlagueIntegration.ps1')
 & (Join-Path $root 'tests\VerifyPlagueRangeIntegration.ps1')
 & (Join-Path $root 'tests\VerifyFeatherIntegration.ps1')
+& (Join-Path $root 'tests\VerifyTeleportIntegration.ps1')
 $mod = Join-Path $root 'mod'
 $dlls = @(Get-ChildItem -LiteralPath $mod -Recurse -File -Filter '*.dll')
 if ($dlls.Count -ne 1 -or $dlls[0].Name -ne 'TheRadiance.dll') { throw 'Unexpected DLLs in distribution' }

@@ -27,5 +27,22 @@ try {
     $castOps=@($cast.Body.Instructions | Where-Object { $null -ne $_.Operand } | ForEach-Object { $_.Operand.ToString() })
     if (!($castOps -match 'HardSetPosition') -or !($castOps -match 'FaithState::TrySpend') -or !($castOps -match 'ValidDestination')) { throw 'Teleport must revalidate, spend and synchronize actual native chunks.' }
     'PASS teleport contract: native eligibility, game cleanup and chunk relocation are wired'
+    if (!($castOps -match 'PlayerInAntlers::playerDisconnected') -or !($castOps -match 'Player::playerInAntlers')) {
+        throw 'Successful teleport must disconnect both sides of the native deer attachment.'
+    }
+    $game=[Mono.Cecil.AssemblyDefinition]::ReadAssembly('D:\SteamLibrary\steamapps\common\Rain World\RainWorld_Data\Managed\Assembly-CSharp.dll')
+    try {
+        $deer=$game.MainModule.Types | Where-Object Name -eq 'Deer'
+        $update=$deer.Methods | Where-Object Name -eq 'Update'
+        $reads=@($update.Body.Instructions | Where-Object { $_.OpCode.Name -eq 'ldfld' -and $_.Operand.ToString().Contains('PlayerInAntlers::playerDisconnected') })
+        if ($reads.Count -ne 1 -or !$reads[0].Next.OpCode.Name.StartsWith('brfalse')) { throw 'Native deer disconnected-entry branch changed.' }
+        $branch=$reads[0].Next
+        $tail=@($update.Body.Instructions | Where-Object { $_.Offset -gt $branch.Offset -and $_.Operand -is [Mono.Cecil.MethodReference] })
+        $remove=@($tail | Where-Object { $_.Operand.Name -eq 'RemoveAt' -and $_.Offset -lt $branch.Operand.Offset })
+        $nextUpdate=@($tail | Where-Object { $_.Operand.DeclaringType.Name -eq 'PlayerInAntlers' -and $_.Operand.Name -eq 'Update' -and $_.Offset -ge $branch.Operand.Offset })
+        if ($remove.Count -ne 1 -or $nextUpdate.Count -ne 1) { throw 'Disconnected deer entries no longer skip attachment Update and get removed.' }
+    } finally { $game.Dispose() }
+    'PASS teleport deer contract: native Deer.Update removes disconnected entries instead of updating them'
+
 
 } finally { $assembly.Dispose() }
