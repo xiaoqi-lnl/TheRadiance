@@ -1,9 +1,9 @@
 {
   "id": "local.theradiance",
   "name": "The Radiance - Faith Prototype",
-  "version": "0.5.0",
+  "version": "0.5.2",
   "authors": "Local project",
-  "description": "Faith, stationary meditation, toggle flight, homing swords, orange plague and death spores.",
+  "description": "Faith, flight, soft feather tails, terrain-piercing plague and custom rotating infection rings.",
   "requirements": ["slime-cubed.slugbase"],
   "requirements_names": ["SlugBase"],
   "tags": ["Custom Slugcat"],

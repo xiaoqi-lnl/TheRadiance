@@ -19,7 +19,16 @@ internal sealed class FeatherTailGraphics
     private FAtlasElement element;
     private bool triedAsset;
 
-    private sealed class Animation { internal double Phase; }
+    private const int MeshSections = 8;
+    private static readonly FeatherDynamics StraightCurve = new();
+    private sealed class Animation
+    {
+        internal double Phase;
+        internal Room Room;
+        internal TailPoint[] Points;
+        internal readonly FeatherDynamics[] Curves = new FeatherDynamics[FeatherLayout.Count];
+        internal Animation() { for (int i = 0; i < Curves.Length; i++) Curves[i] = new FeatherDynamics(); }
+    }
     private sealed class Lease
     {
         internal readonly FSprite[] Feathers = new FSprite[FeatherLayout.Count];
@@ -105,7 +114,8 @@ internal sealed class FeatherTailGraphics
         Array.Resize(ref leaser.sprites, start + FeatherLayout.Count);
         for (int i = 0; i < FeatherLayout.Count; i++)
         {
-            var sprite = new FSprite(element) { anchorX = 0f, anchorY = 0.5f, isVisible = false };
+            var sprite = CreateMesh(element, FeatherLayout.Pose(i, 0).Mirror);
+            sprite.isVisible = false;
             leaser.sprites[start + i] = lease.Feathers[i] = sprite;
         }
         leases.Add(leaser, lease);
@@ -149,14 +159,82 @@ internal sealed class FeatherTailGraphics
         }
         return true;
     }
+    internal static TriangleMesh CreateMesh(FAtlasElement image, bool mirror)
+    {
+        var triangles = new TriangleMesh.Triangle[MeshSections * 2];
+        for (int i = 0; i < MeshSections; i++)
+        {
+            int v = i * 2;
+            triangles[i * 2] = new TriangleMesh.Triangle(v, v + 1, v + 2);
+            triangles[i * 2 + 1] = new TriangleMesh.Triangle(v + 1, v + 3, v + 2);
+        }
+        var mesh = new TriangleMesh(image.name, triangles, false, false);
+        for (int i = 0; i <= MeshSections; i++)
+        {
+            float t = i / (float)MeshSections;
+            Vector2 bottom = Vector2.Lerp(image.uvBottomLeft, image.uvBottomRight, t);
+            Vector2 top = Vector2.Lerp(image.uvTopLeft, image.uvTopRight, t);
+            mesh.UVvertices[i * 2] = mirror ? top : bottom;
+            mesh.UVvertices[i * 2 + 1] = mirror ? bottom : top;
+        }
+        return mesh;
+    }
+    private static FeatherDynamics CurveForDraw(Animation animation, Room room, int index) =>
+        animation.Room == room ? animation.Curves[index] : StraightCurve;
+
+    private static TailPoint Direction(TailPoint tangent, double angle)
+    {
+        angle *= Math.PI / 180;
+        double cos = Math.Cos(angle), sin = Math.Sin(angle);
+        return new TailPoint(tangent.X * cos - tangent.Y * sin, tangent.X * sin + tangent.Y * cos);
+    }
+    internal static void RenderFeather(TriangleMesh mesh, FeatherDynamics curve, TailPoint root,
+        TailPoint direction, float length, float width, float stacker, Vector2 camPos)
+    {
+        for (int i = 0; i <= MeshSections; i++)
+        {
+            double along = i / (double)MeshSections;
+            TailPoint p = curve.PointAt(root, direction, length, stacker, along);
+            TailPoint a = curve.PointAt(root, direction, length, stacker, along - 0.001);
+            TailPoint b = curve.PointAt(root, direction, length, stacker, along + 0.001);
+            var tangent = new Vector2((float)(b.X - a.X), (float)(b.Y - a.Y)).normalized;
+            Vector2 halfWidth = new Vector2(-tangent.y, tangent.x) * (width * 0.5f);
+            Vector2 center = new Vector2((float)p.X, (float)p.Y) - camPos;
+            mesh.MoveVertice(i * 2, center - halfWidth);
+            mesh.MoveVertice(i * 2 + 1, center + halfWidth);
+        }
+        mesh.color = Color.white;
+        mesh.alpha = 1f;
+        mesh.isVisible = true;
+    }
     private void Update(On.PlayerGraphics.orig_Update orig, PlayerGraphics self)
     {
         orig(self);
         Player player = self.owner as Player;
-        if (!isRadiance(player) || player.room == null) return;
+        if (!isRadiance(player) || player.room == null || self.tail == null || self.tail.Length == 0) return;
         RainWorldGame game = player.room.game;
-        if (!SwordMath.IsSimulationPaused(game.pauseMenu != null, game.pauseUpdate, game.GamePaused))
-            animations.GetValue(self, _ => new Animation()).Phase += 1d / 40d;
+        if (SwordMath.IsSimulationPaused(game.pauseMenu != null, game.pauseUpdate, game.GamePaused)) return;
+        Animation animation = animations.GetValue(self, _ => new Animation());
+        if (animation.Room != player.room || !enabled())
+            foreach (FeatherDynamics curve in animation.Curves) curve.Reset();
+        animation.Room = player.room;
+        if (!enabled()) return;
+        animation.Phase += 1d / 40d;
+        int count = self.tail.Length + 1;
+        if (animation.Points == null || animation.Points.Length != count) animation.Points = new TailPoint[count];
+        animation.Points[0] = new TailPoint(player.bodyChunks[1].pos.x, player.bodyChunks[1].pos.y);
+        for (int i = 0; i < self.tail.Length; i++)
+            animation.Points[i + 1] = new TailPoint(self.tail[i].pos.x, self.tail[i].pos.y);
+        double pathLength = FeatherLayout.PathLength(animation.Points);
+        if (pathLength < 0.01) return;
+        for (int i = 0; i < FeatherLayout.Count; i++)
+        {
+            FeatherPose pose = FeatherLayout.Pose(i, animation.Phase);
+            TailPoint root = FeatherLayout.Sample(animation.Points, pose.Anchor, out TailPoint tangent);
+            TailPoint direction = Direction(tangent, pose.AngleDegrees * spread() / 28);
+            double length = Math.Max(24, pathLength * 0.85) * scale() * pose.LengthScale;
+            animation.Curves[i].Step(root, direction, length, true);
+        }
     }
     private void DrawSprites(On.PlayerGraphics.orig_DrawSprites orig, PlayerGraphics self,
         RoomCamera.SpriteLeaser leaser, RoomCamera camera, float timeStacker, Vector2 camPos)
@@ -180,23 +258,17 @@ internal sealed class FeatherTailGraphics
         }
         double pathLength = FeatherLayout.PathLength(lease.Points);
         if (pathLength < 0.01) return;
-        double phase = animations.GetValue(self, _ => new Animation()).Phase;
+        Animation animation = animations.GetValue(self, _ => new Animation());
+        double phase = animation.Phase;
         float aspect = element.sourceSize.y / element.sourceSize.x;
         for (int i = 0; i < FeatherLayout.Count; i++)
         {
             FeatherPose pose = FeatherLayout.Pose(i, phase);
             TailPoint point = FeatherLayout.Sample(lease.Points, pose.Anchor, out TailPoint tangent);
-            FSprite sprite = lease.Feathers[i];
-            sprite.x = (float)point.X - camPos.x;
-            sprite.y = (float)point.Y - camPos.y;
-            sprite.rotation = -(float)(Math.Atan2(tangent.Y, tangent.X) * 180 / Math.PI
-                + pose.AngleDegrees * spread() / 28f);
-            sprite.width = (float)Math.Max(24, pathLength * 0.85) * scale() * (float)pose.LengthScale;
-            sprite.height = sprite.width * aspect * widthScale();
-            if (pose.Mirror) sprite.scaleY = -sprite.scaleY;
-            sprite.color = Color.white;
-            sprite.alpha = 1f;
-            sprite.isVisible = true;
+            TailPoint direction = Direction(tangent, pose.AngleDegrees * spread() / 28);
+            float length = (float)Math.Max(24, pathLength * 0.85) * scale() * (float)pose.LengthScale;
+            RenderFeather((TriangleMesh)lease.Feathers[i], CurveForDraw(animation, player.room, i), point, direction,
+                length, length * aspect * widthScale(), timeStacker, camPos);
         }
         lease.HiddenTail = leaser.sprites[2];
         lease.TailVisible = lease.HiddenTail.isVisible;

@@ -13,6 +13,7 @@ internal static class Program
     private static int Main(string[] args)
     {
         var cases = new (string Name, Action Test)[] {
+            ("Curved feather mesh preserves artwork geometry", FeatherGraphicsTests.Run),
             ("Infection-protected direct hit does not apply flight hit lock", () => {
                 var f = new Fixture();
                 var flight = new FlightProbe(f);
