@@ -18,7 +18,7 @@ internal static class Program
     private static int Main(string[] args)
     {
         InitAtlas();
-var cases = new (string, Action)[] {
+        var cases = new (string, Action)[] {
             ("Native laser effect pierces terrain, locks beam extent to room, infects before fatal native hit and deduplicates body chunks", SkillLaserNative),
             ("Native spike anchors include solid floors and one-way floor tiles with room-wide cap and spacing", SkillSpikeAnchorsNative),
             ("Native homing orb retarget/explosion hits each eligible creature once with plague first", OrbNative),
@@ -29,6 +29,243 @@ var cases = new (string, Action)[] {
             ("Native skill warning and active visuals render as a single contact sheet", SkillVisualContactSheetNative),
             ("Native draw hook observes a true frozen key release and cancels orb charge", FrozenReleaseNative),
             ("Production Blunt beam runs native Creature.Violence with base and type resistance before fatal infection", NativeLaserViolence),
+            ("Teleport casts last actually drawn marker despite unseen catch-up updates", () => {
+                var f=new Fixture(); OpenRoom(f.Room); Pair(f.Owner); object system=NewTeleportSystem(), faith=NewFaith(20);
+                TeleportTick(system,f.Owner,faith,true,true,true,new Vector2(1,0));
+                var marker=TeleportMarker(f.Room); DrawMarker(marker,f.Room);
+                TeleportTick(system,f.Owner,faith,true,true,true,new Vector2(0,1));
+                TeleportTick(system,f.Owner,faith,true,true,false,new Vector2(0,1));
+                Near(220,f.Owner.mainBodyChunk.pos.x); Near(100,f.Owner.mainBodyChunk.pos.y); Near(15,FaithLeft(faith));
+            }),
+            ("A drawn invalid X cancels the previously drawn valid destination", () => {
+                var f=new Fixture(); OpenRoom(f.Room); Pair(f.Owner); object system=NewTeleportSystem(), faith=NewFaith(20);
+                TeleportTick(system,f.Owner,faith,true,true,true,new Vector2(1,0));
+                var marker=TeleportMarker(f.Room); DrawMarker(marker,f.Room);
+                for(int x=0;x<f.Room.TileWidth;x++)for(int y=0;y<f.Room.TileHeight;y++)f.Room.Tiles[x,y].Terrain=Room.Tile.TerrainType.Solid;
+                TeleportTick(system,f.Owner,faith,true,true,true,new Vector2(0,1)); DrawMarker(marker,f.Room);
+                OpenRoom(f.Room); TeleportTick(system,f.Owner,faith,true,true,false,new Vector2(0,1));
+                Near(100,f.Owner.mainBodyChunk.pos.x); Near(100,f.Owner.mainBodyChunk.pos.y); Near(20,FaithLeft(faith));
+            }),
+            ("An offscreen camera cannot acknowledge an unseen replacement candidate", () => {
+                var f=new Fixture(); OpenRoom(f.Room); Pair(f.Owner); object system=NewTeleportSystem(), faith=NewFaith(20);
+                TeleportTick(system,f.Owner,faith,true,true,true,new Vector2(1,0));
+                var marker=TeleportMarker(f.Room); DrawMarker(marker,f.Room);
+                TeleportTick(system,f.Owner,faith,true,true,true,new Vector2(0,1));
+                DrawMarker(marker,f.Room,new Vector2(2000,2000));
+                TeleportTick(system,f.Owner,faith,true,true,false,new Vector2(0,1));
+                Near(220,f.Owner.mainBodyChunk.pos.x); Near(100,f.Owner.mainBodyChunk.pos.y);
+            }),
+            ("Teleport cannot cast a preview that no camera has drawn", () => {
+                var f=new Fixture(); OpenRoom(f.Room); Pair(f.Owner); object system=NewTeleportSystem(), faith=NewFaith(20);
+                TeleportTick(system,f.Owner,faith,true,true,true,new Vector2(1,0));
+                TeleportTick(system,f.Owner,faith,true,true,false,new Vector2(1,0));
+                Near(100,f.Owner.mainBodyChunk.pos.x); Near(20,FaithLeft(faith));
+            }),
+            ("Teleport held direction updates visible destination and release uses last shown point", () => {
+                var f=new Fixture(); OpenRoom(f.Room); Pair(f.Owner); object system=NewTeleportSystem(), faith=NewFaith(20);
+                TeleportTick(system,f.Owner,faith,true,true,true,new Vector2(1,0)); var mark=TeleportMarker(f.Room);
+                TeleportTick(system,f.Owner,faith,true,true,true,new Vector2(0,1));
+                Near(100,mark.pos.x); Near(220,mark.pos.y); DrawMarker(mark,f.Room);
+                TeleportTick(system,f.Owner,faith,true,true,false,new Vector2(1,0));
+                Near(100,f.Owner.mainBodyChunk.pos.x); Near(220,f.Owner.mainBodyChunk.pos.y); Near(15,FaithLeft(faith));
+            }),
+            ("Teleport near wall picks nearest valid grid point and enforces two radii and room limits", () => {
+                var f=new Fixture(); OpenRoom(f.Room); Pair(f.Owner);
+                f.Room.Tiles[11,5].Terrain=Room.Tile.TerrainType.Solid;
+                Vector2 dest=ResolveTeleport(f.Room,f.Owner,new Vector2(1,0),120).Value;
+                Near(215,dest.x); Near(95,dest.y);
+                False(ValidTeleport(f.Room,f.Owner,new Vector2(150,100),120));
+                f.Room.Tiles[11,5].Terrain=Room.Tile.TerrainType.Air;
+                f.Room.Tiles[11,4].Terrain=Room.Tile.TerrainType.ShortcutEntrance;
+                False(ValidTeleport(f.Room,f.Owner,new Vector2(220,100),120));
+                f.Room.Tiles[11,4].Terrain=Room.Tile.TerrainType.Air;
+                f.Owner.bodyChunks[0].pos=new Vector2(100,100); f.Owner.bodyChunks[1].pos=new Vector2(100,90);
+                False(ValidTeleport(f.Room,f.Owner,new Vector2(100,5),120));
+            }),
+            ("Teleport does not arm a stationary Grab after direction starts", () => {
+                var f=new Fixture(); OpenRoom(f.Room); Pair(f.Owner); object system=NewTeleportSystem(), faith=NewFaith(10);
+                TeleportTick(system,f.Owner,faith,true,true,true,Vector2.zero);
+                TeleportTick(system,f.Owner,faith,true,true,true,new Vector2(1,0));
+                True(TeleportMarker(f.Room)==null);
+                TeleportTick(system,f.Owner,faith,true,true,false,new Vector2(1,0));
+                Near(100,f.Owner.mainBodyChunk.pos.x); Near(10,FaithLeft(faith));
+            }),
+            ("Teleport cancels paused, ineligible and changed-room previews", () => {
+                var f=new Fixture(); OpenRoom(f.Room); Pair(f.Owner); object system=NewTeleportSystem(), faith=NewFaith(20);
+                TeleportTick(system,f.Owner,faith,true,true,true,new Vector2(1,0)); var mark=TeleportMarker(f.Room);
+                system.GetType().GetMethod("CancelGame",Hidden).Invoke(system,new object[]{f.Room.game});
+                True(mark.slatedForDeletetion);
+                TeleportTick(system,f.Owner,faith,true,true,false,new Vector2(1,0)); Near(20,FaithLeft(faith));
+                TeleportTick(system,f.Owner,faith,true,true,true,new Vector2(1,0)); mark=TeleportMarker(f.Room);
+                TeleportTick(system,f.Owner,faith,false,true,false,new Vector2(1,0)); True(mark.slatedForDeletetion);
+                TeleportTick(system,f.Owner,faith,true,true,false,new Vector2(1,0)); Near(20,FaithLeft(faith));
+                TeleportTick(system,f.Owner,faith,true,true,true,new Vector2(1,0)); mark=TeleportMarker(f.Room);
+                f.Owner.room=NewRoom(); OpenRoom(f.Owner.room);
+                TeleportTick(system,f.Owner,faith,true,true,false,new Vector2(1,0));
+                True(mark.slatedForDeletetion); Near(20,FaithLeft(faith)); Near(100,f.Owner.mainBodyChunk.pos.x);
+            }),
+            ("Teleport invalid preview has no charge and cleanup destroys the marker", () => {
+                var f=new Fixture(); OpenRoom(f.Room); Pair(f.Owner); object system=NewTeleportSystem(), faith=NewFaith(4);
+                TeleportTick(system,f.Owner,faith,true,true,true,new Vector2(1,0)); var mark=TeleportMarker(f.Room);
+                False((bool)mark.GetType().GetField("valid",Hidden).GetValue(mark));
+                TeleportTick(system,f.Owner,faith,true,true,false,new Vector2(1,0));
+                True(mark.slatedForDeletetion); Near(4,FaithLeft(faith));
+                TeleportTick(system,f.Owner,faith,true,true,true,new Vector2(1,0)); mark=TeleportMarker(f.Room);
+                system.GetType().GetMethod("Clear",Hidden).Invoke(system,new object[]{null}); True(mark.slatedForDeletetion);
+            }),
+            ("Teleport cooldown ticks during preview without a premature second cast", () => {
+                var f=new Fixture(); OpenRoom(f.Room); Pair(f.Owner); object system=NewTeleportSystem(), faith=NewFaith(20);
+                TeleportTick(system,f.Owner,faith,true,true,true,new Vector2(1,0));
+                DrawMarker(TeleportMarker(f.Room),f.Room);
+                TeleportTick(system,f.Owner,faith,true,true,false,new Vector2(1,0)); Near(15,FaithLeft(faith));
+                TeleportTick(system,f.Owner,faith,true,true,true,new Vector2(1,0));
+                var mark=TeleportMarker(f.Room); False((bool)mark.GetType().GetField("valid",Hidden).GetValue(mark));
+                for(int i=0;i<40;i++)TeleportTick(system,f.Owner,faith,true,true,true,new Vector2(1,0));
+                True((bool)mark.GetType().GetField("valid",Hidden).GetValue(mark)); DrawMarker(mark,f.Room);
+                TeleportTick(system,f.Owner,faith,true,true,false,new Vector2(1,0)); Near(10,FaithLeft(faith));
+            }),
+            ("Successful teleport disconnects native deer attachment before its next update", () => {
+                var f=new Fixture(); OpenRoom(f.Room); Pair(f.Owner);
+                var deer=Bare<Deer>(); var link=Bare<Deer.PlayerInAntlers>();
+                deer.playersInAntlers=new List<Deer.PlayerInAntlers>{link}; link.player=f.Owner; link.deer=deer;
+                f.Owner.playerInAntlers=link; f.Owner.animation=Player.AnimationIndex.AntlerClimb; f.Owner.wantToGrab=1;
+                f.Owner.mainBodyChunk.vel=new Vector2(2,3); object state=NewTeleportState(), faith=NewFaith(10);
+                True(CastTeleport(f.Owner,faith,state,new Vector2(220,100),120,5,1));
+                True(link.playerDisconnected); True(f.Owner.playerInAntlers==null);
+                True(f.Owner.animation==Player.AnimationIndex.None); Equal(0,f.Owner.wantToGrab);
+                // The native Deer.Update loop removes a disconnected entry rather than invoking link.Update.
+                if (!deer.playersInAntlers[0].playerDisconnected) throw new Exception("native deer would reapply attachment movement");
+                deer.playersInAntlers.RemoveAt(0);
+                Near(220,f.Owner.mainBodyChunk.pos.x); Near(2,f.Owner.mainBodyChunk.vel.x); Near(3,f.Owner.mainBodyChunk.vel.y);
+            }),
+            ("Failed teleport leaves native deer attachment intact", () => {
+                var f=new Fixture(); OpenRoom(f.Room); Pair(f.Owner);
+                var deer=Bare<Deer>(); var link=Bare<Deer.PlayerInAntlers>();
+                deer.playersInAntlers=new List<Deer.PlayerInAntlers>{link}; link.player=f.Owner; link.deer=deer;
+                f.Owner.playerInAntlers=link; f.Owner.animation=Player.AnimationIndex.AntlerClimb; f.Owner.wantToGrab=1;
+                object state=NewTeleportState(), faith=NewFaith(10); f.Room.Tiles[11,5].Terrain=Room.Tile.TerrainType.Solid;
+                False(CastTeleport(f.Owner,faith,state,new Vector2(220,100),120,5,1));
+                False(link.playerDisconnected); True(ReferenceEquals(link,f.Owner.playerInAntlers));
+                True(f.Owner.animation==Player.AnimationIndex.AntlerClimb); Equal(1,f.Owner.wantToGrab); Near(10,FaithLeft(faith));
+            }),
+            ("Teleport moves native graphics parts and resets feather interpolation", () => {
+                var f=new Fixture(); OpenRoom(f.Room); Pair(f.Owner);
+                var graphics=Bare<PlayerGraphics>(); var part=Bare<GenericBodyPart>();
+                part.pos=new Vector2(90,95); part.lastPos=new Vector2(89,94); part.vel=new Vector2(3,4);
+                graphics.bodyParts=new BodyPart[]{part};
+                graphics.drawPositions=new Vector2[2,2];
+                graphics.drawPositions[0,0]=new Vector2(101,99); graphics.drawPositions[0,1]=new Vector2(99,98);
+                graphics.drawPositions[1,0]=new Vector2(100,91); graphics.drawPositions[1,1]=new Vector2(98,90);
+                Set(f.Owner,"graphicsModule",graphics);
+                int resets=0; Action<PlayerGraphics> reset=p=>{True(ReferenceEquals(graphics,p));resets++;};
+                object state=NewTeleportState(), faith=NewFaith(10);
+                True(CastTeleport(f.Owner,faith,state,new Vector2(220,100),120,5,1,reset));
+                Near(210,part.pos.x); Near(95,part.pos.y); Near(210,part.lastPos.x);
+                Near(95,part.lastPos.y); Near(3,part.vel.x); Near(4,part.vel.y); Equal(1,resets);
+                Near(221,graphics.drawPositions[0,0].x); Near(221,graphics.drawPositions[0,1].x);
+                Near(99,graphics.drawPositions[0,1].y); Near(220,graphics.drawPositions[1,1].x);
+            }),
+            ("Production teleport previews and casts exactly the shown destination after movement", () => {
+                var f=new Fixture(); OpenRoom(f.Room); Pair(f.Owner);
+                object system=NewTeleportSystem(), faith=NewFaith(10);
+                TeleportTick(system,f.Owner,faith,true,true,true,new Vector2(1,0));
+                var marker=TeleportMarker(f.Room); True(marker!=null); Near(220,marker.pos.x); DrawMarker(marker,f.Room);
+                f.Owner.bodyChunks[0].pos+=new Vector2(10,0); f.Owner.bodyChunks[1].pos+=new Vector2(10,0);
+                TeleportTick(system,f.Owner,faith,true,true,false,new Vector2(1,0));
+                Near(220,f.Owner.bodyChunks[0].pos.x); Near(90,f.Owner.bodyChunks[1].pos.y); Near(220,f.Owner.bodyChunks[1].pos.x);
+                Near(5,FaithLeft(faith)); True(marker.slatedForDeletetion);
+                TeleportTick(system,f.Owner,faith,true,true,false,new Vector2(1,0)); Near(5,FaithLeft(faith));
+            }),
+            ("Production teleport cancels a newly blocked shown destination and masked release", () => {
+                var f=new Fixture(); OpenRoom(f.Room); Pair(f.Owner);
+                object system=NewTeleportSystem(), faith=NewFaith(10);
+                TeleportTick(system,f.Owner,faith,true,true,true,new Vector2(1,0));
+                var marker=TeleportMarker(f.Room); DrawMarker(marker,f.Room); f.Room.Tiles[11,5].Terrain=Room.Tile.TerrainType.Solid;
+                TeleportTick(system,f.Owner,faith,true,true,false,new Vector2(1,0));
+                Near(100,f.Owner.mainBodyChunk.pos.x); Near(10,FaithLeft(faith)); True(marker.slatedForDeletetion);
+                f.Room.Tiles[11,5].Terrain=Room.Tile.TerrainType.Air;
+                TeleportTick(system,f.Owner,faith,true,true,true,new Vector2(1,0)); marker=TeleportMarker(f.Room);
+                TeleportTick(system,f.Owner,faith,true,false,false,new Vector2(1,0));
+                True(marker.slatedForDeletetion); Near(10,FaithLeft(faith));
+                TeleportTick(system,f.Owner,faith,true,true,true,new Vector2(1,0));
+                TeleportTick(system,f.Owner,faith,true,true,false,new Vector2(1,0)); Near(10,FaithLeft(faith));
+            }),
+            ("Teleport marker drawing never advances state and handles pause and room removal", () => {
+                var f=new Fixture(); Pair(f.Owner); var marker=NewTeleportPreview(f.Owner);
+                var first=View(marker,f.Room); var second=View(marker,f.Room);
+                SetTeleportPreview(marker,new Vector2(220,100),new Vector2(1,0),true);
+                for(int i=0;i<4;i++) {
+                    marker.DrawSprites(first.Item1,first.Item2,0.1f,Vector2.zero);
+                    marker.DrawSprites(second.Item1,second.Item2,0.9f,Vector2.zero);
+                }
+                Near(220,marker.pos.x); Near(220,marker.lastPos.x);
+                f.Room.game.pauseUpdate=true; marker.DrawSprites(first.Item1,first.Item2,1,Vector2.zero);
+                foreach(var sprite in first.Item1.sprites) False(sprite.isVisible);
+                f.Owner.room=NewRoom(); marker.Update(false); True(marker.slatedForDeletetion);
+            }),
+            ("Teleport preview shows actual destination as a thin ring and invalid destination as an X", () => {
+                var f=new Fixture(); Pair(f.Owner);
+                var marker=NewTeleportPreview(f.Owner); var view=View(marker,f.Room);
+                SetTeleportPreview(marker,new Vector2(220,100),new Vector2(1,0),true);
+                marker.DrawSprites(view.Item1,view.Item2,1,Vector2.zero);
+                var sprites=view.Item1.sprites;
+                True(sprites[0] is TriangleMesh && sprites[0].isVisible); True(sprites[1].isVisible);
+                False(sprites[2].isVisible); False(sprites[3].isVisible);
+                var mesh=(TriangleMesh)sprites[0];
+                foreach(var v in mesh.vertices) { double r=(v-new Vector2(220,100)).magnitude; True(r>=8 && r<=10.01,"preview ring not centered on displayed destination"); }
+                float validR=mesh.color.r; float validG=mesh.color.g;
+                PreviewTeleport(sprites,"teleport-valid.png",new Vector2(220,100));
+                SetTeleportPreview(marker,new Vector2(210,100),new Vector2(1,0),false);
+                marker.DrawSprites(view.Item1,view.Item2,1,Vector2.zero);
+                False(sprites[0].isVisible); False(sprites[1].isVisible);
+                True(sprites[2].isVisible); True(sprites[3].isVisible);
+                True(sprites[2].color.r<validR && sprites[2].color.g<validG);
+                PreviewTeleport(sprites,"teleport-invalid.png",new Vector2(210,100));
+            }),
+            ("Teleport cast moves both native chunks once and preserves velocity and faith contract", () => {
+                var f=new Fixture(); OpenRoom(f.Room); Pair(f.Owner);
+                f.Owner.bodyChunks[0].vel=new Vector2(2,3); f.Owner.bodyChunks[1].vel=new Vector2(-1,4);
+                f.Owner.bodyChunks[0].setPos=new Vector2(80,80);
+                object state=NewTeleportState(); object faith=NewFaith(5);
+                True(CastTeleport(f.Owner,faith,state,new Vector2(220,100),120,5,1));
+                Near(220,f.Owner.bodyChunks[0].pos.x); Near(220,f.Owner.bodyChunks[1].pos.x);
+                Near(90,f.Owner.bodyChunks[1].pos.y); Near(220,f.Owner.bodyChunks[0].lastPos.x);
+                Near(220,f.Owner.bodyChunks[0].lastLastPos.x); Near(220,f.Owner.bodyChunks[0].setPos.Value.x);
+                Near(2,f.Owner.bodyChunks[0].vel.x);
+                Near(4,f.Owner.bodyChunks[1].vel.y); Near(0,FaithLeft(faith));
+                False(CastTeleport(f.Owner,faith,state,new Vector2(300,100),120,5,1));
+                True((bool)faith.GetType().GetMethod("Tick",Hidden).Invoke(faith,new object[]{0.025d,true,false,0d}));
+                False((bool)faith.GetType().GetMethod("Tick",Hidden).Invoke(faith,new object[]{0.025d,true,false,0d}));
+            }),
+            ("Teleport refuses a displayed candidate that becomes blocked without charge or cooldown", () => {
+                var f=new Fixture(); OpenRoom(f.Room); Pair(f.Owner); object state=NewTeleportState(); object faith=NewFaith(10);
+                Vector2 dest=ResolveTeleport(f.Room,f.Owner,new Vector2(1,0),120).Value;
+                f.Room.Tiles[11,5].Terrain=Room.Tile.TerrainType.Solid;
+                False(CastTeleport(f.Owner,faith,state,dest,120,5,1));
+                Near(100,f.Owner.mainBodyChunk.pos.x); Near(10,FaithLeft(faith));
+                True((bool)state.GetType().GetProperty("Ready",Hidden).GetValue(state));
+            }),
+            ("Teleport resolves two-body destination through walls and rechecks the displayed point", () => {
+                var f=new Fixture(); OpenRoom(f.Room); Pair(f.Owner);
+                Vector2? found=ResolveTeleport(f.Room,f.Owner,new Vector2(1,0),120);
+                True(found.HasValue); Near(220,found.Value.x); Near(100,found.Value.y);
+                True(ValidTeleport(f.Room,f.Owner,found.Value,120));
+                f.Room.Tiles[11,5].Terrain=Room.Tile.TerrainType.Solid;
+                False(ValidTeleport(f.Room,f.Owner,found.Value,120));
+                Vector2? adjusted=ResolveTeleport(f.Room,f.Owner,new Vector2(1,0),120);
+                True(adjusted.HasValue); True(ValidTeleport(f.Room,f.Owner,adjusted.Value,120));
+                True((adjusted.Value-f.Owner.mainBodyChunk.pos).magnitude<=120.001f);
+                True((adjusted.Value-f.Owner.mainBodyChunk.pos).magnitude>=60f);
+                True((adjusted.Value-new Vector2(220,100)).magnitude<=40.001f);
+            }),
+            ("Teleport rejects blocked two-body terrain and shortcut transitions", () => {
+                var f=new Fixture(); Pair(f.Owner);
+                False(ResolveTeleport(f.Room,f.Owner,new Vector2(1,0),120).HasValue);
+                OpenRoom(f.Room); f.Room.Tiles[11,4].Terrain=Room.Tile.TerrainType.ShortcutEntrance;
+                False(ValidTeleport(f.Room,f.Owner,new Vector2(220,100),120));
+                False(ValidTeleport(f.Room,f.Owner,new Vector2(605,100),120));
+                False(ValidTeleport(f.Room,f.Owner,new Vector2(100,100),120));
+            }),
             ("Infection range includes the boundary even in an all-solid room", () => {
                 var f = new Fixture(); var target = Creature(f.Room, 185, 100);
                 True(InRange(target, f.Room, f.Owner.abstractCreature, new Vector2(100,100), 85));
@@ -92,6 +329,96 @@ var cases = new (string, Action)[] {
                 FillVerticalWall(f.Room,7);
                 False(ReferenceEquals(nearestNeutral,FindTarget(f.Room,f.Owner,new Vector2(100,100))));
             }),
+            ("Integrated laser independently promotes Light to Heavy before lethal native damage", () => {
+                var first=new Fixture(); first.InstallSwordCallbacks();
+                var firstFatal=NativeCreature(first.Room,180,100); SetResistance(firstFatal,2f,1f,2f);
+                first.Room.abstractRoom.creatures.Add(firstFatal.abstractCreature);
+                NativeLaserCreature.BeforeDieProbe=c=>HostSeverity(first.Hosts[c.abstractCreature])=="Light";
+                FireLaser(first); Equal(1,firstFatal.DeathCalls);
+                True(firstFatal.InfectedBeforeDeath,"first fatal laser must see Light before native Die");
+
+                var second=new Fixture(); second.InstallSwordCallbacks();
+                var target=NativeCreature(second.Room,180,100); SetResistance(target,2f,5f,2f);
+                second.Room.abstractRoom.creatures.Add(target.abstractCreature);
+                FireLaser(second); Equal(0,target.DeathCalls); Equal("Light",HostSeverity(second.Hosts[target.abstractCreature]));
+                SetResistance(target,2f,1f,2f);
+                NativeLaserCreature.BeforeDieProbe=c=>HostSeverity(second.Hosts[c.abstractCreature])=="Heavy";
+                FireLaser(second); Equal(1,target.DeathCalls);
+                True(target.InfectedBeforeDeath,"second independent fatal laser must see Heavy before native Die");
+                NativeLaserCreature.BeforeDieProbe=null;
+            }),
+            ("Production face laser crosses solid terrain, hits the full room ray once per creature, and infects before blunt violence", () => {
+                var f=new Fixture(); f.InstallSwordCallbacks();
+                var target=Creature(f.Room,180,100); Set(target,"bodyChunks",new[]{
+                    new BodyChunk(target,0,new Vector2(180,100),5f,1f),new BodyChunk(target,1,new Vector2(184,100),5f,1f)});
+                var second=Creature(f.Room,320,100); var behind=Creature(f.Room,70,100); var offRay=Creature(f.Room,180,125);
+                f.Room.abstractRoom.creatures.Add(target.abstractCreature); f.Room.abstractRoom.creatures.Add(second.abstractCreature); f.Room.abstractRoom.creatures.Add(behind.abstractCreature);
+                f.Room.abstractRoom.creatures.Add(offRay.abstractCreature);
+                RangeCreature.BeforeDamageProbe=c=>f.Hosts.Contains(c.abstractCreature);
+                var laserType=Plugin.GetType("TheRadiance.FaceLaser",true);
+                var laser=Activator.CreateInstance(laserType,Hidden,null,new object[]{f.Owner,1,0},null);
+                Set(laser,"room",f.Room);
+                laserType.GetMethod("Fire",Hidden).Invoke(laser,new object[]{new Vector2(100,100),10f,8f,f.Plague});
+                Equal(1,((RangeCreature)target).AcceptedHits); Equal(0,((RangeCreature)behind).AcceptedHits);
+                Equal(1,((RangeCreature)second).AcceptedHits);
+                Equal(0,((RangeCreature)offRay).AcceptedHits); True(((RangeCreature)target).WasInfectedBeforeDamage);
+                Equal((int)global::Creature.DamageType.Blunt,(int)((RangeCreature)target).LastDamageType);
+                Near(10,((RangeCreature)target).LastDamage); Near(0,((RangeCreature)target).LastStun);
+                RangeCreature.BeforeDamageProbe=null;
+            }),
+            ("Production diagonal face laser excludes out-of-room corner chunks but hits legal edge chunks", () => {
+                var f=new Fixture(); f.InstallSwordCallbacks();
+                var outside=Creature(f.Room,605,590); Set(outside,"bodyChunks",new[]{new BodyChunk(outside,0,new Vector2(605,590),14f,1f)});
+                var inside=Creature(f.Room,590,590); Set(inside,"bodyChunks",new[]{new BodyChunk(inside,0,new Vector2(590,590),14f,1f)});
+                f.Room.abstractRoom.creatures.Add(outside.abstractCreature); f.Room.abstractRoom.creatures.Add(inside.abstractCreature);
+                var laserType=Plugin.GetType("TheRadiance.FaceLaser",true);
+                var laser=Activator.CreateInstance(laserType,Hidden,null,new object[]{f.Owner,1,1},null); Set(laser,"room",f.Room);
+                laserType.GetMethod("Fire",Hidden).Invoke(laser,new object[]{new Vector2(100,100),10f,8f,f.Plague});
+                Equal(0,((RangeCreature)outside).AcceptedHits); Equal(1,((RangeCreature)inside).AcceptedHits);
+            }),
+            ("Production face laser triples warning and fired visuals, follows head after one hit, and freezes in pause", () => {
+                var f=new Fixture(); f.InstallSwordCallbacks();
+                var target=Creature(f.Room,180,100); f.Room.abstractRoom.creatures.Add(target.abstractCreature);
+                var laserType=Plugin.GetType("TheRadiance.FaceLaser",true);
+                var laser=(CosmeticSprite)Activator.CreateInstance(laserType,Hidden,null,new object[]{f.Owner,1,0},null);
+                Set(laser,"room",f.Room); var view=View(laser,f.Room);
+                laser.DrawSprites(view.Item1,view.Item2,1,Vector2.zero);
+                Near(144,view.Item1.sprites[0].scaleX*16f);
+                laserType.GetMethod("Fire",Hidden).Invoke(laser,new object[]{new Vector2(100,100),10f,8f,f.Plague});
+                laser.DrawSprites(view.Item1,view.Item2,1,Vector2.zero);
+                Near(1500,view.Item1.sprites[0].scaleX*16f);
+                Near(1600,NativeSpriteEndpoint(view.Item1.sprites[0]).x); Near(100,NativeSpriteEndpoint(view.Item1.sprites[0]).y);
+                Equal(1,((RangeCreature)target).AcceptedHits);
+                var originField=laserType.GetField("origin",Hidden); Vector2 initialOrigin=(Vector2)originField.GetValue(laser);
+                var elapsedField=laserType.GetField("elapsed",Hidden); float elapsedBefore=(float)elapsedField.GetValue(laser);
+                laserType.GetMethod("AdvanceVisual",Hidden).Invoke(laser,new object[]{0.025f,false,new Vector2(200,140)});
+                Vector2 pausedOrigin=(Vector2)originField.GetValue(laser);
+                Near(initialOrigin.x,pausedOrigin.x); Near(initialOrigin.y,pausedOrigin.y); Near(elapsedBefore,(float)elapsedField.GetValue(laser));
+                laser.DrawSprites(view.Item1,view.Item2,1,Vector2.zero);
+                Near(850,view.Item1.sprites[0].x); Near(100,view.Item1.sprites[0].y);
+                laserType.GetMethod("AdvanceVisual",Hidden).Invoke(laser,new object[]{0.025f,true,new Vector2(200,140)});
+                laser.DrawSprites(view.Item1,view.Item2,1,Vector2.zero);
+                Near(950,view.Item1.sprites[0].x); Near(140,view.Item1.sprites[0].y);
+                Vector2 movedEnd=NativeSpriteEndpoint(view.Item1.sprites[0]);
+                Near(1700,movedEnd.x); Near(140,movedEnd.y);
+                Near(0.025,(float)elapsedField.GetValue(laser));
+                Equal(1,((RangeCreature)target).AcceptedHits); // moving the rendered beam never re-hits.
+            }),
+            ("Production Blunt beam runs native Creature.Violence and applies base plus type resistance", () => {
+                var f=new Fixture(); f.InstallSwordCallbacks();
+                var resistant=NativeCreature(f.Room,180,100); SetResistance(resistant,2f,5f,2f);
+                var vulnerable=NativeCreature(f.Room,240,100); SetResistance(vulnerable,2f,1f,2f);
+                f.Room.abstractRoom.creatures.Add(resistant.abstractCreature); f.Room.abstractRoom.creatures.Add(vulnerable.abstractCreature);
+                NativeLaserCreature.BeforeDieProbe=c=>f.Hosts.Contains(c.abstractCreature);
+                var laserType=Plugin.GetType("TheRadiance.FaceLaser",true);
+                var laser=Activator.CreateInstance(laserType,Hidden,null,new object[]{f.Owner,1,0},null); Set(laser,"room",f.Room);
+                laserType.GetMethod("Fire",Hidden).Invoke(laser,new object[]{new Vector2(100,100),10f,8f,f.Plague});
+                Equal(0,resistant.DeathCalls); Equal(1,vulnerable.DeathCalls);
+                True(vulnerable.InfectedBeforeDeath,"infection did not precede native lethal Violence");
+                Equal(1,resistant.stun); // base blunt damage contributes native stun; laser adds zero bonus.
+                Near(0,resistant.mainBodyChunk.vel.sqrMagnitude); NativeLaserCreature.BeforeDieProbe=null;
+            }),
+            ("Production Futile face-laser warning and flash draw a software preview", WriteFaceLaserPreview),
             ("Unobstructed meditation still repels and stuns infected targets", () => {
                 var f=new Fixture(); var target=Creature(f.Room,160,100);
                 for(int x=0;x<30;x++)for(int y=0;y<30;y++)f.Room.Tiles[x,y].Terrain=Room.Tile.TerrainType.Air;
@@ -105,6 +432,19 @@ var cases = new (string, Action)[] {
                 target.room=NewRoom(); False(InRange(target,f.Room,f.Owner.abstractCreature,new Vector2(100,100),85));
                 False(InRange(f.Owner,f.Room,f.Owner.abstractCreature,new Vector2(100,100),85));
                 target=Creature(f.Room,110,100); target.Die(); False(InRange(target,f.Room,f.Owner.abstractCreature,new Vector2(100,100),85));
+            }),
+            ("Infection eyes grow on promotion while preserving original orange", () => {
+                var f=new Fixture(); var target=Creature(f.Room,160,100);
+                f.Room.abstractRoom.creatures.Add(target.abstractCreature); f.Tick(true);
+                var eyes=(CosmeticSprite)f.HostEyes(target); var view=View(eyes,f.Room);
+                eyes.DrawSprites(view.Item1,view.Item2,1,Vector2.zero);
+                float lightWidth=view.Item1.sprites[0].width, lightGreen=view.Item1.sprites[0].color.g;
+                Color lightColor=view.Item1.sprites[0].color;
+                f.SkillHit(target); eyes.DrawSprites(view.Item1,view.Item2,1,Vector2.zero);
+                True(view.Item1.sprites[0].width>lightWidth,"Heavy eyes must visibly grow");
+                Near(0.38,lightGreen);
+                Near(1,view.Item1.sprites[0].color.r); Near(0.38,view.Item1.sprites[0].color.g); Near(0.05,view.Item1.sprites[0].color.b);
+                PreviewEyes(lightWidth,lightColor,view.Item1.sprites[0].width,view.Item1.sprites[0].color);
             }),
             ("Meditation ring is opaque hollow and exactly radius 85", () => {
                 var f = new Fixture(); var ring=NewAura(f.Owner); var view=View(ring,f.Room);
@@ -223,19 +563,84 @@ var cases = new (string, Action)[] {
                 True((bool)Call(type,"HasVisiblePixels",(object)new[]{new Color32(255,190,60,1),new Color32(0,0,0,0)}));
             })
         };
-        int failed=0;
+        int failed=0,total=0;
         foreach(var test in cases) {
+            if (args.Length > 0 && test.Item1.IndexOf(args[0],StringComparison.OrdinalIgnoreCase)<0) continue;
+            total++;
             try { test.Item2(); Console.WriteLine("PASS "+test.Item1); }
             catch(Exception e) { failed++; Console.WriteLine("FAIL "+test.Item1+": "+e.GetBaseException()); }
         }
-        Console.WriteLine($"{cases.Length-failed}/{cases.Length} native range/render tests passed");
-        return failed==0?0:1;
+        Console.WriteLine($"{total-failed}/{total} native range/render tests passed");
+        return failed==0 && total>0?0:1;
     }
-    private static object Call(object target,string method,params object[] args) =>
-        (target is Type type ? type : target.GetType()).GetMethod(method,Hidden)?.Invoke(target is Type?null:target,args)
-        ;
+    private static object Call(object target,string method,params object[] args)
+    {
+        var methodInfo = (target is Type type ? type : target.GetType()).GetMethod(method,Hidden)
+            ?? throw new Exception("Missing production behavior: "+method);
+        return methodInfo.Invoke(target is Type ? null : target,args);
+    }
+    private static object NewTeleportSystem() => Activator.CreateInstance(TeleportType,Hidden,null,new object[]{120f,5d,1d,null},null);
+    private static void TeleportTick(object system,Player player,object faith,bool eligible,bool controls,bool down,Vector2 direction) =>
+        system.GetType().GetMethod("Tick",Hidden).Invoke(system,new object[]{player,faith,true,eligible,controls,down,direction});
+    private static CosmeticSprite TeleportMarker(Room room) => (CosmeticSprite)room.updateList.Find(x=>x.GetType().Name=="TeleportPreview" && !x.slatedForDeletetion);
+    private static void DrawMarker(CosmeticSprite marker,Room room,Vector2 cameraPos=default) {
+        var view=View(marker,room); marker.DrawSprites(view.Item1,view.Item2,1,cameraPos);
+    }
+    private static CosmeticSprite NewTeleportPreview(Player owner) => (CosmeticSprite)Activator.CreateInstance(
+        Plugin.GetType("TheRadiance.TeleportPreview",true),Hidden,null,new object[]{owner},null);
+    private static void SetTeleportPreview(CosmeticSprite marker,Vector2 target,Vector2 direction,bool valid) =>
+        marker.GetType().GetMethod("SetTarget",Hidden).Invoke(marker,new object[]{target,direction,valid});
+    private static void PreviewTeleport(FSprite[] sprites,string file,Vector2 center)
+    {
+        using(var bmp=new Bitmap(160,160)) using(var g=System.Drawing.Graphics.FromImage(bmp)) {
+            g.Clear(System.Drawing.Color.FromArgb(26,32,42)); g.SmoothingMode=SmoothingMode.AntiAlias;
+            foreach(var sprite in sprites) {
+                if (!sprite.isVisible) continue;
+                var c=sprite.color; using(var brush=new SolidBrush(System.Drawing.Color.FromArgb((int)(sprite.alpha*255),(int)(c.r*255),(int)(c.g*255),(int)(c.b*255)))) {
+                    if(sprite is TriangleMesh mesh) foreach(var tri in mesh.triangles) {
+                        var points=new PointF[3]; int k=0;
+                        foreach(int i in new[]{tri.a,tri.b,tri.c}) {var v=mesh.vertices[i]-center; points[k++]=new PointF(80+v.x*3,80-v.y*3);}
+                        g.FillPolygon(brush,points);
+                    } else {
+                        g.ResetTransform(); g.TranslateTransform(80+(sprite.x-center.x)*3,80-(sprite.y-center.y)*3);
+                        g.RotateTransform(-sprite.rotation);
+                        g.FillRectangle(brush,-sprite.width*1.5f,-sprite.height*1.5f,sprite.width*3,sprite.height*3);
+                        g.ResetTransform();
+                    }
+                }
+            }
+            bmp.Save(Path.Combine("artifacts",file));
+        }
+    }
+    private static object NewTeleportState() => Activator.CreateInstance(Plugin.GetType("TheRadiance.TeleportState",true),true);
+    private static object NewFaith(double amount) => Activator.CreateInstance(Plugin.GetType("TheRadiance.FaithState",true),Hidden,null,new object[]{amount,0d},null);
+    private static double FaithLeft(object faith) => (double)faith.GetType().GetProperty("Remaining",Hidden).GetValue(faith);
+    private static bool CastTeleport(Player player,object faith,object state,Vector2 dest,float range,double cost,double cooldown, Action<PlayerGraphics> reset=null) =>
+        (bool)TeleportType.GetMethod("TryCast",Hidden).Invoke(null,new object[]{player,faith,state,dest,range,cost,cooldown,reset});
+    private static Type TeleportType => Plugin.GetType("TheRadiance.TeleportSystem",true);
+    private static Vector2? ResolveTeleport(Room room,Player player,Vector2 direction,float range) =>
+        (Vector2?)TeleportType.GetMethod("Resolve",Hidden).Invoke(null,new object[]{room,player,direction,range});
+    private static bool ValidTeleport(Room room,Player player,Vector2 dest,float range) =>
+        (bool)TeleportType.GetMethod("ValidDestination",Hidden).Invoke(null,new object[]{room,player,dest,range});
+    private static void Pair(Player player) => Set(player,"bodyChunks",new[]{
+        new BodyChunk(player,0,new Vector2(100,100),5,1),new BodyChunk(player,1,new Vector2(100,90),5,1)});
+    private static void OpenRoom(Room room) {
+        for(int x=0;x<room.TileWidth;x++)for(int y=0;y<room.TileHeight;y++)room.Tiles[x,y].Terrain=Room.Tile.TerrainType.Air;
+    }
     private static bool InRange(Creature target,Room room,AbstractCreature source,Vector2 origin,float radius) =>
         (bool)Call(Plugin.GetType("TheRadiance.PlagueSystem",true),"InInfectionRange",target,room,source,origin,radius);
+
+    private static string HostSeverity(object host) {
+        var state=host.GetType().GetField("State",Hidden)?.GetValue(host) ?? throw new Exception("Host has no graded state");
+        var severity=state.GetType().GetProperty("Severity",Hidden) ?? throw new Exception("Host state has no severity");
+        return severity.GetValue(state).ToString();
+    }
+    private static void FireLaser(Fixture f) {
+        var type=Plugin.GetType("TheRadiance.FaceLaser",true);
+        var laser=Activator.CreateInstance(type,Hidden,null,new object[]{f.Owner,1,0},null);
+        Set(laser,"room",f.Room);
+        type.GetMethod("Fire",Hidden).Invoke(laser,new object[]{new Vector2(100,100),10f,8f,f.Plague});
+    }
     private static bool SwordTarget(Creature target,Player owner) => (bool)Call(Plugin.GetType("TheRadiance.FlyingSword",true),"IsTarget",target,owner);
     private static Creature FindTarget(Room room,Player owner,Vector2 origin) => (Creature)Call(Plugin.GetType("TheRadiance.FlyingSword",true),"FindTarget",room,owner,origin);
     private static bool OriginallyAttackable(object host) => (bool)host.GetType().GetField("OriginallyAttackable",Hidden).GetValue(host);
@@ -551,6 +956,94 @@ var cases = new (string, Action)[] {
     private static FAtlasElement Element(string name,int size) => new FAtlasElement{
         name=name,sourceSize=new Vector2(size,size),sourcePixelSize=new Vector2(size,size),sourceRect=new Rect(0,0,size,size),uvRect=new Rect(0,0,1,1)
     };
+    private static void WriteFaceLaserPreview()
+    {
+        var f=new Fixture();
+        var type=Plugin.GetType("TheRadiance.FaceLaser",true);
+        var directions=new[]{new[]{0,1},new[]{1,1},new[]{1,0},new[]{1,-1},new[]{0,-1},new[]{-1,-1},new[]{-1,0},new[]{-1,1}};
+        var warning=new List<Tuple<RoomCamera.SpriteLeaser,RoomCamera>>();
+        foreach(var d in directions) {
+            var laser=(CosmeticSprite)Activator.CreateInstance(type,Hidden,null,new object[]{f.Owner,d[0],d[1]},null);
+            Set(laser,"room",f.Room); var view=View(laser,f.Room);
+            laser.DrawSprites(view.Item1,view.Item2,1,Vector2.zero); warning.Add(view);
+        }
+        var wallTarget=Creature(f.Room,180,100); var secondTarget=Creature(f.Room,320,100);
+        f.Room.abstractRoom.creatures.Add(wallTarget.abstractCreature); f.Room.abstractRoom.creatures.Add(secondTarget.abstractCreature);
+        f.InstallSwordCallbacks();
+        var beam=(CosmeticSprite)Activator.CreateInstance(type,Hidden,null,new object[]{f.Owner,1,0},null);
+        Set(beam,"room",f.Room);
+        type.GetMethod("Fire",Hidden).Invoke(beam,new object[]{new Vector2(100,100),10f,8f,f.Plague});
+        var beamView=View(beam,f.Room); beam.DrawSprites(beamView.Item1,beamView.Item2,1,Vector2.zero);
+          // FNode.UpdateMatrix rotates vertices by -rotation in world space. Verify a
+          // diagonal sprite's rendered endpoint agrees with the actual +45° hit ray.
+          var diagonal=(CosmeticSprite)Activator.CreateInstance(type,Hidden,null,new object[]{f.Owner,1,1},null);
+          Set(diagonal,"room",f.Room); type.GetMethod("Fire",Hidden).Invoke(diagonal,new object[]{new Vector2(100,100),10f,8f,f.Plague});
+          var diagonalView=View(diagonal,f.Room); diagonal.DrawSprites(diagonalView.Item1,diagonalView.Item2,1,Vector2.zero);
+          float nativeAngle=-diagonalView.Item1.sprites[0].rotation*Mathf.Deg2Rad;
+          True(Mathf.Cos(nativeAngle)>0 && Mathf.Sin(nativeAngle)>0,"diagonal sprite endpoint must follow the +45-degree hit ray");
+        Directory.CreateDirectory("artifacts");
+        // Render the production lease, advance it through the production visual
+        // update, then draw that same lease again at its moved head origin.
+        using(var bmp=new Bitmap(1480,760)) using(var g=System.Drawing.Graphics.FromImage(bmp)) {
+            g.SmoothingMode=SmoothingMode.AntiAlias; g.Clear(System.Drawing.Color.FromArgb(23,29,39));
+            using(var title=new Font("Segoe UI",18,FontStyle.Bold)) using(var label=new Font("Segoe UI",11,FontStyle.Regular))
+            using(var goldText=new SolidBrush(System.Drawing.Color.FromArgb(255,246,203,105)))
+            using(var dimText=new SolidBrush(System.Drawing.Color.FromArgb(255,192,202,216)))
+            using(var wallBrush=new SolidBrush(System.Drawing.Color.FromArgb(255,93,103,117)))
+            using(var targetBrush=new SolidBrush(System.Drawing.Color.FromArgb(255,228,119,82)))
+            using(var playerBrush=new SolidBrush(System.Drawing.Color.FromArgb(255,236,231,208)))
+            using(var border=new Pen(System.Drawing.Color.FromArgb(80,180,194,214),1))
+            using(var gold=new Pen(System.Drawing.Color.FromArgb(255,246,198,92),3))
+            using(var white=new Pen(System.Drawing.Color.FromArgb(255,255,249,220),2)) {
+                g.DrawString("FACE LASER · PRODUCTION FUTILE SPRITES",title,goldText,30,20);
+                g.DrawString("Warning · eight locked directions",label,dimText,30,62);
+                g.DrawString("Flash · 3× reach · production origin follows the head",label,dimText,770,62);
+                g.DrawRectangle(border,20,88,700,620); g.DrawRectangle(border,750,88,710,620);
+                float cx=370,cy=390,zoom=2.0f;
+                foreach(var view in warning) DrawLaserSprites(g,view.Item1,warning[0].Item2,100,100,cx,cy,zoom);
+                g.FillEllipse(playerBrush,cx-10,cy-12,20,24); g.FillEllipse(System.Drawing.Brushes.Black,cx+2,cy-7,3,3);
+                g.DrawString("head origin",label,dimText,cx-38,cy+20);
+                float scale=0.40f, ox=820, oy=245;
+                g.DrawString("BEFORE MOVE",label,dimText,ox,oy-92);
+                g.DrawRectangle(border,ox,oy-60,600*scale,120);
+                g.FillRectangle(wallBrush,ox+(150-100)*scale,oy-55,10,110);
+                g.FillEllipse(playerBrush,ox-8,oy-10,16,20);
+                g.FillEllipse(targetBrush,ox+(180-100)*scale-5,oy-5,10,10);
+                g.FillEllipse(targetBrush,ox+(320-100)*scale-5,oy-5,10,10);
+                DrawLaserSprites(g,beamView.Item1,beamView.Item2,100,100,ox,oy,scale);
+                type.GetMethod("AdvanceVisual",Hidden).Invoke(beam,new object[]{0.04f,true,new Vector2(200,140)});
+                beam.DrawSprites(beamView.Item1,beamView.Item2,1,Vector2.zero);
+                g.DrawString("AFTER HEAD MOVES · SAME LOCKED DIRECTION",label,dimText,ox,oy+105);
+                float movedY=540;
+                g.DrawRectangle(border,ox,movedY-60,600*scale,120);
+                g.FillRectangle(wallBrush,ox+(150-100)*scale,movedY-55,10,110);
+                g.FillEllipse(playerBrush,ox+40-8,movedY-16-10,16,20);
+                g.FillEllipse(targetBrush,ox+(180-100)*scale-5,movedY-5,10,10);
+                g.FillEllipse(targetBrush,ox+(320-100)*scale-5,movedY-5,10,10);
+                DrawLaserSprites(g,beamView.Item1,beamView.Item2,100,100,ox,movedY,scale);
+                g.DrawString("Walls do not stop the hit ray; only its initial fire hits targets.",label,goldText,ox,655);
+            }
+            bmp.Save(Path.Combine("artifacts","face-laser-native-preview.png"));
+        }
+    }
+    private static Vector2 NativeSpriteEndpoint(FSprite sprite)
+    {
+        float angle=-sprite.rotation*Mathf.Deg2Rad;
+        float halfLength=8f*sprite.scaleX;
+        return new Vector2(sprite.x+Mathf.Cos(angle)*halfLength,sprite.y+Mathf.Sin(angle)*halfLength);
+    }
+    private static void DrawLaserSprites(System.Drawing.Graphics g,RoomCamera.SpriteLeaser lease,RoomCamera camera,
+        float originX,float originY,float panelX,float panelY,float zoom)
+    {
+        foreach(var sprite in lease.sprites) {
+            if(sprite==null || !sprite.isVisible || sprite.alpha<=0) continue;
+            float sx=panelX+(sprite.x-originX)*zoom, sy=panelY-(sprite.y-originY)*zoom;
+            float w=16*sprite.scaleX*zoom,h=16*sprite.scaleY*zoom;
+            var tint=System.Drawing.Color.FromArgb(Mathf.RoundToInt(sprite.alpha*255),Mathf.RoundToInt(sprite.color.r*255),Mathf.RoundToInt(sprite.color.g*255),Mathf.RoundToInt(sprite.color.b*255));
+              var state=g.Save(); g.TranslateTransform(sx,sy); g.RotateTransform(sprite.rotation);
+            using(var brush=new SolidBrush(tint)) g.FillRectangle(brush,-w/2,-h/2,w,h); g.Restore(state);
+        }
+    }
     private static List<CosmeticSprite> Rings(Room room) => room.updateList.FindAll(x=>!x.slatedForDeletetion && x.GetType().Name=="PlagueRing").ConvertAll(x=>(CosmeticSprite)x);
     private static Tuple<RoomCamera.SpriteLeaser,RoomCamera> View(CosmeticSprite ring,Room room)
     {
@@ -588,6 +1081,25 @@ var cases = new (string, Action)[] {
             bmp.Save(Path.Combine("artifacts/five-skills",file));
         }
     }
+    private static void PreviewEyes(float lightWidth, Color light, float heavyWidth, Color heavy)
+    {
+        // Software approximation of the production sprite dimensions and colors, not Unity's FlatLight shader.
+        using(var bmp=new Bitmap(240,110)) using(var g=System.Drawing.Graphics.FromImage(bmp)) {
+            g.Clear(System.Drawing.Color.FromArgb(26,32,42)); g.SmoothingMode=SmoothingMode.AntiAlias;
+            using(var font=new Font("Arial",9)) using(var text=new SolidBrush(System.Drawing.Color.White)) {
+                g.DrawString("Light",font,text,35,8); g.DrawString("Heavy",font,text,150,8);
+            }
+            foreach(var item in new[]{Tuple.Create(60f,lightWidth,light),Tuple.Create(175f,heavyWidth,heavy)}) {
+                var c=item.Item3;
+                using(var brush=new SolidBrush(System.Drawing.Color.FromArgb(204,(int)(c.r*255),(int)(c.g*255),(int)(c.b*255)))) {
+                    float size=item.Item2*3f;
+                    foreach(float dx in new[]{-6f,6f}) g.FillEllipse(brush,item.Item1+dx-size/2,65-size/2,size,size);
+                }
+            }
+            bmp.Save(Path.Combine("artifacts","plague-severity-eyes-preview.png"));
+        }
+    }
+
     private static void PreviewImage(FSprite sprite,string file)
     {
         // Explicit fixture artwork, not a user asset or a Unity GPU screenshot.
@@ -634,6 +1146,12 @@ var cases = new (string, Action)[] {
             var type=Plugin.GetType("TheRadiance.PlagueSystem",true);
             system=Activator.CreateInstance(type,Hidden,null,new object[]{new Func<Player,bool>(p=>p==Owner),new Func<Player,double,double>((p,n)=>0),0.25f,1d,5d,120f,null},null);
         }
+        internal object HostEyes(Creature target) {
+            object host=Hosts[target.abstractCreature]; return host.GetType().GetField("Eyes",Hidden).GetValue(host);
+        }
+        internal void SkillHit(Creature target) {
+            system.GetType().GetMethod("ExplicitSkillHit",Hidden).Invoke(system,new object[]{target,Owner});
+        }
         internal void Tick(bool meditation) {
             // Invoke void method directly: null return is success, not missing behavior.
             system.GetType().GetMethod("PlayerTick",Hidden).Invoke(system,new object[]{Owner,meditation,true});
@@ -667,7 +1185,8 @@ var cases = new (string, Action)[] {
         Set(room,"abstractRoom",abs); Set(room,"updateList",new List<UpdatableAndDeletable>()); Set(room,"drawableObjects",new List<IDrawable>());
         room.game=Bare<RainWorldGame>(); Set(room.game,"cameras",new RoomCamera[0]);
         room.game.session=Bare<StoryGameSession>();
-        room.game.rainWorld=Bare<RainWorld>(); room.game.rainWorld.Shaders=new Dictionary<string,FShader>{{"FlatLight",Bare<FShader>()},{"Background",Bare<FShader>()}};
+        room.game.rainWorld=Bare<RainWorld>(); room.game.rainWorld.options=Bare<Options>();
+        room.game.rainWorld.Shaders=new Dictionary<string,FShader>{{"FlatLight",Bare<FShader>()},{"Background",Bare<FShader>()}};
         abs.size=new RWCustom.IntVector2(30,30); room.Tiles=new Room.Tile[30,30];
         Set(room,"Width",30); Set(room,"Height",30);
         for(int x=0;x<30;x++)for(int y=0;y<30;y++) room.Tiles[x,y]=new Room.Tile(x,y,Room.Tile.TerrainType.Solid,false,false,false,0,0);
@@ -712,12 +1231,26 @@ var cases = new (string, Action)[] {
     private static void True(bool x,string message="expected true") {if(!x)throw new Exception(message);}
     private static void False(bool x) => True(!x,"expected false");
     private static void Equal(int a,int b) => True(a==b,$"expected {a}, got {b}");
+    private static void Equal(string a,string b) => True(a==b,$"expected {a}, got {b}");
     private static void Near(double a,double b) => True(Math.Abs(a-b)<0.001,$"expected {a}, got {b}");
     private sealed class RangeCreature:Creature {
         private RangeCreature():base(null,null){}
-        internal int AcceptedHits; internal float LastDamage,LastStun,HealthBefore; internal Vector2? LastMomentum; internal global::Creature.DamageType LastType; internal bool InfectionAtHit; internal static Func<RangeCreature,bool> InfectionProbe;
+        internal static Func<RangeCreature,bool> InfectionProbe;
+        internal static Func<Creature,bool> BeforeDamageProbe;
+        internal int AcceptedHits;
+        internal float LastDamage,LastStun,HealthBefore;
+        internal Vector2? LastMomentum;
+        internal global::Creature.DamageType LastType;
+        internal bool InfectionAtHit, WasInfectedBeforeDamage;
+        internal global::Creature.DamageType LastDamageType;
         public override void Die(){base.dead=true;}
-        public override void Violence(BodyChunk source,Vector2? momentum,BodyChunk hitChunk,PhysicalObject.Appendage.Pos appendage,DamageType type,float damage,float stun){AcceptedHits++;LastDamage=damage;LastStun=stun;LastMomentum=momentum;LastType=type;InfectionAtHit=InfectionProbe?.Invoke(this)??false;var health=abstractCreature.state as HealthState;HealthBefore=health?.health??0;if(health!=null)health.health-=damage;}
+        public override void Violence(BodyChunk source,Vector2? momentum,BodyChunk hitChunk,PhysicalObject.Appendage.Pos appendage,DamageType type,float damage,float stun)
+        {
+            AcceptedHits++; LastDamage=damage; LastStun=stun; LastMomentum=momentum; LastType=type; LastDamageType=type;
+            WasInfectedBeforeDamage=BeforeDamageProbe?.Invoke(this)??false;
+            InfectionAtHit=InfectionProbe?.Invoke(this)??WasInfectedBeforeDamage;
+            var health=abstractCreature.state as HealthState; HealthBefore=health?.health??0; if(health!=null)health.health-=damage;
+        }
     }
     private sealed class StatelessCreatureState:CreatureState { internal StatelessCreatureState(AbstractCreature creature):base(creature){} }
     private sealed class NativeLaserCreature:Creature

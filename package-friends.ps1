@@ -5,7 +5,7 @@ $root = $PSScriptRoot
 $mod = Join-Path $root 'mod'
 $instructions = Join-Path $root 'docs\FRIENDS_INSTALL.zh-CN.txt'
 $artifactDir = Join-Path $root 'artifacts'
-$zipPath = Join-Path $artifactDir 'TheRadiance-0.6.0-Friends.zip'
+$zipPath = Join-Path $artifactDir 'TheRadiance-0.6.3-Friends.zip'
 if (!(Test-Path -LiteralPath $instructions -PathType Leaf)) { throw "Missing friend instructions: $instructions" }
 if (!$SkipBuild) {
     & (Join-Path $root 'build.ps1')
@@ -16,9 +16,9 @@ $dllPath = Join-Path $mod 'newest\plugins\TheRadiance.dll'
 $paths = @($metadataPath,$dllPath,(Join-Path $mod 'slugbase\radiance.json'),(Join-Path $mod 'illustrations\radiance_feather.png'))
 foreach ($path in $paths) { if (!(Test-Path -LiteralPath $path -PathType Leaf)) { throw "Required package input missing: $path" } }
 $metadata = Get-Content -LiteralPath $metadataPath -Raw | ConvertFrom-Json
-if ($metadata.version -ne '0.6.0') { throw "modinfo version must be 0.6.0; found '$($metadata.version)'" }
+if ($metadata.version -ne '0.6.3') { throw "modinfo version must be 0.6.3; found '$($metadata.version)'" }
 $assemblyVersion = [Reflection.AssemblyName]::GetAssemblyName($dllPath).Version.ToString()
-if ($assemblyVersion -notmatch '^0\.6\.0(?:\.0)?$') { throw "DLL assembly version '$assemblyVersion' does not match modinfo 0.6.0" }
+if ($assemblyVersion -notmatch '^0\.6\.3(?:\.0)?$') { throw "DLL assembly version '$assemblyVersion' does not match modinfo 0.6.3" }
 $skinDir = Join-Path $mod 'dressmyslugcat\radiance'
 $skinManifest = @('arm.png','arm.txt','body.png','body.txt','extras.png','extras.txt','face.png','face.txt','head.png','head.txt','hips.png','hips.txt','legs.png','legs.txt','pixel.png','pixel.txt','tail.png','tail.txt','metadata.json')
 $skinFiles = @(Get-ChildItem -LiteralPath $skinDir -File)

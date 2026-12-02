@@ -97,23 +97,23 @@ internal static class FaceLaserPluginTests
             if (expectFire)
             {
                 Check(f.LaserPhase == "Flash", "successful laser did not enter one flash after telegraph");
-                Near(initialFaith - 4d, f.Faith);
+                Near(initialFaith - 6d, f.Faith);
             }
             else
             {
                 Check(f.LaserPhase == "Ready", "low-faith laser should be rejected before warning");
                 Near(initialFaith, f.Faith);
-                f.RecoverFaith(2d);
+                f.RecoverFaith(4d);
                 f.Update(throwHeld: true, directionX: 1);
                 Check(f.LaserPhase == "Ready", "fund recovery while the rejected L hold remained down retried the gesture");
-                Near(initialFaith+2d, f.Faith);
+                Near(initialFaith+4d, f.Faith);
                 laserDown = true;
                 f.Update(throwHeld: true, directionX: 1);
                 Check(f.LaserPhase == "Telegraph", "fresh L press after recovery did not start a warning");
                 laserDown = false;
                 for (int i = 0; i < 8; i++) f.Update(throwHeld: true, directionX: 1);
                 Check(f.LaserPhase == "Flash", "re-pressed valid laser did not fire");
-                Near(initialFaith+2d-4d, f.Faith);
+                Near(initialFaith+4d-6d, f.Faith);
             }
             // Run through cooldown while holding the remapped throw. The real sword
             // input must remain suppressed until an actual throw release is observed.
@@ -231,7 +231,7 @@ internal static class FaceLaserPluginTests
 
     private static void ExactCostDeathRunsThroughPlayerUpdate()
     {
-        var f=new Fixture(4, interceptDie:true); var input=Plugin.Assembly.GetType("TheRadiance.FaceLaserInput",true);
+        var f=new Fixture(6, interceptDie:true); var input=Plugin.Assembly.GetType("TheRadiance.FaceLaserInput",true);
         var reader=input.GetField("Reader",All); var old=(Func<KeyCode,bool>)reader.GetValue(null); bool down=true;
         reader.SetValue(null,new Func<KeyCode,bool>(key=>key==KeyCode.L&&down));
         try {
@@ -301,7 +301,9 @@ internal static class FaceLaserPluginTests
             Set(plugin, "swordCooldown", config.Bind("FlyingSword", "CooldownSeconds", 0.4d));
             Set(plugin, "swordDamage", config.Bind("FlyingSword", "Damage", 10f));
             Set(plugin, "faceLaserKey", config.Bind("FaceLaser", "Key", KeyCode.L));
-            Set(plugin, "faceLaserCost", config.Bind("FaceLaser", "FaithCost", 4d));
+            var configuredLaserCost = config.Bind("FaceLaser", "FaithCost", 6d);
+            configuredLaserCost.Value = 6d; // Pin this fixture to the deployed 0.6.2 contract, independent of stale local fixture config.
+            Set(plugin, "faceLaserCost", configuredLaserCost);
             Set(plugin, "faceLaserTelegraph", config.Bind("FaceLaser", "TelegraphSeconds", 0.2d));
             Set(plugin, "faceLaserCooldown", config.Bind("FaceLaser", "CooldownSeconds", 1d));
             Set(plugin, "faceLaserDamage", config.Bind("FaceLaser", "Damage", 10f));

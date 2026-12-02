@@ -9,7 +9,7 @@
     "food_max": 10,
     "food_min": 6,
     "karma": 0,
-    "karma_cap": 4,
+    "karma_cap": 9,
     "walk_speed": 1.8,
     "tunnel_speed": 1.8,
     "climb_speed": 2.1,

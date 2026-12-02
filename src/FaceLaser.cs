@@ -9,6 +9,8 @@ namespace TheRadiance;
 // DrawSprites only renders and never applies damage or advances time.
 internal sealed class FaceLaser : CosmeticSprite
 {
+    internal const float WarningLength = 144f;
+    private const float FiredLengthMultiplier = 3f;
     private static readonly Color Gold = new(1f, 0.78f, 0.28f);
     private static readonly Color White = new(1f, 0.96f, 0.78f);
     private readonly Player owner;
@@ -35,7 +37,7 @@ internal sealed class FaceLaser : CosmeticSprite
         fired = true;
         origin = lockedOrigin;
         beamWidth = Mathf.Max(1f, width);
-        length = RoomRayLength(owner.room, origin, direction);
+        length = RoomRayLength(owner.room, origin, direction) * FiredLengthMultiplier;
         var hit = new HashSet<Creature>();
         foreach (AbstractCreature abs in owner.room.abstractRoom.creatures)
         {
@@ -49,7 +51,7 @@ internal sealed class FaceLaser : CosmeticSprite
                 { hitChunk = chunk; break; }
             if (hitChunk == null) continue;
             hit.Add(creature);
-            plague.SkillHit(creature, owner);
+            plague.ExplicitSkillHit(creature, owner);
             creature.SetKillTag(owner.abstractCreature);
             creature.Violence(null, null, hitChunk, null, Creature.DamageType.Blunt, damage, 0f);
         }
@@ -58,19 +60,12 @@ internal sealed class FaceLaser : CosmeticSprite
     internal void Cancel() { finished = true; Destroy(); }
     internal Player Owner => owner;
     internal bool BelongsTo(RainWorldGame game) => room != null && ReferenceEquals(room.game, game);
-    internal static Vector2 HeadOrigin(Player player, Vector2 direction)
-    {
-        Vector2 head = player.bodyChunks[0].pos;
-        if (player.graphicsModule is PlayerGraphics graphics && graphics.head != null)
-            head = graphics.head.pos;
-        return head + direction * 4f;
-    }
 
     internal void AdvanceVisual(float dt, bool simulationActive, Vector2 headOrigin)
     {
         if (!simulationActive || finished) return;
-        if (!fired) origin = headOrigin;
-        else if ((elapsed += Mathf.Max(0f, dt)) >= flashSeconds) { finished = true; Destroy(); }
+        origin = headOrigin;
+        if (fired && (elapsed += Mathf.Max(0f, dt)) >= flashSeconds) { finished = true; Destroy(); }
     }
 
     public override void Update(bool eu)
@@ -97,7 +92,7 @@ internal sealed class FaceLaser : CosmeticSprite
         base.DrawSprites(sLeaser, rCam, timeStacker, camPos);
         if (finished || owner.room != rCam.room) { sLeaser.sprites[0].isVisible = sLeaser.sprites[1].isVisible = false; return; }
         Vector2 start = origin;
-        Vector2 end = fired ? origin + direction * length : origin + direction * 48f;
+        Vector2 end = fired ? origin + direction * length : origin + direction * WarningLength;
         Vector2 mid = (start + end) * 0.5f - camPos;
         // FNode.UpdateMatrix applies the negated rotation to vertices in world space.
         // Negate here so the rendered beam points along the same ray as hit testing.
@@ -149,19 +144,15 @@ internal static class FaceLaserInput
 {
     internal static Func<KeyCode, bool> Reader = Input.GetKey;
     internal static Func<Player, KeyCode, bool> ThrowConflictReader = (player, key) => {
-        Options.ControlSetup controls = ControlsFor(player);
-        return controls != null && controls.GetActive() && controls.KeyboardThrow == key;
+        Options.ControlSetup controls = player.room.game.rainWorld.options.controls[player.playerState.playerNumber];
+        return controls.GetActive() && controls.KeyboardThrow == key;
     };
     internal static Func<Player, bool> ThrowReleaseReader = player => {
-        Options.ControlSetup controls = ControlsFor(player);
-        return controls == null ? !player.input[0].thrw : controls.GetActive() && !controls.GetButton(4);
+        Options.ControlSetup controls = player.room.game.rainWorld.options.controls[player.playerState.playerNumber];
+        return controls.GetActive() && !controls.GetButton(4);
     };
-    internal static Options.ControlSetup ControlsFor(Player player)
-    {
-        if (player?.room?.game?.rainWorld?.options?.controls == null || player.playerState == null) return null;
-        int index=player.playerState.playerNumber;
-        return index>=0 && index<player.room.game.rainWorld.options.controls.Length ? player.room.game.rainWorld.options.controls[index] : null;
-    }
     internal static bool IsDown(KeyCode key) => Reader(key);
     internal static bool IsThrowReleased(Player player) => ThrowReleaseReader(player);
+    internal static Options.ControlSetup ControlsFor(Player player) => player?.room?.game?.rainWorld?.options?.controls == null
+        ? null : player.room.game.rainWorld.options.controls[player.playerState.playerNumber];
 }

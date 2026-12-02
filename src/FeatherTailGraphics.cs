@@ -236,6 +236,12 @@ internal sealed class FeatherTailGraphics
             animation.Curves[i].Step(root, direction, length, true);
         }
     }
+    internal void ResetAfterTeleport(PlayerGraphics graphics)
+    {
+        if (animations.TryGetValue(graphics, out Animation animation))
+            foreach (FeatherDynamics curve in animation.Curves) curve.Reset();
+    }
+
     private void DrawSprites(On.PlayerGraphics.orig_DrawSprites orig, PlayerGraphics self,
         RoomCamera.SpriteLeaser leaser, RoomCamera camera, float timeStacker, Vector2 camPos)
     {

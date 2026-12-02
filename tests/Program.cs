@@ -210,7 +210,11 @@ var cases = new (string, Action)[] {
     ("Uninitialized feather can draw a finite straight fallback", () => {var f=new FeatherDynamics();var p=f.PointAt(new(2,3),new(1,0),40,0.5,0.5);Near(22,p.X);Near(3,p.Y);}),
     ("First draw after a room warp cannot use an old room tip", () => {var f=new FeatherDynamics();f.Step(new(0,0),new(1,0),40,true);var p=f.PointAt(new(2000,1000),new(1,0),40,0.5,0.5);Near(2020,p.X);Near(1000,p.Y);}),
     ("Interpolated reversal cannot fold a feather shaft backwards", () => {var f=new FeatherDynamics();f.Step(new(0,0),new(1,0),40,true);f.Step(new(0,0),new(-1,0),40,true);double previous=0;for(int i=1;i<=8;i++){var p=f.PointAt(new(0,0),new(-1,0),40,0.5,i/8d);True(p.X<=previous+1e-8);previous=p.X;}}),
-}.Concat(SkillInputTests.Cases).ToArray();
+}.Concat(SkillInputTests.Cases)
+ .Concat(ProgressionCases.Cases)
+ .Concat(SwordGrowthCases.Cases)
+ .Concat(PlagueSeverityCases.Cases)
+ .Concat(TeleportStateCases.Cases).ToArray();
 int failed = 0;
 foreach (var (name, test) in cases) { try { test(); Console.WriteLine("PASS " + name); } catch (Exception e) { failed++; Console.WriteLine("FAIL " + name + ": " + e.Message); } }
 Console.WriteLine($"{cases.Length-failed}/{cases.Length} passed");

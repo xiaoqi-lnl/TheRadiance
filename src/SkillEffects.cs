@@ -19,7 +19,7 @@ internal static class SkillEffectMath
         float damage, Creature.DamageType type, PlagueSystem plague, Vector2? momentum=null)
     {
         if (creature==null || chunk==null || owner==null || owner.dead || !Eligible(creature,owner)) return;
-        plague.SkillHit(creature,owner);
+        plague.ExplicitSkillHit(creature,owner);
         creature.SetKillTag(owner.abstractCreature);
         creature.Violence(owner.mainBodyChunk, momentum, chunk, null, type, damage, 0f);
     }
@@ -59,7 +59,7 @@ internal sealed class SkillWarning : CosmeticSprite
 internal sealed class HomingOrb : CosmeticSprite
 {
     private readonly Player owner; private readonly PlagueSystem plague; private readonly Action<UpdatableAndDeletable> track; private readonly float damage,explosionRadius,speed; private readonly int lifetimeTicks; private readonly HashSet<AbstractCreature> hit=new(); private Creature target; private int age;
-    internal HomingOrb(Player owner,Creature target,float damage,float explosionRadius,float speed,double lifetimeSeconds,PlagueSystem plague,Action<UpdatableAndDeletable> track=null){this.owner=owner;this.target=target;this.damage=damage;this.explosionRadius=explosionRadius;this.speed=speed;this.lifetimeTicks=Math.Max(1,Mathf.RoundToInt((float)lifetimeSeconds*40f));this.plague=plague;this.track=track;pos=lastPos=FaceLaser.HeadOrigin(owner,(target.mainBodyChunk.pos-owner.mainBodyChunk.pos).normalized);vel=(target.mainBodyChunk.pos-pos).normalized*speed;if(vel.sqrMagnitude<0.01f)vel=Vector2.up*speed;}
+    internal HomingOrb(Player owner,Creature target,float damage,float explosionRadius,float speed,double lifetimeSeconds,PlagueSystem plague,Action<UpdatableAndDeletable> track=null){this.owner=owner;this.target=target;this.damage=damage;this.explosionRadius=explosionRadius;this.speed=speed;this.lifetimeTicks=Math.Max(1,Mathf.RoundToInt((float)lifetimeSeconds*40f));this.plague=plague;this.track=track;pos=lastPos=Plugin.FaceLaserHeadOrigin(owner,(target.mainBodyChunk.pos-owner.mainBodyChunk.pos).normalized);vel=(target.mainBodyChunk.pos-pos).normalized*speed;if(vel.sqrMagnitude<0.01f)vel=Vector2.up*speed;}
     public override void Update(bool eu)
     {
         if(owner.dead||owner.room!=room||owner.inShortcut||owner.enteringShortCut.HasValue){Destroy();return;}if(SwordMath.IsSimulationPaused(room.game.pauseMenu!=null,room.game.pauseUpdate,room.game.GamePaused))return;

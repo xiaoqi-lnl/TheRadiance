@@ -9,28 +9,59 @@ internal sealed class FlyingSword : CosmeticSprite, SharedPhysics.IProjectileTra
     internal const float LockRange = 800f;
     internal static Func<Creature, Player, bool?> TargetOverride;
     internal static Action<Creature, Player> BeforeHit;
-    private const float Speed = 20f;
+    internal static Action<Creature, Player, Action> HitScope;
+    internal const float BaseSpeed = 20f;
     private const float HitRadius = 3f;
     private const int Lifetime = 120;
     private const int TrailCount = 6;
     private static readonly Color Gold = new(1f, 0.78f, 0.22f);
     private readonly Player owner;
     private readonly float damage;
+    private readonly float speed;
+    private readonly SwordTrajectory trajectory;
     private readonly Action<string> reportHit;
     private readonly Vector2[] trail = new Vector2[TrailCount];
     private Creature target;
     private int age;
 
     internal FlyingSword(Player owner, Creature target, float damage, Action<string> reportHit)
+        : this(owner, target, damage, BaseSpeed, 0f, reportHit)
+    {
+    }
+
+    internal FlyingSword(Player owner, Creature target, float damage, float speed, float initialAngleOffset,
+        Action<string> reportHit)
     {
         this.owner = owner;
         this.target = target;
         this.damage = damage;
+        this.speed = speed;
+        trajectory = new SwordTrajectory(initialAngleOffset);
         this.reportHit = reportHit;
         pos = lastPos = owner.mainBodyChunk.pos;
-        vel = Custom.DirVec(pos, target.mainBodyChunk.pos) * Speed;
-        if (vel.sqrMagnitude < 1f) vel = Vector2.up * Speed;
+        Vector2 initialVelocity = Custom.DirVec(pos, target.mainBodyChunk.pos) * speed;
+        if (initialVelocity.sqrMagnitude < 1f) initialVelocity = Vector2.up * speed;
+        if (initialAngleOffset != 0f)
+        {
+            float angle = Mathf.Atan2(initialVelocity.y, initialVelocity.x) + initialAngleOffset;
+            initialVelocity = new Vector2(Mathf.Cos(angle), Mathf.Sin(angle)) * speed;
+        }
+        vel = initialVelocity;
         for (int i = 0; i < trail.Length; i++) trail[i] = pos;
+    }
+
+    internal static bool TryFireVolley(Player owner, Creature target, bool held, bool canAct,
+        SwordAttackState attack, FaithState faith, double cost, float baseDamage, double baseCooldown,
+        Action<Creature, float, float, float> launch)
+    {
+        int tier = DivineProgression.TryGetTier(owner, out int savedTier) ? savedTier : 1;
+        SwordGrowthProfile growth = SwordGrowth.ForTier(tier, baseDamage, BaseSpeed, baseCooldown);
+        if (!attack.TryFire(held, canAct, target != null, faith, cost, growth.CooldownSeconds)) return false;
+
+        float center = (growth.ProjectileCount - 1) * 0.5f;
+        for (int i = 0; i < growth.ProjectileCount; i++)
+            launch(target, growth.Damage, growth.Speed, (i - center) * growth.FanAngleRadians);
+        return true;
     }
 
     internal static bool IsTarget(Creature creature, Player owner)
@@ -97,11 +128,7 @@ internal sealed class FlyingSword : CosmeticSprite, SharedPhysics.IProjectileTra
         if (target != null)
         {
             Vector2 aim = target.mainBodyChunk.pos - pos;
-            if (aim.sqrMagnitude > 0.01f)
-            {
-                double angle = SwordMath.TurnTowards(Math.Atan2(vel.y, vel.x), Math.Atan2(aim.y, aim.x), 25d * Math.PI / 180d);
-                vel = new Vector2((float)Math.Cos(angle), (float)Math.Sin(angle)) * Speed;
-            }
+            vel = trajectory.Steer(vel, aim, speed);
         }
         for (int i = trail.Length - 1; i > 0; i--) trail[i] = trail[i - 1];
         trail[0] = pos;
@@ -143,9 +170,14 @@ internal sealed class FlyingSword : CosmeticSprite, SharedPhysics.IProjectileTra
     {
         if (chunk.owner is Creature creature && IsTarget(creature, owner))
         {
-            BeforeHit?.Invoke(creature, owner);
-            creature.SetKillTag(owner.abstractCreature);
-            creature.Violence(owner.mainBodyChunk, vel.normalized * 4f, chunk, null, Creature.DamageType.Stab, damage, 20f);
+            void ApplyHit()
+            {
+                BeforeHit?.Invoke(creature, owner);
+                creature.SetKillTag(owner.abstractCreature);
+                creature.Violence(owner.mainBodyChunk, vel.normalized * 4f, chunk, null, Creature.DamageType.Stab, damage, 20f);
+            }
+            if (HitScope != null) HitScope(creature, owner, ApplyHit);
+            else ApplyHit();
             reportHit?.Invoke($"Flying sword hit {creature.Template.type}: damage={damage}.");
         }
         Impact(true);

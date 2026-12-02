@@ -10,20 +10,16 @@ internal static class PlagueNativePolicy
     private const BindingFlags InstanceFields = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
     private static readonly FieldInfo DaddyFood = typeof(DaddyLongLegs).GetField("eatObjects", InstanceFields);
 
+    private static readonly MethodInfo CloneMethod = typeof(object).GetMethod("MemberwiseClone", InstanceFields);
+
     internal static CreatureTemplate CloneTemplate(CreatureTemplate original)
     {
-        var copy = new CreatureTemplate(original) {
-            ghostSedationImmune = original.ghostSedationImmune,
-            isTooCloseToTerrain = original.isTooCloseToTerrain,
-            defaultRelationship = new CreatureTemplate.Relationship(CreatureTemplate.Relationship.Type.Eats, 1f),
-            quantified = false,
-            relationships = (CreatureTemplate.Relationship[])original.relationships.Clone()
-        };
-        for (int i = 0; i < copy.relationships.Length; i++)
-            copy.relationships[i] = new CreatureTemplate.Relationship(CreatureTemplate.Relationship.Type.Eats, 1f);
-        int playerType = CreatureTemplate.Type.Slugcat.Index;
-        if (playerType >= 0 && playerType < copy.relationships.Length)
-            copy.relationships[playerType] = new CreatureTemplate.Relationship(CreatureTemplate.Relationship.Type.Ignores, 0f);
+        if (!original.quantified) return original;
+        // The native copy constructor omits template fields; a shallow private copy preserves all
+        // native parameters and changes only identity. Relationships remain an isolated equal table.
+        var copy = (CreatureTemplate)CloneMethod.Invoke(original, null);
+        copy.quantified = false;
+        copy.relationships = (CreatureTemplate.Relationship[])original.relationships.Clone();
         return copy;
     }
 

@@ -11,12 +11,13 @@ using UnityEngine;
 
 namespace TheRadiance;
 
-[BepInPlugin(ModId, "The Radiance", "0.6.0")]
+[BepInPlugin(ModId, "The Radiance", "0.6.3")]
 [BepInDependency("slime-cubed.slugbase")]
 [BepInDependency("dressmyslugcat", BepInDependency.DependencyFlags.SoftDependency)]
 public sealed class Plugin : BaseUnityPlugin
 {
     public const string ModId = "local.theradiance";
+    internal const double DefaultFaceLaserFaithCost = 6d;
     internal static Func<Player, KeyCode, bool> PhysicalSkillKeyOverride { get; set; }
     internal static Func<Player, bool> PhysicalThrowOverride { get; set; }
     private const string CharacterId = "Radiance";
@@ -32,6 +33,7 @@ public sealed class Plugin : BaseUnityPlugin
     private ConfigEntry<double> swordCooldown;
     private ConfigEntry<float> swordDamage;
     private PlagueSystem plague;
+    private TeleportSystem teleport;
     private FeatherTailGraphics featherTail;
     private ConfigEntry<float> flightGravityScale;
     private ConfigEntry<float> flightMaxSpeed;
@@ -77,7 +79,7 @@ public sealed class Plugin : BaseUnityPlugin
             new ConfigDescription("Stab damage per sword.", new AcceptableValueRange<float>(0.1f, 20f)));
         faceLaserKey = Config.Bind("FaceLaser", "Key", KeyCode.L,
             "Tap with a direction to fire the face laser. Its physical key is independent of the remapped throw action.");
-        faceLaserCost = Config.Bind("FaceLaser", "FaithCost", 4d,
+        faceLaserCost = Config.Bind("FaceLaser", "FaithCost", DefaultFaceLaserFaithCost,
             new ConfigDescription("Faith spent when the beam fires, after its warning.", new AcceptableValueRange<double>(0, 100)));
         faceLaserDamage = Config.Bind("FaceLaser", "Damage", 10f,
             new ConfigDescription("Native blunt damage per creature hit once per beam.", new AcceptableValueRange<float>(0.1f, 100f)));
@@ -151,6 +153,17 @@ public sealed class Plugin : BaseUnityPlugin
             new ConfigDescription("How quickly flight velocity responds to directional input.", new AcceptableValueRange<float>(0.01f, 1f)));
         flightIdleDrag = Config.Bind("Flight", "IdleDrag", FlightMath.DefaultIdleDrag,
             new ConfigDescription("Velocity retained each tick on an unsteered flight axis.", new AcceptableValueRange<float>(0f, 1f)));
+        var teleportRange = Config.Bind("Teleport", "Range", 120f,
+            new ConfigDescription("Maximum teleport distance in pixels.", new AcceptableValueRange<float>(20f, 500f)));
+        var teleportCost = Config.Bind("Teleport", "FaithCost", 5d,
+            new ConfigDescription("Faith spent on a successful teleport.", new AcceptableValueRange<double>(0d, 100d)));
+        var teleportCooldown = Config.Bind("Teleport", "CooldownSeconds", 1d,
+            new ConfigDescription("Active simulation seconds between successful teleports.", new AcceptableValueRange<double>(0d, 20d)));
+        teleport = new TeleportSystem(teleportRange.Value, teleportCost.Value, teleportCooldown.Value,
+            featherTail.ResetAfterTeleport);
+        DivineProgression.Attach();
+        On.RainWorldGame.Update += TeleportGameUpdate;
+        On.RainWorldGame.ShutDownProcess += TeleportShutdown;
         On.Player.Jump += PlayerJump;
         On.Creature.Violence += CreatureViolence;
         On.Player.CanIPickThisUp += CanPickUp;
@@ -166,6 +179,7 @@ public sealed class Plugin : BaseUnityPlugin
         On.Player.FoodInRoom_bool += FoodInRoom;
         On.Player.FoodInRoom_Room_bool += FoodInRoomAt;
         On.ShelterDoor.Close += ShelterClose;
+        On.RainWorldGame.Win += RainWorldGameWin;
         On.HUD.FoodMeter.Draw += DrawFoodMeter;
         On.HUD.FoodMeter.ClearSprites += ClearFoodMeter;
         Logger.LogInfo($"Faith and meditation loaded: decay={passiveDecay.Value}/s, hold {meditationKey.Value}, recovery={meditationRecovery.Value}/s before decay.");
@@ -188,6 +202,10 @@ public sealed class Plugin : BaseUnityPlugin
         skillStates.Clear();
         featherTail?.Detach();
         plague?.Detach();
+        DivineProgression.Detach();
+        teleport?.Clear(null);
+        On.RainWorldGame.Update -= TeleportGameUpdate;
+        On.RainWorldGame.ShutDownProcess -= TeleportShutdown;
         On.Player.Jump -= PlayerJump;
         On.Creature.Violence -= CreatureViolence;
         On.Player.CanIPickThisUp -= CanPickUp;
@@ -203,6 +221,7 @@ public sealed class Plugin : BaseUnityPlugin
         On.Player.FoodInRoom_bool -= FoodInRoom;
         On.Player.FoodInRoom_Room_bool -= FoodInRoomAt;
         On.ShelterDoor.Close -= ShelterClose;
+        On.RainWorldGame.Win -= RainWorldGameWin;
         On.HUD.FoodMeter.Draw -= DrawFoodMeter;
         On.HUD.FoodMeter.ClearSprites -= ClearFoodMeter;
         foreach (FLabel label in labels.Values) label.RemoveFromContainer();
@@ -288,6 +307,7 @@ public sealed class Plugin : BaseUnityPlugin
         bool simulationFrozen=room==null || SwordMath.IsSimulationPaused(room.game.pauseMenu!=null,room.game.pauseUpdate,room.game.GamePaused);
         bool active = room != null && room.game.IsStorySession && !simulationFrozen && !self.dead
             && (room.shelterDoor == null || (!room.shelterDoor.IsOpening && !room.shelterDoor.IsClosing));
+        UpdateTeleport(self, faith, active);
         SwordAttackState attack = swordStates.GetValue(self.abstractCreature, _ => new SwordAttackState());
         bool attackActive = active && !SwordMath.IsSimulationPaused(room.game.pauseMenu != null, room.game.pauseUpdate, room.game.GamePaused);
         attack.Advance(SimulationStep, attackActive);
@@ -356,10 +376,10 @@ public sealed class Plugin : BaseUnityPlugin
         Vector2 laserDirection=new Vector2(laserState.DirectionX,laserState.DirectionY).normalized;
         if(!castEligible && laserState.IsActive){laserState.CancelCast();if(faceLaserEffects.TryGetValue(self.abstractCreature,out FaceLaser invalidLaser))invalidLaser.Cancel();}
         if(faceLaserEffects.TryGetValue(self.abstractCreature,out FaceLaser visualLaser))
-            visualLaser.AdvanceVisual((float)SimulationStep,attackActive,FaceLaser.HeadOrigin(self,laserDirection));
+            visualLaser.AdvanceVisual((float)SimulationStep,attackActive,FaceLaserHeadOrigin(self,laserDirection));
         if(laserProgress==FaceLaserAction.Fire && faceLaserEffects.TryGetValue(self.abstractCreature,out FaceLaser activeLaser))
         {
-            activeLaser.Fire(FaceLaser.HeadOrigin(self,laserDirection),faceLaserDamage.Value,faceLaserWidth.Value,plague);
+            activeLaser.Fire(FaceLaserHeadOrigin(self,laserDirection),faceLaserDamage.Value,faceLaserWidth.Value,plague);
             if(faith.Remaining<=0)self.Die();
         }
         else if(((wasTelegraphing && !laserState.IsActive && laserState.Phase==FaceLaserPhase.Ready)
@@ -369,8 +389,9 @@ public sealed class Plugin : BaseUnityPlugin
         skills.Input.SetCasting(skills.Cast!=SkillIntent.None || laserState.IsActive);
         bool attacking=!simulationFrozen && physicalThrow && input.AllowSword;
         Creature target=attacking && canAttack && attack.Ready ? FlyingSword.FindTarget(room,self,self.mainBodyChunk.pos) : null;
-        if(attack.TryFire(attacking,canAttack,target!=null,faith,swordCost.Value,swordCooldown.Value))
-        {room.AddObject(new FlyingSword(self,target,swordDamage.Value,message=>Logger.LogInfo(message)));room.PlaySound(SoundID.Slugcat_Throw_Spear,self.mainBodyChunk.pos,.6f,1.4f);}
+        if(FlyingSword.TryFireVolley(self,target,attacking,canAttack,attack,faith,swordCost.Value,swordDamage.Value,swordCooldown.Value,
+            (shotTarget,damage,speed,offset)=>room.AddObject(new FlyingSword(self,shotTarget,damage,speed,offset,message=>Logger.LogInfo(message)))))
+        {room.PlaySound(SoundID.Slugcat_Throw_Spear,self.mainBodyChunk.pos,.6f,1.4f);}
         bool moving=self.input[0].x!=0 || self.input[0].y!=0 || self.input[0].jmp || self.input[0].analogueDir.sqrMagnitude>.01f
             || (self.mainBodyChunk.pos-self.mainBodyChunk.lastPos).sqrMagnitude>1f || (self.bodyChunks[1].pos-self.bodyChunks[1].lastPos).sqrMagnitude>1f;
         bool meditate=active && !flight.IsFlying && !attacking && !input.BlockMeditation && !laserState.IsActive
@@ -381,6 +402,42 @@ public sealed class Plugin : BaseUnityPlugin
         MirrorFood(self,faith);UpdateMeditationLight(self,faith.IsMeditating);
         plague.PlayerTick(self,faith.IsMeditating,canAttack && !input.BlockMeditation && !laserState.IsActive);
         if(depleted){Logger.LogInfo("Radiance faith depleted: triggering death.");self.Die();}
+    }
+
+    private void UpdateTeleport(Player player, FaithState faith, bool active)
+    {
+        if (teleport == null) return;
+        Room room = player.room;
+        bool simulation = active && room != null && !SwordMath.IsSimulationPaused(
+            room.game.pauseMenu != null, room.game.pauseUpdate, room.game.GamePaused);
+        bool eligible = simulation && player.Consious && !player.Sleeping && !player.inShortcut
+            && !player.enteringShortCut.HasValue && player.grabbedBy.Count == 0
+            && player.controller == null && !player.input[0].mp;
+        bool controlsActive = false, grabDown = false;
+        if (room != null)
+        {
+            Options.ControlSetup controls = room.game.rainWorld.options.controls[player.playerState.playerNumber];
+            controlsActive = controls.GetActive();
+            if (controlsActive) grabDown = controls.GetButton(3);
+        }
+        Vector2 direction = player.input[0].analogueDir;
+        if (direction.sqrMagnitude < 0.01f) direction = new Vector2(player.input[0].x, player.input[0].y);
+        teleport.Tick(player, faith, simulation, eligible, controlsActive, grabDown, direction);
+    }
+
+    private void TeleportGameUpdate(On.RainWorldGame.orig_Update orig, RainWorldGame self)
+    {
+        if (SwordMath.IsSimulationPaused(self.pauseMenu != null, self.pauseUpdate, self.GamePaused))
+            teleport.CancelGame(self);
+        orig(self);
+        if (SwordMath.IsSimulationPaused(self.pauseMenu != null, self.pauseUpdate, self.GamePaused))
+            teleport.CancelGame(self);
+    }
+
+    private void TeleportShutdown(On.RainWorldGame.orig_ShutDownProcess orig, RainWorldGame self)
+    {
+        teleport.Clear(self);
+        orig(self);
     }
 
     private static bool SkillKeyDown(Player player,KeyCode key)=>PhysicalSkillKeyOverride?.Invoke(player,key) ?? FaceLaserInput.IsDown(key);
@@ -452,6 +509,13 @@ public sealed class Plugin : BaseUnityPlugin
 
     private static Creature NearestSkillTarget(Player owner,Vector2 origin)
     {if(owner?.room==null)return null;Creature nearest=null;float best=800f*800f;foreach(AbstractCreature abs in owner.room.abstractRoom.creatures){Creature c=abs.realizedCreature;if(!SkillEffectMath.Eligible(c,owner))continue;float d=(c.mainBodyChunk.pos-origin).sqrMagnitude;if(d<best){best=d;nearest=c;}}return nearest;}
+
+    internal static Vector2 FaceLaserHeadOrigin(Player player, Vector2 direction)
+    {
+        Vector2 head = player.bodyChunks[0].pos;
+        if (player.graphicsModule is PlayerGraphics graphics && graphics.head != null) head = graphics.head.pos;
+        return head + direction * 4f;
+    }
 
     private void RainWorldGameUpdate(On.RainWorldGame.orig_Update orig, RainWorldGame self)
     {
@@ -647,6 +711,23 @@ public sealed class Plugin : BaseUnityPlugin
                     StateFor(player).RefuseSleep(ref player.sleepCounter, ref player.forceSleepCounter, ref player.sleepCurlUp)) return;
         }
         orig(self);
+    }
+
+    private void RainWorldGameWin(On.RainWorldGame.orig_Win orig, RainWorldGame self, bool malnourished, bool fromWarpPoint)
+    {
+        bool radianceStory = self != null && self.IsStorySession && self.StoryCharacter != null
+            && self.StoryCharacter.value == CharacterId;
+        if (radianceStory && !fromWarpPoint && malnourished) return;
+        if (radianceStory && !fromWarpPoint)
+        {
+            foreach (AbstractCreature abstractPlayer in self.Players)
+            {
+                if (abstractPlayer?.state?.dead == true) continue;
+                FaithState state = states.GetValue(abstractPlayer, _ => new FaithState(initialFaith.Value, passiveDecay.Value));
+                if (!FaithState.SleepWinAllowed(true, fromWarpPoint, state.CanHibernate)) return;
+            }
+        }
+        orig(self, malnourished, fromWarpPoint);
     }
 
     private void DrawFoodMeter(On.HUD.FoodMeter.orig_Draw orig, FoodMeter self, float timeStacker)

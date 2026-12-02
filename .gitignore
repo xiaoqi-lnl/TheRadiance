@@ -2,6 +2,7 @@
 **/obj/
 artifacts/
 mod/newest/plugins/
+p/
 
 # Private user artwork: include only in local friends packages, never publish.
 mod/dressmyslugcat/radiance/
