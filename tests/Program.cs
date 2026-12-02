@@ -146,6 +146,19 @@ var cases = new (string, Action)[] {
             throw new Exception($"expected deltaY 579.6198, got {positionY}");
     }),
     ("Default flying sword damage is ten", () => NearFloat(10,SwordAttackState.DefaultDamage)),
+    ("Plague faith recovery adds without meditation", () => { var f=new FaithState(50,0.8); Near(5,f.Recover(5)); Near(55,f.Remaining); False(f.IsMeditating); }),
+    ("Plague faith recovery respects maximum and reports actual gain", () => { var f=new FaithState(99,0.8); Near(1,f.Recover(5)); Near(100,f.Remaining); Near(0,f.Recover(5)); }),
+    ("Plague faith cannot revive zero or depleted player", () => { var f=new FaithState(0,0.8); Near(0,f.Recover(5)); Near(0,f.Remaining); True(f.Tick(0.025,true)); Near(0,f.Recover(5)); }),
+    ("Plague pulses once after forty active simulation ticks", () => { var p=new PlagueState(); int n=0; for(int i=0;i<39;i++) n+=p.Advance(0.025,true,true); Equal(0,n); Equal(1,p.Advance(0.025,true,true)); }),
+    ("Plague preserves fractional time across room realization", () => { var p=new PlagueState(); Equal(0,p.Advance(0.75,true,true)); Equal(0,p.Advance(100,true,false)); Equal(1,p.Advance(0.25,true,true)); }),
+    ("Paused plague neither pulses nor catches up later", () => { var p=new PlagueState(); Equal(0,p.Advance(100,false,true)); Equal(0,p.Advance(0.5,true,true)); Equal(1,p.Advance(0.5,true,true)); }),
+    ("Plague death rewards and burst are consumed once", () => { var p=new PlagueState(); True(p.TryHandleDeath()); False(p.TryHandleDeath()); Equal(0,p.Advance(10,true,true)); }),
+    ("Plague larger active steps preserve number of pulses", () => { var p=new PlagueState(); Equal(2,p.Advance(2.5,true,true)); Equal(1,p.Advance(0.5,true,true)); }),
+    ("Stateless creatures accumulate poison load across pulses", () => { var p=new PlagueState(); Near(0.25,p.AccumulateStatelessDamage(0.25)); Near(0.5,p.AccumulateStatelessDamage(0.25)); }),
+    ("Living nonplayers can be infected but players and dead cannot", () => { True(PlagueRules.CanInfect(false,false)); False(PlagueRules.CanInfect(true,false)); False(PlagueRules.CanInfect(false,true)); }),
+    ("Rage attacks other living creatures but never Radiance or itself", () => { True(PlagueRules.RageTarget(false,false,false)); False(PlagueRules.RageTarget(true,false,false)); False(PlagueRules.RageTarget(false,true,false)); False(PlagueRules.RageTarget(false,false,true)); }),
+    ("Abstract and inactive-room deaths do not settle in a cached room", () => { False(PlagueRules.CanSettleDeath(false,true)); False(PlagueRules.CanSettleDeath(true,false)); True(PlagueRules.CanSettleDeath(true,true)); }),
+    ("Visible faith motes do not depend on gain at the cap", () => { var f=new FaithState(100,0.8); Near(0,f.Recover(5)); True(PlagueRules.ShowMotes(true,true)); False(PlagueRules.ShowMotes(false,true)); False(PlagueRules.ShowMotes(true,false)); }),
 };
 int failed = 0;
 foreach (var (name, test) in cases) { try { test(); Console.WriteLine("PASS " + name); } catch (Exception e) { failed++; Console.WriteLine("FAIL " + name + ": " + e.Message); } }

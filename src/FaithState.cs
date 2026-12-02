@@ -49,6 +49,16 @@ internal sealed class FaithState
         return true;
     }
 
+    internal double Recover(double amount)
+    {
+        if (double.IsNaN(amount) || double.IsInfinity(amount) || amount < 0)
+            throw new ArgumentOutOfRangeException(nameof(amount));
+        if (deathRequested || remaining <= 0) return 0;
+        decimal gain = Math.Min((decimal)amount, Maximum - remaining);
+        remaining += gain;
+        return (double)gain;
+    }
+
     // Called once per simulation update, not once per rendered frame.
     internal bool Tick(double seconds, bool active, bool meditating = false, double recoveryPerSecond = 0)
     {
