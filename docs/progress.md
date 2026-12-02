@@ -221,3 +221,12 @@
 - Full candidate build passed once:107/107 pure cases,16/16 native cases (15 plague/flight plus1 curved-feather mesh case),12/12 range/render cases,16 integration contracts (6 plague/4 range/6 feather); plugin build0warnings/errors. Packaging-only repairs reused this same validated DLL; no gameplay rebuild was needed.
 - Release review caught stale ZIP instructions after a text edit and a count-only skin-manifest guard that could accept a renamed atlas/config file. Final package uses frozen instructions and a fixed19-file manifest; both source and ZIP reject missing/renamed/extra files. Final private ZIP has24 files plus2 directory entries, exactly1 own DLL; all24 file bytes match their intended source inputs, including original DMS assets.
 - Friends' clean-machine installation/gameplay is not claimed tested. Soft-feather feel was already accepted by the user before consolidation; new packaging checks do not replace recipient-side installation validation. No game launch or deployment was part of this task.
+
+## DMS默认皮肤绑定与朋友包刷新 — 2026-12-02
+- 用户选择DMS默认外观方案。新增运行时反射桥接和BepInEx软依赖，在DMS实际图集加载后的主菜单阶段为Radiance玩家槽0–3注册local.theradiance.skin；超过3的玩家由DMS沿用槽0。不引入DMS硬程序集引用，不改私有图片或用户预设。
+- 已存DMS部位、颜色、Enforce与自定义尾巴形状/尺寸/颜色继续优先。原生回归使用安装DLL的内存副本，只隔离SaveManager的Unity持久目录静态初始化和CustomTail.Color的Unity调用，For/Copy与合并逻辑不变；不读写用户预设文件。未装DMS的核心构建和测试入口仍可用。
+- SOL核实Chainloader软依赖顺序与MonoMod hook链，确认首次绑定在DMS图集加载之后。审查发现重载后错误保留失效默认，Luna已以RED→GREEN修复：缺图集清自有项，部分记录丢失整组替换，恢复图集后重新注册，保留其他猫默认；局部复审通过。
+- 最终package-friends.ps1完整构建通过：107/107纯逻辑、17/17原生、12/12范围渲染、16集成契约；编译0警告/错误。没有DMS的条件编译亦已单独验证。
+- 新TheRadiance-0.5.1-Friends.zip包含24文件/19皮肤/1自身DLL，逐项字节比对当前输入一致，皮肤与用户原素材一致。说明更新为新外观自动绑定、已有选择保留、重载图集后回主菜单重新检查。
+- 新玩家实际王冠/光翼画面及真实菜单重载仍需用户或朋友开游戏确认。本任务未部署或启动游戏；皮肤/尾羽/朋友ZIP只供本地私用，不公开上传。
+- 飞剑中立目标需求只交付2026-12-02-sword-neutral-targets-handoff.md，由另一对话实现，本次未修改飞剑目标规则。

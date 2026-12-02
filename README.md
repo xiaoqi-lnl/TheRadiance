@@ -115,7 +115,7 @@ DMS仍可调整骨架的长度/宽度；羽片跟随当前骨架，但PNG显示�
 
 包内含一个可直接放进游戏 `RainWorld_Data/StreamingAssets/mods` 的 `the-radiance` 文件夹，以及中文安装说明。尾羽PNG和 `dressmyslugcat/radiance` 的完整王冠/光翼皮肤一并包含，保留皮肤原署名ssln。
 
-玩法需要 [SlugBase](https://steamcommunity.com/sharedfiles/filedetails/?id=2933196558)；同款王冠/光翼需要额外启用 [Dress My Slugcat](https://steamcommunity.com/sharedfiles/filedetails/?id=2948971756)，在Get Fancy中为Radiance选择The Radiance皮肤的各身体部位。DMS不成为核心玩法的强制程序集依赖。
+玩法需要 [SlugBase](https://steamcommunity.com/sharedfiles/filedetails/?id=2933196558)；同款王冠/光翼需要额外启用 [Dress My Slugcat](https://steamcommunity.com/sharedfiles/filedetails/?id=2948971756)。DMS及私有素材就绪后，新玩家选择Radiance会自动使用The Radiance默认皮肤，无须逐部位配置；已有换装、颜色与尾巴设置优先保留，可在Get Fancy中手动覆盖或恢复该角色默认。DMS不成为核心玩法的强制程序集依赖，缺少DMS或皮肤时核心玩法照常。
 
 首次安装的默认调参和作者本机配置不同，说明中提供了可选三项同款参数；不复制作者个人配置或本机角色JSON。详细步骤见 [朋友安装说明](docs/FRIENDS_INSTALL.zh-CN.txt)。
 ## 实机检查

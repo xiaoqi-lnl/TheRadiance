@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Runtime.CompilerServices;
 using BepInEx;
 using BepInEx.Configuration;
+using BepInEx.Bootstrap;
 using HUD;
 using UnityEngine;
 
@@ -11,6 +12,7 @@ namespace TheRadiance;
 
 [BepInPlugin(ModId, "The Radiance", "0.5.1")]
 [BepInDependency("slime-cubed.slugbase")]
+[BepInDependency("dressmyslugcat", BepInDependency.DependencyFlags.SoftDependency)]
 public sealed class Plugin : BaseUnityPlugin
 {
     public const string ModId = "local.theradiance";
@@ -35,9 +37,13 @@ public sealed class Plugin : BaseUnityPlugin
     private readonly ConditionalWeakTable<AbstractCreature, SwordAttackState> swordStates = new();
     private readonly ConditionalWeakTable<AbstractCreature, FlightState> flightStates = new();
     private readonly ConditionalWeakTable<Player, LightSource> meditationLights = new();
+    private bool dmsMainMenuHooked;
+    private bool dmsBindingWarningReported;
+    private bool dmsBindingRegistered;
 
     private void OnEnable()
     {
+        On.RainWorld.OnModsInit += DmsModsInit;
         initialFaith = Config.Bind("Faith", "InitialFaith", 100d,
             new ConfigDescription("Starting faith each cycle (0-100).", new AcceptableValueRange<double>(0, 100)));
         passiveDecay = Config.Bind("Faith", "DecayPerSecond", 0.4d,
@@ -103,6 +109,15 @@ public sealed class Plugin : BaseUnityPlugin
 
     private void OnDisable()
     {
+        On.RainWorld.OnModsInit -= DmsModsInit;
+        if (dmsMainMenuHooked)
+        {
+            On.Menu.MainMenu.ctor -= DmsMainMenuCtor;
+            dmsMainMenuHooked = false;
+        }
+        dmsBindingWarningReported = false;
+        dmsBindingRegistered = false;
+        DmsDefaultSkinBinding.Remove(GetDmsAssembly());
         featherTail?.Detach();
         plague?.Detach();
         On.Player.Jump -= PlayerJump;
@@ -123,6 +138,48 @@ public sealed class Plugin : BaseUnityPlugin
         labels.Clear();
     }
 
+    private void DmsModsInit(On.RainWorld.orig_OnModsInit orig, RainWorld self)
+    {
+        orig(self);
+        if (dmsMainMenuHooked || GetDmsAssembly() == null) return;
+        On.Menu.MainMenu.ctor += DmsMainMenuCtor;
+        dmsMainMenuHooked = true;
+    }
+
+    private void DmsMainMenuCtor(On.Menu.MainMenu.orig_ctor orig, Menu.MainMenu self, ProcessManager manager, bool showRegionSpecificBkg)
+    {
+        orig(self, manager, showRegionSpecificBkg);
+        var dmsAssembly = GetDmsAssembly();
+        if (dmsAssembly == null) return;
+        try
+        {
+            bool registered = DmsDefaultSkinBinding.TryRegister(dmsAssembly);
+            if (registered && !dmsBindingRegistered)
+            {
+                Logger.LogInfo("Dress My Slugcat default appearance registered for Radiance.");
+                dmsBindingRegistered = true;
+            }
+            else if (!registered && !dmsBindingWarningReported)
+            {
+                Logger.LogWarning("Dress My Slugcat is enabled, but the Radiance skin atlas is not ready; no default appearance was registered.");
+                dmsBindingWarningReported = true;
+            }
+        }
+        catch (Exception exception)
+        {
+            if (!dmsBindingWarningReported)
+            {
+                Logger.LogWarning("Dress My Slugcat default appearance could not be registered: " + exception.GetBaseException().Message);
+                dmsBindingWarningReported = true;
+            }
+        }
+    }
+
+    private static System.Reflection.Assembly GetDmsAssembly()
+    {
+        if (!Chainloader.PluginInfos.TryGetValue("dressmyslugcat", out var info) || info.Instance == null) return null;
+        return info.Instance.GetType().Assembly;
+    }
     private static bool IsRadiance(Player player) => player != null && player.SlugCatClass.value == CharacterId;
 
     private FaithState StateFor(Player player) => states.GetValue(player.abstractCreature,
