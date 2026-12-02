@@ -29,6 +29,8 @@ internal sealed class SkillInputState
     internal bool IsCasting => casting;
     internal bool ThrowSuppressed => suppressThrow;
     internal SkillGesture Gesture => gesture;
+    internal bool IsNewLPress(bool held) => held && !previousL;
+    internal bool IsNewIPress(bool held) => held && !previousI;
     internal void SetCasting(bool value) => casting=value;
 
     // Called from RainWorldGame.Update while simulation is frozen: observes physical releases only.
@@ -52,7 +54,8 @@ internal sealed class SkillInputState
     internal SkillInputResult Step(bool lHeld, bool iHeld, bool throwHeld,
         float x, float y, float analogX, float analogY, double dt, bool active,
         bool lAvailable, bool iAvailable, bool canAct, bool swordCanAct, double orbHoldSeconds,
-        bool throwReleaseObserved = true)
+        bool throwReleaseObserved = true, bool laserAvailable = true, bool orbAvailable = true,
+        bool spikesAvailable = true, bool rainAvailable = true)
     {
         bool lPressed=lHeld && !previousL, iPressed=iHeld && !previousI;
         bool lReleased=!lHeld && previousL;
@@ -74,24 +77,35 @@ internal sealed class SkillInputState
         if (casting)
         {
             if (throwPressed) suppressThrow=true;
+            // The gesture's key edge remains latched in previousL/previousI. The
+            // cast itself owns exclusivity; retaining a global gesture afterward
+            // would incorrectly block a fresh press of the other skill key.
+            if (gesture!=SkillGesture.Orb) gesture=SkillGesture.None;
         }
+        // A Throw press made during the Orb hold is part of that spell attempt,
+        // even though the delayed charge is not yet a cast. Keep it locked until
+        // a real physical release, including after an early cancel.
+        else if (throwPressed && gesture!=SkillGesture.None) suppressThrow=true;
         else if (gesture == SkillGesture.None)
         {
             if (iPressed && iAvailable && y != 0)
             {
-                gesture=y>0 ? SkillGesture.GroundSpikes : SkillGesture.SwordRain;
+                bool allowed=y>0?spikesAvailable:rainAvailable;
+                gesture=allowed?(y>0 ? SkillGesture.GroundSpikes : SkillGesture.SwordRain):SkillGesture.Consumed;
                 suppressThrow |= throwHeld;
-                intent=y>0 ? SkillIntent.GroundSpikes : SkillIntent.SwordRain;
+                if(allowed)intent=y>0 ? SkillIntent.GroundSpikes : SkillIntent.SwordRain;
                 gestureStarted=true;
             }
             else if (lPressed && lAvailable)
             {
                 NormalizeDirection(x,y,analogX,analogY,out lockedX,out lockedY);
-                gesture=lockedX!=0 || lockedY!=0 ? SkillGesture.Laser : SkillGesture.Orb;
+                bool directional=lockedX!=0 || lockedY!=0;
+                bool allowed=directional?laserAvailable:orbAvailable;
+                gesture=allowed?(directional?SkillGesture.Laser:SkillGesture.Orb):SkillGesture.Consumed;
                 suppressThrow |= throwHeld;
                 gestureStarted=true;
                 if (gesture==SkillGesture.Laser) intent=SkillIntent.FaceLaser;
-                else heldSeconds=0;
+                else if(gesture==SkillGesture.Orb) heldSeconds=0;
             }
         }
 

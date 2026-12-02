@@ -24,9 +24,11 @@ var cases = new (string, Action)[] {
             ("Native homing orb retarget/explosion hits each eligible creature once with plague first", OrbNative),
             ("Native orb explosion cannot pass through terrain, while sword rain pierces terrain once per creature", OrbAndRainTerrainNative),
             ("Actual Plugin laser dispatch holds faith during warning, spends once at spawn, and preserves zero-faith death", PluginSkillDispatchNative),
+            ("Actual Plugin Orb precheck rejects cooldown or low-faith start and never retries a held gesture", PluginSkillPrecheckNative),
             ("Native orb explosion mesh expands and fades on active ticks, then cleans up", OrbBurstVisualNative),
             ("Native skill warning and active visuals render as a single contact sheet", SkillVisualContactSheetNative),
             ("Native draw hook observes a true frozen key release and cancels orb charge", FrozenReleaseNative),
+            ("Production Blunt beam runs native Creature.Violence with base and type resistance before fatal infection", NativeLaserViolence),
             ("Infection range includes the boundary even in an all-solid room", () => {
                 var f = new Fixture(); var target = Creature(f.Room, 185, 100);
                 True(InRange(target, f.Room, f.Owner.abstractCreature, new Vector2(100,100), 85));
@@ -273,6 +275,22 @@ var cases = new (string, Action)[] {
         RangeCreature.InfectionProbe=null;
     }
 
+    private static void NativeLaserViolence()
+    {
+        var f=new Fixture(); f.InstallSwordCallbacks();
+        var resistant=NativeCreature(f.Room,180,100); SetResistance(resistant,2f,5f,2f);
+        var vulnerable=NativeCreature(f.Room,240,100); SetResistance(vulnerable,2f,1f,2f);
+        f.Room.abstractRoom.creatures.Add(resistant.abstractCreature); f.Room.abstractRoom.creatures.Add(vulnerable.abstractCreature);
+        NativeLaserCreature.BeforeDieProbe=c=>f.Hosts.Contains(c.abstractCreature);
+        var laserType=Plugin.GetType("TheRadiance.FaceLaser",true);
+        var laser=Activator.CreateInstance(laserType,Hidden,null,new object[]{f.Owner,1,0,.15f},null); Set(laser,"room",f.Room);
+        laserType.GetMethod("Fire",Hidden).Invoke(laser,new object[]{new Vector2(100,100),10f,8f,f.Plague});
+        Equal(0,resistant.DeathCalls); Equal(1,vulnerable.DeathCalls);
+        True(vulnerable.InfectedBeforeDeath,"infection did not precede native lethal Violence");
+        Equal(1,resistant.stun); // Native base blunt effect remains; the beam adds no stun.
+        Near(0,resistant.mainBodyChunk.vel.sqrMagnitude); NativeLaserCreature.BeforeDieProbe=null;
+    }
+
     private static void SkillSpikeAnchorsNative()
     {
         var f=new Fixture();ClearTiles(f.Room);
@@ -335,23 +353,29 @@ var cases = new (string, Action)[] {
         FieldInfo laserStatesField=typeof(TheRadiance.Plugin).GetField("faceLaserStates",Hidden);laserStatesField.SetValue(plugin,Activator.CreateInstance(laserStatesField.FieldType));
         Type stateType=typeof(TheRadiance.Plugin).Assembly.GetType("TheRadiance.SkillPlayerState",true);
         object state=typeof(TheRadiance.Plugin).GetMethod("SkillStateFor",Hidden).Invoke(plugin,new object[]{f.Owner});
-        object input=stateType.GetField("Input",Hidden).GetValue(state);input.GetType().GetMethod("Step",Hidden).Invoke(input,new object[]{true,false,false,0f,0f,0f,0f,.2d,true,true,true,true,true,.35d,true});
+        object input=stateType.GetField("Input",Hidden).GetValue(state);input.GetType().GetMethod("Step",Hidden).Invoke(input,new object[]{true,false,false,0f,0f,0f,0f,.2d,true,true,true,true,true,.35d,true,true,true,true,true});
         SetConfig(plugin,"faceLaserKey",KeyCode.L);SetConfig(plugin,"groundSkillsKey",KeyCode.I);
-        Type physicalInput=Plugin.GetType("TheRadiance.FaceLaserInput",true);FieldInfo releaseReader=physicalInput.GetField("ThrowReleaseReader",Hidden);object oldRelease=releaseReader.GetValue(null);releaseReader.SetValue(null,new Func<Player,bool>(_=>true));
-        bool held=false;typeof(TheRadiance.Plugin).GetProperty("PhysicalSkillKeyOverride",Hidden).SetValue(null,new Func<Player,KeyCode,bool>((p,k)=>held),null);
-        typeof(TheRadiance.Plugin).GetProperty("PhysicalThrowOverride",Hidden).SetValue(null,new Func<Player,bool>(p=>false),null);
+        Type physicalInput=Plugin.GetType("TheRadiance.FaceLaserInput",true);FieldInfo releaseReader=physicalInput.GetField("ThrowReleaseReader",Hidden);object oldRelease=releaseReader.GetValue(null);bool throwReleased=false;releaseReader.SetValue(null,new Func<Player,bool>(_=>throwReleased));
+        bool held=false,throwHeld=false;typeof(TheRadiance.Plugin).GetProperty("PhysicalSkillKeyOverride",Hidden).SetValue(null,new Func<Player,KeyCode,bool>((p,k)=>held),null);
+        typeof(TheRadiance.Plugin).GetProperty("PhysicalThrowOverride",Hidden).SetValue(null,new Func<Player,bool>(p=>throwHeld),null);
+        // Press Throw while Orb is charging, then pause before releasing L.
+        input.GetType().GetMethod("Step",Hidden).Invoke(input,new object[]{true,false,true,0f,0f,0f,0f,.1d,true,true,true,true,true,.35d,true,true,true,true,true});throwHeld=true;
         Set(f.Room.game.session,"Players",new List<AbstractCreature>{f.Owner.abstractCreature});Set(f.Room.game,"paused",true);Set(f.Room.game,"pauseUpdate",true);
         On.RainWorldGame.orig_Update orig=_=>{};
         typeof(TheRadiance.Plugin).GetMethod("RainWorldGameUpdate",Hidden).Invoke(plugin,new object[]{orig,f.Room.game});
         True(input.GetType().GetProperty("Gesture",Hidden).GetValue(input).ToString()=="Consumed");
+        // Throw is pressed during the no-direction L charge, then the physical
+        // L release is observed by the frozen-game hook while Throw stays held.
+        held=false;throwHeld=true;typeof(TheRadiance.Plugin).GetMethod("RainWorldGameUpdate",Hidden).Invoke(plugin,new object[]{orig,f.Room.game});
+        True((bool)input.GetType().GetProperty("ThrowSuppressed",Hidden).GetValue(input));
         held=true;typeof(TheRadiance.Plugin).GetMethod("RainWorldGameUpdate",Hidden).Invoke(plugin,new object[]{orig,f.Room.game});
         Set(f.Room.game,"paused",false);Set(f.Room.game,"pauseUpdate",false);
-        object r=input.GetType().GetMethod("Step",Hidden).Invoke(input,new object[]{true,false,false,0f,0f,0f,0f,.025d,true,true,true,true,true,.35d,true});True(r.GetType().GetProperty("Intent",Hidden).GetValue(r).ToString()=="None");
-        input.GetType().GetMethod("Step",Hidden).Invoke(input,new object[]{false,false,false,0f,0f,0f,0f,.025d,true,true,true,true,true,.35d,true});
-        r=input.GetType().GetMethod("Step",Hidden).Invoke(input,new object[]{true,false,false,0f,0f,0f,0f,.025d,true,true,true,true,true,.35d,true});True(r.GetType().GetProperty("Intent",Hidden).GetValue(r).ToString()=="None");
-        True(input.GetType().GetProperty("Gesture",Hidden).GetValue(input).ToString()=="Orb");
-        input.GetType().GetMethod("Cancel",Hidden).Invoke(input,null);input.GetType().GetMethod("Step",Hidden).Invoke(input,new object[]{false,false,false,0f,0f,0f,0f,.025d,true,true,true,true,true,.35d,true});
-        r=input.GetType().GetMethod("Step",Hidden).Invoke(input,new object[]{true,false,false,1f,0f,0f,0f,.025d,true,true,true,true,true,.35d,true});True(r.GetType().GetProperty("Intent",Hidden).GetValue(r).ToString()=="FaceLaser");
+        object r=input.GetType().GetMethod("Step",Hidden).Invoke(input,new object[]{true,false,true,0f,0f,0f,0f,.025d,true,true,true,true,true,.35d,true,true,true,true,true});True(r.GetType().GetProperty("Intent",Hidden).GetValue(r).ToString()=="None");False((bool)r.GetType().GetProperty("AllowSword",Hidden).GetValue(r));
+        input.GetType().GetMethod("Step",Hidden).Invoke(input,new object[]{false,false,true,0f,0f,0f,0f,.025d,true,true,true,true,true,.35d,true,true,true,true,true});
+        throwReleased=true;throwHeld=false;r=input.GetType().GetMethod("Step",Hidden).Invoke(input,new object[]{false,false,false,0f,0f,0f,0f,.025d,true,true,true,true,true,.35d,true,true,true,true,true});True((bool)r.GetType().GetProperty("AllowSword",Hidden).GetValue(r));
+        throwReleased=false;throwHeld=true;r=input.GetType().GetMethod("Step",Hidden).Invoke(input,new object[]{false,false,true,0f,0f,0f,0f,.025d,true,true,true,true,true,.35d,true,true,true,true,true});True((bool)r.GetType().GetProperty("AllowSword",Hidden).GetValue(r));
+        input.GetType().GetMethod("Cancel",Hidden).Invoke(input,null);input.GetType().GetMethod("Step",Hidden).Invoke(input,new object[]{false,false,false,0f,0f,0f,0f,.025d,true,true,true,true,true,.35d,true,true,true,true,true});
+        r=input.GetType().GetMethod("Step",Hidden).Invoke(input,new object[]{true,false,false,1f,0f,0f,0f,.025d,true,true,true,true,true,.35d,true,true,true,true,true});True(r.GetType().GetProperty("Intent",Hidden).GetValue(r).ToString()=="FaceLaser");
         input.GetType().GetMethod("SetCasting",Hidden).Invoke(input,new object[]{true});
         FieldInfo laserStates=typeof(TheRadiance.Plugin).GetField("faceLaserStates",Hidden);laserStates.SetValue(plugin,Activator.CreateInstance(laserStates.FieldType));
         object laserState=Activator.CreateInstance(Plugin.GetType("TheRadiance.FaceLaserState",true));laserStates.FieldType.GetMethod("Add",Hidden).Invoke(laserStates.GetValue(plugin),new[]{f.Owner.abstractCreature,laserState});
@@ -377,7 +401,7 @@ var cases = new (string, Action)[] {
         SetConfig(plugin,"maxSpikeAnchors",24);SetConfig(plugin,"spikeSpacing",40f);SetConfig(plugin,"spikeHeight",100f);SetConfig(plugin,"spikeActiveTicks",8);SetConfig(plugin,"rainLanes",20);
         Type faithType=Plugin.GetType("TheRadiance.FaithState",true);object faith=Activator.CreateInstance(faithType,Hidden,null,new object[]{10d,0d},null);
         object inputState=FormatterServices.GetUninitializedObject(Plugin.GetType("TheRadiance.SkillInputState",true));
-        object intent=inputState.GetType().GetMethod("Step",Hidden).Invoke(inputState,new object[]{false,true,false,0f,1f,0f,0f,.025d,true,true,true,true,true,.35d,true});
+        object intent=inputState.GetType().GetMethod("Step",Hidden).Invoke(inputState,new object[]{false,true,false,0f,1f,0f,0f,.025d,true,true,true,true,true,.35d,true,true,true,true,true});
         object state=typeof(TheRadiance.Plugin).GetMethod("SkillStateFor",Hidden).Invoke(plugin,new object[]{f.Owner});
         typeof(TheRadiance.Plugin).GetMethod("BeginSkill",Hidden).Invoke(plugin,new object[]{f.Owner,faith,state,intent});
         Near(10,(double)faithType.GetProperty("Remaining",Hidden).GetValue(faith));True(state.GetType().GetField("Cast",Hidden).GetValue(state).ToString()=="GroundSpikes");
@@ -387,6 +411,41 @@ var cases = new (string, Action)[] {
         Near(2,(double)faithType.GetProperty("Remaining",Hidden).GetValue(faith));Equal(1,target.AcceptedHits);True(target.InfectionAtHit);Near(10,target.LastDamage);
         Near(2,(double)state.GetType().GetField("SpikesCooldown",Hidden).GetValue(state));
         RangeCreature.InfectionProbe=null;
+    }
+
+    private static void PluginSkillPrecheckNative()
+    {
+        var f=new Fixture();ClearTiles(f.Room);Set(f.Owner,"stun",0);Set(f.Owner,"grabbedBy",Activator.CreateInstance(typeof(Player).GetField("grabbedBy",Hidden).FieldType));
+        var target=(RangeCreature)Creature(f.Room,180,100);f.Room.abstractRoom.creatures.Add(target.abstractCreature);
+        var plugin=(TheRadiance.Plugin)Bare<TheRadiance.Plugin>();
+        SetConfig(plugin,"orbCost",6d);SetConfig(plugin,"orbCooldown",1.5d);SetConfig(plugin,"orbDamage",10f);SetConfig(plugin,"orbRadius",100f);SetConfig(plugin,"orbSpeed",12f);SetConfig(plugin,"orbLifetime",4d);
+        typeof(TheRadiance.Plugin).GetField("plague",Hidden).SetValue(plugin,f.Plague);
+        var objectList=(IList)Activator.CreateInstance(typeof(List<UpdatableAndDeletable>));typeof(TheRadiance.Plugin).GetField("skillObjects",Hidden).SetValue(plugin,objectList);
+        Type faithType=Plugin.GetType("TheRadiance.FaithState",true),stateType=Plugin.GetType("TheRadiance.SkillPlayerState",true),inputType=Plugin.GetType("TheRadiance.SkillInputState",true);
+        object faith=Activator.CreateInstance(faithType,Hidden,null,new object[]{10d,0d},null),state=Activator.CreateInstance(stateType,true),laser=Activator.CreateInstance(Plugin.GetType("TheRadiance.FaceLaserState",true),true);
+        Type intentType=Plugin.GetType("TheRadiance.SkillIntent",true);object orbIntent=Enum.Parse(intentType,"Orb");
+        MethodInfo canBegin=typeof(TheRadiance.Plugin).GetMethod("CanBeginSkillAtPress",Hidden);
+        Set(state,"OrbCooldown",.2d);True(!(bool)canBegin.Invoke(plugin,new object[]{orbIntent,f.Owner,faith,state,laser,true}),"cooldown-active Orb unexpectedly passed the actual Plugin precheck");
+        Set(state,"OrbCooldown",0d);object poorFaith=Activator.CreateInstance(faithType,Hidden,null,new object[]{1d,0d},null);
+        True(!(bool)canBegin.Invoke(plugin,new object[]{orbIntent,f.Owner,poorFaith,state,laser,true}),"low-faith Orb unexpectedly passed the actual Plugin precheck");
+        poorFaith.GetType().GetMethod("Recover",Hidden).Invoke(poorFaith,new object[]{9d});True((bool)canBegin.Invoke(plugin,new object[]{orbIntent,f.Owner,poorFaith,state,laser,true}),"recovered faith should make a fresh Orb press available");
+        object input=Activator.CreateInstance(inputType,true);
+        object Step(bool l,bool throwHeld,double dt,bool available) => inputType.GetMethod("Step",Hidden).Invoke(input,new object[]{l,false,throwHeld,0f,0f,0f,0f,dt,true,true,true,true,true,.35d,true,true,available,true,true});
+        string IntentOf(object result)=>result.GetType().GetProperty("Intent",Hidden).GetValue(result).ToString();
+        Set(state,"OrbCooldown",.2d);False((bool)canBegin.Invoke(plugin,new object[]{orbIntent,f.Owner,faith,state,laser,true}));Step(true,false,.025,false);
+        Set(state,"OrbCooldown",0d);True((bool)canBegin.Invoke(plugin,new object[]{orbIntent,f.Owner,faith,state,laser,true}));True(IntentOf(Step(true,false,.5,true))=="None");
+        Step(false,false,.025,true);Step(true,false,.025,true);True(IntentOf(Step(true,false,.35,true))=="Orb");
+        object poorInput=Activator.CreateInstance(inputType,true);object PoorStep(bool l,double dt,bool available)=>inputType.GetMethod("Step",Hidden).Invoke(poorInput,new object[]{l,false,false,0f,0f,0f,0f,dt,true,true,true,true,true,.35d,true,true,available,true,true});
+        object unspentFaith=Activator.CreateInstance(faithType,Hidden,null,new object[]{1d,0d},null);
+        True(!(bool)canBegin.Invoke(plugin,new object[]{orbIntent,f.Owner,unspentFaith,state,laser,true}));PoorStep(true,.025,false);
+        unspentFaith.GetType().GetMethod("Recover",Hidden).Invoke(unspentFaith,new object[]{9d});True((bool)canBegin.Invoke(plugin,new object[]{orbIntent,f.Owner,unspentFaith,state,laser,true}));
+        True(IntentOf(PoorStep(true,.5,true))=="None","fund recovery while L was held retried the failed Orb gesture");
+        PoorStep(false,.025,true);PoorStep(true,.025,true);True(IntentOf(PoorStep(true,.35,true))=="Orb");
+        var skillState=Activator.CreateInstance(stateType,true);MethodInfo begin=typeof(TheRadiance.Plugin).GetMethod("BeginSkill",Hidden),resolve=typeof(TheRadiance.Plugin).GetMethod("ResolveSkill",Hidden);
+        object orbResult=Activator.CreateInstance(inputType.Assembly.GetType("TheRadiance.SkillInputResult",true),Hidden,null,new object[]{orbIntent,0f,0f,false,true,true},null);
+        begin.Invoke(plugin,new object[]{f.Owner,poorFaith,skillState,orbResult});resolve.Invoke(plugin,new object[]{f.Owner,poorFaith,skillState});
+        Near(4,(double)faithType.GetProperty("Remaining",Hidden).GetValue(poorFaith));Near(1.5,(double)stateType.GetMethod("Cooldown",Hidden).Invoke(skillState,new object[]{orbIntent}));
+        True(objectList.Count==1&&objectList[0].GetType().Name=="HomingOrb","Orb cast did not create exactly one native projectile");
     }
 
     private static void OrbBurstVisualNative()
@@ -437,7 +496,7 @@ var cases = new (string, Action)[] {
                     using(var brush=new SolidBrush(c))
                     {
                         if(sprite is TriangleMesh mesh){foreach(var tri in mesh.triangles){PointF[] pts={new PointF(ox+padX+mesh.vertices[tri.a].x*scale,oy+34+padY+(600-mesh.vertices[tri.a].y)*scale),new PointF(ox+padX+mesh.vertices[tri.b].x*scale,oy+34+padY+(600-mesh.vertices[tri.b].y)*scale),new PointF(ox+padX+mesh.vertices[tri.c].x*scale,oy+34+padY+(600-mesh.vertices[tri.c].y)*scale)};g.FillPolygon(brush,pts);}}
-                    else{float width=sprite.width*sprite.scaleX,height=sprite.height*sprite.scaleY;var state=g.Save();g.TranslateTransform(ox+padX+sprite.x*scale,oy+34+padY+(600-sprite.y)*scale);g.RotateTransform(-sprite.rotation);g.FillRectangle(brush,-width*scale/2,-height*scale/2,width*scale,height*scale);g.Restore(state);}
+                        else{float width=sprite.width,height=sprite.height;var state=g.Save();g.TranslateTransform(ox+padX+sprite.x*scale,oy+34+padY+(600-sprite.y)*scale);g.RotateTransform(-sprite.rotation);g.FillRectangle(brush,-width*scale/2,-height*scale/2,width*scale,height*scale);g.Restore(state);}
                     }
                 }
             }
@@ -451,7 +510,7 @@ var cases = new (string, Action)[] {
     private static void PreviewLine(FSprite sprite,string file)
     {
         Directory.CreateDirectory("artifacts/five-skills");using(var bmp=new Bitmap(720,620))using(var g=System.Drawing.Graphics.FromImage(bmp))
-        {float width=sprite.width*sprite.scaleX,height=sprite.height*sprite.scaleY;g.Clear(System.Drawing.Color.FromArgb(20,26,38));g.SmoothingMode=SmoothingMode.AntiAlias;g.TranslateTransform(sprite.x,620-sprite.y);g.RotateTransform(-sprite.rotation);using(var brush=new SolidBrush(System.Drawing.Color.FromArgb((int)(sprite.alpha*255),255,248,210)))g.FillRectangle(brush,-width/2,-height/2,width,height);bmp.Save(Path.Combine("artifacts/five-skills",file));}
+        {float width=sprite.width,height=sprite.height;g.Clear(System.Drawing.Color.FromArgb(20,26,38));g.SmoothingMode=SmoothingMode.AntiAlias;g.TranslateTransform(sprite.x,620-sprite.y);g.RotateTransform(-sprite.rotation);using(var brush=new SolidBrush(System.Drawing.Color.FromArgb((int)(sprite.alpha*255),255,248,210)))g.FillRectangle(brush,-width/2,-height/2,width,height);bmp.Save(Path.Combine("artifacts/five-skills",file));}
     }
     private static void ClearTiles(Room room) { for(int x=0;x<30;x++)for(int y=0;y<30;y++)room.Tiles[x,y].Terrain=Room.Tile.TerrainType.Air; }
     private static void SetHostile(Creature creature,Player owner) => creature.Template.relationships[owner.Template.type.Index]=new CreatureTemplate.Relationship(CreatureTemplate.Relationship.Type.Attacks,1f);
@@ -560,7 +619,7 @@ var cases = new (string, Action)[] {
     {
         System.Runtime.CompilerServices.RuntimeHelpers.RunClassConstructor(typeof(Creature.DamageType).TypeHandle);
         Futile.atlasManager=new FAtlasManager();
-        var element=new FAtlasElement{name="Futile_White",sourceSize=new Vector2(1,1),sourcePixelSize=new Vector2(1,1),sourceRect=new Rect(0,0,1,1),uvRect=new Rect(0,0,1,1)};
+        var element=new FAtlasElement{name="Futile_White",sourceSize=new Vector2(16,16),sourcePixelSize=new Vector2(16,16),sourceRect=new Rect(0,0,16,16),uvRect=new Rect(0,0,1,1)};
         Set(Futile.atlasManager,"_allElementsByName",new Dictionary<string,FAtlasElement>{{"Futile_White",element}});
     }
     private sealed class Fixture
@@ -616,6 +675,19 @@ var cases = new (string, Action)[] {
         return room;
     }
     private static Creature Creature(Room room,float x,float y) => Make<RangeCreature>(room,x,y);
+    private static NativeLaserCreature NativeCreature(Room room,float x,float y)
+    {
+        var creature=Make<NativeLaserCreature>(room,x,y);
+        creature.abstractCreature.state=new StatelessCreatureState(creature.abstractCreature);
+        return creature;
+    }
+    private static void SetResistance(NativeLaserCreature creature,float baseResistance,float bluntResistance,float deathLimit)
+    {
+        creature.Template.baseDamageResistance=baseResistance;
+        creature.Template.baseStunResistance=300f;
+        creature.Template.instantDeathDamageLimit=deathLimit;
+        creature.Template.damageRestistances[global::Creature.DamageType.Blunt.Index,0]=bluntResistance;
+    }
     private static T Make<T>(Room room,float x,float y) where T:Creature
     {
         var creature=Bare<T>(); var abs=Bare<AbstractCreature>(); abs.realizedCreature=creature; abs.creatureTemplate=Bare<CreatureTemplate>();
@@ -647,6 +719,14 @@ var cases = new (string, Action)[] {
         internal int AcceptedHits; internal float LastDamage,LastStun,HealthBefore; internal Vector2? LastMomentum; internal global::Creature.DamageType LastType; internal bool InfectionAtHit; internal static Func<RangeCreature,bool> InfectionProbe;
         public override void Die(){base.dead=true;}
         public override void Violence(BodyChunk source,Vector2? momentum,BodyChunk hitChunk,PhysicalObject.Appendage.Pos appendage,DamageType type,float damage,float stun){AcceptedHits++;LastDamage=damage;LastStun=stun;LastMomentum=momentum;LastType=type;InfectionAtHit=InfectionProbe?.Invoke(this)??false;var health=abstractCreature.state as HealthState;HealthBefore=health?.health??0;if(health!=null)health.health-=damage;}
+    }
+    private sealed class StatelessCreatureState:CreatureState { internal StatelessCreatureState(AbstractCreature creature):base(creature){} }
+    private sealed class NativeLaserCreature:Creature
+    {
+        private NativeLaserCreature():base(null,null){}
+        internal static Func<NativeLaserCreature,bool> BeforeDieProbe;
+        internal int DeathCalls; internal bool InfectedBeforeDeath;
+        public override void Die(){DeathCalls++;InfectedBeforeDeath=BeforeDieProbe?.Invoke(this)??false;base.dead=true;State.Die();}
     }
 }
 

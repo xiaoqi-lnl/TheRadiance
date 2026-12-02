@@ -26,6 +26,7 @@ internal static class FaceLaserPluginTests
         try {
             RunCase(20d, expectFire: true);
             RunCase(3d, expectFire: false);
+            FundsCanRunOutBeforeLaserFire();
             DirectionlessLStartsOrbAndSuppressesThrow();
             ThrowPressedDuringCastRequiresASecondRelease();
             PauseAndStunUseActualPluginLifecycle();
@@ -57,6 +58,20 @@ internal static class FaceLaserPluginTests
         } finally { reader.SetValue(null,old); }
     }
 
+    private static void FundsCanRunOutBeforeLaserFire()
+    {
+        var f=new Fixture(20);var input=Plugin.Assembly.GetType("TheRadiance.FaceLaserInput",true);var reader=input.GetField("Reader",All);var old=(Func<KeyCode,bool>)reader.GetValue(null);bool l=true;
+        reader.SetValue(null,new Func<KeyCode,bool>(key=>key==KeyCode.L&&l));
+        try
+        {
+            f.Update(false,1);Check(f.LaserPhase=="Telegraph","valid laser did not begin warning");
+            Check(f.SpendFaith(17d),"test could not lower faith below the fire cost");l=false;
+            for(int i=0;i<8;i++)f.Update(false,1);
+            Check(f.LaserPhase=="Ready","laser fired after its balance fell below cost during warning");Near(3d,f.Faith);
+        }
+        finally { reader.SetValue(null,old); }
+    }
+
     private static void RunCase(double initialFaith, bool expectFire)
     {
         var f = new Fixture(initialFaith);
@@ -74,7 +89,7 @@ internal static class FaceLaserPluginTests
         try
         {
             f.Update(throwHeld: true, directionX: 1);
-            Check(f.LaserPhase == "Telegraph", "real PlayerUpdate did not create a directional telegraph");
+            Check(f.LaserPhase == (expectFire ? "Telegraph" : "Ready"), "PlayerUpdate did not apply start-time laser availability");
             Check(f.SwordFeedback != "NoTarget", "same-frame throw escaped the laser priority branch");
             laserDown = false; // Physical L release does not cancel the shot.
             for (int i = 0; i < 8; i++) f.Update(throwHeld: true, directionX: 1);
@@ -86,8 +101,19 @@ internal static class FaceLaserPluginTests
             }
             else
             {
-                Check(f.LaserPhase == "Ready", "low-faith laser should end without entering flash");
+                Check(f.LaserPhase == "Ready", "low-faith laser should be rejected before warning");
                 Near(initialFaith, f.Faith);
+                f.RecoverFaith(2d);
+                f.Update(throwHeld: true, directionX: 1);
+                Check(f.LaserPhase == "Ready", "fund recovery while the rejected L hold remained down retried the gesture");
+                Near(initialFaith+2d, f.Faith);
+                laserDown = true;
+                f.Update(throwHeld: true, directionX: 1);
+                Check(f.LaserPhase == "Telegraph", "fresh L press after recovery did not start a warning");
+                laserDown = false;
+                for (int i = 0; i < 8; i++) f.Update(throwHeld: true, directionX: 1);
+                Check(f.LaserPhase == "Flash", "re-pressed valid laser did not fire");
+                Near(initialFaith+2d-4d, f.Faith);
             }
             // Run through cooldown while holding the remapped throw. The real sword
             // input must remain suppressed until an actual throw release is observed.
@@ -283,6 +309,8 @@ internal static class FaceLaserPluginTests
             Set(plugin, "faceLaserFlash", config.Bind("FaceLaser", "FlashSeconds", 0.15d));
             Set(plugin, "groundSkillsKey", config.Bind("GroundSkills", "Key", KeyCode.I));
             Set(plugin, "orbHoldSeconds", config.Bind("HomingOrb", "HoldSeconds", 0.35d));
+            Set(plugin, "orbCost", config.Bind("HomingOrb", "FaithCost", 6d));
+            Set(plugin, "orbCooldown", config.Bind("HomingOrb", "CooldownSeconds", 1.5d));
             Set(plugin, "skillObjects", Activator.CreateInstance(Plugin.GetField("skillObjects", All).FieldType));
             Set(plugin, "plague", Activator.CreateInstance(Plugin.Assembly.GetType("TheRadiance.PlagueSystem", true), All, null,
                 new object[] { new Func<Player, bool>(_ => true), new Func<Player, double, double>((_, n) => n), 0.25f, 1d, 5d, 120f, null }, null));
@@ -343,6 +371,7 @@ internal static class FaceLaserPluginTests
         {
             Plugin.GetMethod("RecoverFaith",All).Invoke(plugin,new object[]{player,amount});
         }
+        internal bool SpendFaith(double amount) => (bool)faith.GetType().GetMethod("TrySpend",All).Invoke(faith,new object[]{amount});
         internal void SetStunned(bool value) => Set(player,"stun",value?10:0);
         internal void ChangeRoom()
         {

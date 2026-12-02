@@ -316,12 +316,21 @@ public sealed class Plugin : BaseUnityPlugin
         bool physicalL=SkillKeyDown(self,faceLaserKey.Value), physicalI=SkillKeyDown(self,groundSkillsKey.Value);
         bool physicalThrow=PhysicalThrowOverride?.Invoke(self) ?? (controls != null ? controls.GetButton(4) : self.input[0].thrw);
         bool throwReleaseObserved=FaceLaserInput.IsThrowReleased(self);
+        // Reject unavailable gestures on their initial physical press. The input
+        // arbiter consumes that press; it never waits for a cooldown/resource to
+        // recover while the key remains held. Spawn paths recheck these conditions.
+        bool newL=skills.Input.IsNewLPress(physicalL)&&!lConflict,newI=skills.Input.IsNewIPress(physicalI)&&!iConflict;
+        bool directional=self.input[0].x!=0||self.input[0].y!=0||self.input[0].analogueDir.sqrMagnitude>=.01f;
+        bool laserAvailable=!newL||!directional||CanBeginSkillAtPress(SkillIntent.FaceLaser,self,faith,skills,laserState,canAttack);
+        bool orbAvailable=!newL||directional||CanBeginSkillAtPress(SkillIntent.Orb,self,faith,skills,laserState,canAttack);
+        bool spikesAvailable=!newI||self.input[0].y<=0||CanBeginSkillAtPress(SkillIntent.GroundSpikes,self,faith,skills,laserState,canAttack);
+        bool rainAvailable=!newI||self.input[0].y>=0||CanBeginSkillAtPress(SkillIntent.SwordRain,self,faith,skills,laserState,canAttack);
         skills.Input.SetCasting(castBusy || skills.Cast!=SkillIntent.None || laserState.IsActive);
         SkillInputResult input=simulationFrozen
             ? new SkillInputResult(SkillIntent.None,0,0,false,true,skills.Input.Gesture!=SkillGesture.None)
             : skills.Input.Step(physicalL,physicalI,physicalThrow,self.input[0].x,self.input[0].y,
                 self.input[0].analogueDir.x,self.input[0].analogueDir.y,SimulationStep,attackActive,!lConflict,!iConflict,
-                canAttack,canAttack,orbHoldSeconds.Value,throwReleaseObserved);
+                canAttack,canAttack,orbHoldSeconds.Value,throwReleaseObserved,laserAvailable,orbAvailable,spikesAvailable,rainAvailable);
         if(simulationFrozen)skills.Input.ObserveFrozen(physicalL,physicalI,physicalThrow,throwReleaseObserved);
         FaceLaserAction laserAction=FaceLaserAction.None;
         if (input.Intent == SkillIntent.FaceLaser)
@@ -375,6 +384,27 @@ public sealed class Plugin : BaseUnityPlugin
     }
 
     private static bool SkillKeyDown(Player player,KeyCode key)=>PhysicalSkillKeyOverride?.Invoke(player,key) ?? FaceLaserInput.IsDown(key);
+    private bool CanBeginSkillAtPress(SkillIntent intent,Player player,FaithState faith,SkillPlayerState skills,FaceLaserState laser,bool canAct)
+    {
+        if(!canAct||player?.room==null||faith.Remaining<=0)return false;
+        double cost;double cooldown;
+        switch(intent)
+        {
+            case SkillIntent.FaceLaser: cost=faceLaserCost.Value;cooldown=0;break;
+            case SkillIntent.Orb: cost=orbCost.Value;cooldown=skills.Cooldown(intent);break;
+            case SkillIntent.GroundSpikes: cost=spikesCost.Value;cooldown=skills.Cooldown(intent);break;
+            case SkillIntent.SwordRain: cost=rainCost.Value;cooldown=skills.Cooldown(intent);break;
+            default:return false;
+        }
+        if(faith.Remaining+1e-9<cost||cooldown>0)return false;
+        switch(intent)
+        {
+            case SkillIntent.FaceLaser:return laser.Phase==FaceLaserPhase.Ready;
+            case SkillIntent.Orb:return NearestSkillTarget(player,player.mainBodyChunk.pos)!=null;
+            case SkillIntent.GroundSpikes:return GroundSpikesEffect.HasAnchors(player.room,maxSpikeAnchors.Value,spikeSpacing.Value);
+            default:return true;
+        }
+    }
     private SkillPlayerState SkillStateFor(Player player)
     {if(!skillStates.TryGetValue(player.abstractCreature,out SkillPlayerState state))skillStates[player.abstractCreature]=state=new SkillPlayerState();return state;}
 
@@ -405,7 +435,7 @@ public sealed class Plugin : BaseUnityPlugin
         if(intent==SkillIntent.Orb && orbTarget==null){skills.ClearCast();return;}
         if(intent==SkillIntent.GroundSpikes && !GroundSpikesEffect.HasAnchors(player.room,maxSpikeAnchors.Value,spikeSpacing.Value)){skills.ClearCast();return;}
         double cost=intent switch{SkillIntent.Orb=>orbCost.Value,SkillIntent.GroundSpikes=>spikesCost.Value,SkillIntent.SwordRain=>rainCost.Value,_=>double.MaxValue};
-        if(faith.Remaining+1e-9<cost){skills.ClearCast();return;}
+        if(skills.Cooldown(intent)>0 || faith.Remaining<=0 || faith.Remaining+1e-9<cost){skills.ClearCast();return;}
         UpdatableAndDeletable effect;
         switch(intent)
         {
