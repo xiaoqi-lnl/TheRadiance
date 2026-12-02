@@ -40,26 +40,23 @@ internal sealed class FlyingSword : CosmeticSprite, SharedPhysics.IProjectileTra
             creature is Player || creature.dead || !creature.canBeHitByWeapons) return false;
         if (owner.abstractPhysicalObject.rippleLayer != creature.abstractPhysicalObject.rippleLayer &&
             !owner.abstractPhysicalObject.rippleBothSides && !creature.abstractPhysicalObject.rippleBothSides) return false;
+        if (IsCompanion(creature, owner.abstractCreature)) return false;
         bool? infectionPolicy = TargetOverride?.Invoke(creature, owner);
-        return infectionPolicy ?? IsHostileTo(creature, owner.abstractCreature);
+        return infectionPolicy ?? IsAttackable(creature, owner.abstractCreature);
     }
 
-    internal static bool IsHostileTo(Creature creature, AbstractCreature owner)
+    internal static bool IsCompanion(Creature creature, AbstractCreature owner)
     {
         ArtificialIntelligence ai = creature.abstractCreature.abstractAI?.RealAI;
         SocialMemory.Relationship friendship = creature.abstractCreature.state.socialMemory?.GetRelationship(owner.ID);
         if (SwordMath.IsCompanion(ai?.friendTracker?.friend?.abstractCreature == owner, friendship?.like ?? 0f, friendship?.tempLike ?? 0f))
             return false;
-        CreatureTemplate.Relationship relationship = ai?.tracker != null
-            ? ai.DynamicRelationship(owner)
-            : creature.Template.CreatureRelationship(owner.creatureTemplate);
-        var type = relationship.type;
-        bool hostile = relationship.intensity > 0f && (type == CreatureTemplate.Relationship.Type.Eats ||
-            type == CreatureTemplate.Relationship.Type.Attacks ||
-            type == CreatureTemplate.Relationship.Type.Antagonizes ||
-            type == CreatureTemplate.Relationship.Type.AgressiveRival);
-        return SwordMath.CanTarget(creature is Player, creature.dead, hostile);
+        return SwordMath.IsCompanion(ai?.friendTracker?.friend?.abstractCreature == owner,
+            friendship?.like ?? 0f, friendship?.tempLike ?? 0f);
     }
+
+    internal static bool IsAttackable(Creature creature, AbstractCreature owner) =>
+        SwordMath.CanTarget(creature is Player, creature.dead, IsCompanion(creature, owner));
 
     internal static Creature FindTarget(Room room, Player owner, Vector2 origin)
     {

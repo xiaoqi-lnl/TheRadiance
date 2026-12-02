@@ -14,7 +14,7 @@ internal sealed class PlagueSystem
         internal AbstractCreature Creature, Owner;
         internal RainWorldGame Game;
         internal readonly PlagueState State = new();
-        internal bool OriginallyHostile;
+        internal bool OriginallyAttackable;
         internal PlagueEyes Eyes;
         internal CreatureTemplate OriginalTemplate, InfectionTemplate;
         internal Leech.LeechSchool LeechSchool;
@@ -128,7 +128,7 @@ internal sealed class PlagueSystem
             creature.bodyChunks == null || creature.bodyChunks.Length == 0 || hosts.ContainsKey(creature.abstractCreature)) return false;
         var host = new Host {
             Creature = creature.abstractCreature, Owner = owner, Game = creature.room.game,
-            OriginallyHostile = FlyingSword.IsHostileTo(creature, owner),
+            OriginallyAttackable = FlyingSword.IsAttackable(creature, owner),
             OriginalTemplate = creature.Template,
             InfectionTemplate = PlagueNativePolicy.CloneTemplate(creature.Template)
         };
@@ -150,7 +150,7 @@ internal sealed class PlagueSystem
 
     private bool? SwordTarget(Creature creature, Player owner) =>
         hosts.TryGetValue(creature.abstractCreature, out Host host) && host.Owner == owner.abstractCreature
-            ? host.OriginallyHostile : (bool?)null;
+            ? host.OriginallyAttackable : (bool?)null;
 
     private static Creature DamageAttacker(BodyChunk source) =>
         source?.owner is Weapon weapon ? weapon.thrownBy : source?.owner as Creature;
