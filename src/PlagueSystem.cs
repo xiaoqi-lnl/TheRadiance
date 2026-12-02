@@ -43,6 +43,9 @@ internal sealed class PlagueSystem
     private readonly Action<string> log;
     private readonly float damagePerSecond, burstRadius;
     private readonly double pulseFaith, deathFaith;
+    private PlagueRingArt ringArt;
+
+    internal void ConfigureRingArt(PlagueRingArt art) => ringArt = art;
 
     internal PlagueSystem(Func<Player, bool> isRadiance, Func<Player, double, double> recover,
         float damagePerSecond, double pulseFaith, double deathFaith, float burstRadius, Action<string> log)
@@ -251,7 +254,7 @@ internal sealed class PlagueSystem
             ring = null;
         }
         if (!meditating || player.dead || player.room == null || ring != null) return;
-        ring = new PlagueRing(player, MeditationRadius);
+        ring = new PlagueRing(player, MeditationRadius, ringArt);
         TrackRing(ring, player.room);
         auraRings.Add(player, ring);
     }
@@ -514,7 +517,7 @@ internal sealed class PlagueSystem
         GiveFaith(host, deathFaith, death.Room, death.Pos, 7);
         if (death.Room != null)
         {
-            TrackRing(new PlagueBurst(death.Pos, burstRadius), death.Room);
+            TrackRing(new PlagueBurst(death.Pos, burstRadius, ringArt), death.Room);
             for (int i = 0; i < 14; i++)
                 death.Room.AddObject(new Spark(death.Pos, Custom.RNV() * UnityEngine.Random.Range(2f, 8f), PlagueEyes.Orange, null, 12, 30));
             foreach (AbstractCreature abs in new List<AbstractCreature>(death.Room.abstractRoom.creatures))

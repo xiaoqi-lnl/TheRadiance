@@ -89,6 +89,8 @@ DMS仍可调整骨架的长度/宽度；羽片跟随当前骨架，但PNG显示�
 - `BurstRadius = 120`：死亡孢子范围，单位像素。
 冥想感染/震退半径固定85，与当前光晕一致；脉冲周期0.5模拟秒。
 
+可选 `[PlagueVisuals]`：`AuraImage` 和 `DeathImage` 分别指定方形透明 PNG，相对于模组目录；空值、缺失或无效图片会保留精确半径的细环。默认路径为 `illustrations/radiance_aura.png` 与 `illustrations/radiance_death_ring.png`。`RotationDegreesPerSecond = 15` 控制顺时针旋转速度；0关闭，负值反转，暂停冻结旋转。图片颜色与透明度原样保留，中心保持透明；重新加载图片需重启游戏。
+
 修改后重启游戏。只为快速验证归零死亡时，可临时用 `InitialFaith = 5`、`DecayPerSecond = 1`：避难所门完全打开后约 5 个模拟秒死亡；验证后改回默认值。
 
 ## 编译与部署
@@ -105,13 +107,13 @@ DMS仍可调整骨架的长度/宽度；羽片跟随当前骨架，但PNG显示�
 
 构建默认引用 `D:\SteamLibrary\steamapps\common\Rain World` 的程序集；改装位置时可向 MSBuild 传 `-p:RainWorldDir=...`。
 
-产物为 `artifacts/TheRadiance-0.5.1.zip`，只包含本插件与角色定义/项目素材，不含游戏或第三方 DLL。`-PluginOnly` 仅更新 DLL 与版本元数据；原 `-Deploy` 保留全量同步用途。两者均不修改启用列表或存档；退回时关闭游戏并在 Remix 禁用本 MOD 即可，其他角色不需要修改。
+产物为 `artifacts/TheRadiance-0.5.2.zip`，只包含本插件与角色定义/项目素材，不含游戏或第三方 DLL。`-PluginOnly` 仅更新 DLL 与版本元数据；原 `-Deploy` 保留全量同步用途。两者均不修改启用列表或存档；退回时关闭游戏并在 Remix 禁用本 MOD 即可，其他角色不需要修改。
 
 ## 发给朋友
 
 代码仓库不公开用户皮肤或尾羽图片。王冠/光翼的 `mod/dressmyslugcat/radiance/` 与尾羽 `mod/illustrations/radiance_feather.png` 仅在作者本地保存，并由 `.gitignore` 排除；请勿提交素材或把带素材的ZIP上传GitHub。没有这些图片时，核心玩法仍可构建，尾羽保留原版/DMS显示。
 
-作者在本地补齐上述私有素材后运行 `./package-friends.ps1`，会先测试/构建，再生成 `artifacts/TheRadiance-0.5.1-Friends.zip`。脚本会明确拒绝缺失素材，不生成冒充完整外观的朋友包。把这个ZIP私下发给朋友；朋友不需要源码、.NET SDK或你的个人配置/存档。
+作者在本地补齐上述私有素材后运行 `./package-friends.ps1`，会先测试/构建，再生成 `artifacts/TheRadiance-0.5.2-Friends.zip`。脚本会明确拒绝缺失素材，不生成冒充完整外观的朋友包。把这个ZIP私下发给朋友；朋友不需要源码、.NET SDK或你的个人配置/存档。
 
 包内含一个可直接放进游戏 `RainWorld_Data/StreamingAssets/mods` 的 `the-radiance` 文件夹，以及中文安装说明。尾羽PNG和 `dressmyslugcat/radiance` 的完整王冠/光翼皮肤一并包含，保留皮肤原署名ssln。
 

@@ -11,6 +11,7 @@
     <Reference Include="BepInEx"><HintPath>$(RainWorldDir)\BepInEx\core\BepInEx.dll</HintPath></Reference>
     <Reference Include="HOOKS-Assembly-CSharp"><HintPath>$(RainWorldDir)\BepInEx\plugins\HOOKS-Assembly-CSharp.dll</HintPath></Reference>
     <Reference Include="UnityEngine.CoreModule"><HintPath>$(RainWorldDir)\RainWorld_Data\Managed\UnityEngine.CoreModule.dll</HintPath></Reference>
+    <Reference Include="UnityEngine.ImageConversionModule"><HintPath>$(RainWorldDir)\RainWorld_Data\Managed\UnityEngine.ImageConversionModule.dll</HintPath></Reference>
     <Reference Include="System.Drawing" />
   </ItemGroup>
 </Project>

@@ -12,6 +12,11 @@ internal static class Program
     private static int Main(string[] args)
     {
         var cases = new (string Name, Action Test)[] {
+            ("Beam attachment cancels flight before native physics", FlightBeamTests.CancelBeforeNativeUpdate),
+            ("Beam body and animation states count as flight support", FlightBeamTests.SupportStates),
+            ("Beam departure jump requires a fresh airborne press for flight", FlightBeamTests.JumpOffNeedsNewPress),
+            ("Beam grab cancels flight and cannot immediately reopen it", FlightBeamTests.GrabCancelsFlight),
+            ("Beam tile brushing without attachment preserves flight", FlightBeamTests.BrushingDoesNotCancel),
             ("Curved feather mesh preserves artwork geometry", FeatherGraphicsTests.Run),
 #if HAS_DMS
             ("DMS default registration preserves choices through the real DMS merge", DmsDefaultSkinBindingTests.Run),
