@@ -36,4 +36,11 @@ try {
     $place = ($type.Methods | Where-Object Name -eq 'Place').Body.Instructions
     if (!($place | Where-Object { $_.Operand -and $_.Operand.ToString() -match 'FContainer::GetChildIndex' })) { throw 'Feathers must be placed behind both body sprites, not merely behind native tail.' }
     'PASS feather contract: PNG decode result checked and body-relative layering used'
+    $update = ($type.Methods | Where-Object Name -eq 'Update').Body.Instructions
+    if (!($update | Where-Object { $_.Operand -and $_.Operand.ToString() -match 'FeatherDynamics::Step' })) { throw 'Feather dynamics must advance during simulation update.' }
+    if ($draw | Where-Object { $_.Operand -and $_.Operand.ToString() -match 'FeatherDynamics::Step' }) { throw 'Drawing must not advance dynamics per camera.' }
+    $create = ($type.Methods | Where-Object Name -eq 'CreateMesh').Body.Instructions
+    if (!($create | Where-Object { $_.Operand -and $_.Operand.ToString() -match 'TriangleMesh::UVvertices' })) { throw 'Curved feathers must explicitly preserve PNG UVs.' }
+    if (!($draw | Where-Object { $_.Operand -and $_.Operand.ToString() -match '::RenderFeather' })) { throw 'Draw must use curved mesh rendering.' }
+    'PASS feather contract: simulation-only tip dynamics and textured curved mesh draw'
 } finally { $assembly.Dispose() }

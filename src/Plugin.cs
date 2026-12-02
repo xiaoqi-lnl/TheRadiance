@@ -9,7 +9,7 @@ using UnityEngine;
 
 namespace TheRadiance;
 
-[BepInPlugin(ModId, "The Radiance", "0.5.0")]
+[BepInPlugin(ModId, "The Radiance", "0.5.1")]
 [BepInDependency("slime-cubed.slugbase")]
 public sealed class Plugin : BaseUnityPlugin
 {
@@ -61,7 +61,7 @@ public sealed class Plugin : BaseUnityPlugin
         var plagueDeathFaith = Config.Bind("Plague", "FaithOnDeath", 5d,
             new ConfigDescription("Faith from each infected death, only once.", new AcceptableValueRange<double>(0, 100)));
         var plagueBurstRadius = Config.Bind("Plague", "BurstRadius", 120f,
-            new ConfigDescription("Death-spore infection radius in pixels, blocked by solid terrain.", new AcceptableValueRange<float>(20, 500)));
+            new ConfigDescription("Death-spore infection radius in pixels; infection passes through terrain within the same room and ripple layer.", new AcceptableValueRange<float>(20, 500)));
         plague = new PlagueSystem(IsRadiance, RecoverFaith, plagueDamage.Value, plagueFaith.Value,
             plagueDeathFaith.Value, plagueBurstRadius.Value, message => Logger.LogInfo(message));
         plague.Attach();

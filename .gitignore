@@ -2,3 +2,7 @@
 **/obj/
 artifacts/
 mod/newest/plugins/
+
+# Private user artwork: include only in local friends packages, never publish.
+mod/dressmyslugcat/radiance/
+mod/illustrations/radiance_feather.png
