@@ -9,6 +9,8 @@ internal static class FlightMath
     internal const float DefaultSteering = 0.22f;
     internal const float DefaultIdleDrag = 0.92f;
 
+    internal static bool HasGroundContact(int contactY) => contactY < 0;
+
     internal static void Apply(float effectiveGravity, float gravityScale, float inputX, float inputY,
         float maxSpeed, float steering, float idleDrag, ref float velocityX, ref float velocityY)
     {
