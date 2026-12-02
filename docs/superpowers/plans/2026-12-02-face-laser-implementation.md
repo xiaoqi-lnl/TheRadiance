@@ -21,3 +21,9 @@
 - Native Plugin fixture 捕获并校验限定在 `UpdateMeditationLight` 的宿主 SecurityException（Unity-only LightSource边界）；激光仲裁/计费/Death路径在异常前实际运行。该异常之后的 `plague.PlayerTick` 不在 fixture 覆盖范围。
 - 完整既有 `build.ps1` 最终日志与包路径记于 `artifacts/face-laser-build.log`；PNG 在 `artifacts/face-laser-native-preview.png`。未启动游戏、未部署，因此 Unity 实机手感与完整物种/HealthState抗性仍待后续实机验证。
 
+
+## Follow-up source alignment
+
+The original implementation baseline remains `856f2d4`. Before deployment, the already deployed closed-eye change from `29390e8` was deliberately carried forward in this candidate: only the paired `PlayerGraphics.DrawSprites` hook, its exact Native fixture, and its test registration. See `docs/progress.md` “0.6.0 pre-deployment source alignment” for installed baseline and final integration evidence.
+
+- Post-integration final build including the preserved meditation closed-eye fixture: Faith 114/114, Native 29/29, RangeNative 28/28, all established contracts passed, builds 0 warnings/errors. Final candidate evidence is `artifacts/face-laser-build.log`; the clean pre-integration build remains `artifacts/face-laser-build-pre-eyes-integration.log`.
