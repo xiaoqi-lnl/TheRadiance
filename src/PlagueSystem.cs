@@ -34,6 +34,7 @@ internal sealed class PlagueSystem
     private readonly Queue<Death> deaths = new();
     private readonly ConditionalWeakTable<AbstractCreature, AuraClock> auras = new();
     private readonly Dictionary<Player, PlagueRing> auraRings = new();
+    private readonly Dictionary<PlagueRing, RainWorldGame> rangeRings = new();
     private readonly ConditionalWeakTable<UnderwaterShock, object> infectedShocks = new();
     private bool infectedShockUpdate;
     private readonly List<Host> stepHosts = new();
@@ -97,8 +98,7 @@ internal sealed class PlagueSystem
         On.RelationshipTracker.SortCreatureIntoModule -= SortRelationship;
         FlyingSword.TargetOverride = null;
         FlyingSword.BeforeHit = null;
-        foreach (PlagueRing ring in auraRings.Values) ring.Destroy();
-        auraRings.Clear();
+        ClearRings(null);
         foreach (Host host in hosts.Values) RestoreHost(host);
         hosts.Clear();
         deaths.Clear();
@@ -247,12 +247,40 @@ internal sealed class PlagueSystem
         {
             ring.Destroy();
             auraRings.Remove(player);
+            rangeRings.Remove(ring);
             ring = null;
         }
         if (!meditating || player.dead || player.room == null || ring != null) return;
         ring = new PlagueRing(player, MeditationRadius);
-        player.room.AddObject(ring);
+        TrackRing(ring, player.room);
         auraRings.Add(player, ring);
+    }
+
+    private void TrackRing(PlagueRing ring, Room room)
+    {
+        room.AddObject(ring);
+        rangeRings.Add(ring, room.game);
+    }
+
+    private void ClearRings(RainWorldGame game)
+    {
+        // A native room removal clears ring.room; ownership must survive that removal.
+        foreach (Player player in new List<Player>(auraRings.Keys))
+            if (game == null || rangeRings[auraRings[player]] == game) auraRings.Remove(player);
+        foreach (PlagueRing ring in new List<PlagueRing>(rangeRings.Keys))
+            if (game == null || rangeRings[ring] == game)
+            {
+                ring.Destroy();
+                rangeRings.Remove(ring);
+            }
+    }
+
+    private void PruneRings()
+    {
+        foreach (Player player in new List<Player>(auraRings.Keys))
+            if (auraRings[player].slatedForDeletetion) auraRings.Remove(player);
+        foreach (PlagueRing ring in new List<PlagueRing>(rangeRings.Keys))
+            if (ring.slatedForDeletetion) rangeRings.Remove(ring);
     }
 
     private void EnsureLeechSchool(Host host, Leech leech)
@@ -385,6 +413,7 @@ internal sealed class PlagueSystem
     private void GameUpdate(On.RainWorldGame.orig_Update orig, RainWorldGame self)
     {
         orig(self);
+        PruneRings();
         if (!self.IsStorySession || SwordMath.IsSimulationPaused(self.pauseMenu != null, self.pauseUpdate, self.GamePaused)) return;
         stepHosts.Clear();
         foreach (Host host in hosts.Values) if (host.Game == self) stepHosts.Add(host);
@@ -485,7 +514,7 @@ internal sealed class PlagueSystem
         GiveFaith(host, deathFaith, death.Room, death.Pos, 7);
         if (death.Room != null)
         {
-            death.Room.AddObject(new PlagueBurst(death.Pos, burstRadius));
+            TrackRing(new PlagueBurst(death.Pos, burstRadius), death.Room);
             for (int i = 0; i < 14; i++)
                 death.Room.AddObject(new Spark(death.Pos, Custom.RNV() * UnityEngine.Random.Range(2f, 8f), PlagueEyes.Orange, null, 12, 30));
             foreach (AbstractCreature abs in new List<AbstractCreature>(death.Room.abstractRoom.creatures))
@@ -524,12 +553,7 @@ internal sealed class PlagueSystem
 
     private void Shutdown(On.RainWorldGame.orig_ShutDownProcess orig, RainWorldGame self)
     {
-        foreach (Player player in new List<Player>(auraRings.Keys))
-            if (auraRings[player].room?.game == self)
-            {
-                auraRings[player].Destroy();
-                auraRings.Remove(player);
-            }
+        ClearRings(self);
         foreach (Host host in new List<Host>(hosts.Values))
             if (host.Game == self) { RestoreHost(host); hosts.Remove(host.Creature); }
         int pending = deaths.Count;

@@ -8,7 +8,7 @@
 **Spec:** docs/superpowers/specs/2026-12-02-plague-range-design.md
 
 ## Global constraints
-Final base cad33dd matches newly installed method IL (initial installed base was 43bc686). Preserve its flight and shock/DOT fixes. Aura radius 85, opacity 1. Burst radius configured/default 120, opacity 0.4, duration 22 ticks. No shared D: source edits, undeployed tail changes, config/skin/JSON changes or remote writes.
+Final base 17fa996 matches newly installed method IL (earlier installed bases were 43bc686/cad33dd). Preserve its flight, shock/DOT fixes and feather-tail support. Aura radius 85, opacity 1. Burst radius configured/default 120, opacity 0.4, duration 22 ticks. No shared D: source edits, config/skin/JSON changes or remote writes.
 
 ## Review focus
 1. Thin wall infection must not imply knockback/stun through walls.

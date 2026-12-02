@@ -9,7 +9,7 @@ using UnityEngine;
 
 namespace TheRadiance;
 
-[BepInPlugin(ModId, "The Radiance", "0.4.1")]
+[BepInPlugin(ModId, "The Radiance", "0.5.1")]
 [BepInDependency("slime-cubed.slugbase")]
 public sealed class Plugin : BaseUnityPlugin
 {
@@ -27,6 +27,7 @@ public sealed class Plugin : BaseUnityPlugin
     private ConfigEntry<double> swordCooldown;
     private ConfigEntry<float> swordDamage;
     private PlagueSystem plague;
+    private FeatherTailGraphics featherTail;
     private ConfigEntry<float> flightGravityScale;
     private ConfigEntry<float> flightMaxSpeed;
     private ConfigEntry<float> flightSteering;
@@ -64,6 +65,17 @@ public sealed class Plugin : BaseUnityPlugin
         plague = new PlagueSystem(IsRadiance, RecoverFaith, plagueDamage.Value, plagueFaith.Value,
             plagueDeathFaith.Value, plagueBurstRadius.Value, message => Logger.LogInfo(message));
         plague.Attach();
+        var featherEnabled = Config.Bind("FeatherTail", "Enabled", true, "Render custom tail feathers when artwork is installed. Tail physics are unchanged.");
+        var featherScale = Config.Bind("FeatherTail", "Scale", 1f,
+            new ConfigDescription("Feather length multiplier.", new AcceptableValueRange<float>(0.25f, 3f)));
+        var featherWidth = Config.Bind("FeatherTail", "WidthScale", 1f,
+            new ConfigDescription("Feather width multiplier.", new AcceptableValueRange<float>(0.25f, 3f)));
+        var featherSpread = Config.Bind("FeatherTail", "SpreadDegrees", 28f,
+            new ConfigDescription("Outer feather spread in degrees.", new AcceptableValueRange<float>(0f, 70f)));
+        featherTail = new FeatherTailGraphics(IsRadiance, () => featherEnabled.Value,
+            () => featherScale.Value, () => featherWidth.Value, () => featherSpread.Value,
+            message => Logger.LogWarning(message));
+        featherTail.Attach();
         flightGravityScale = Config.Bind("Flight", "GravityScale", FlightMath.DefaultGravityScale,
             new ConfigDescription("Fraction of normal gravity retained while flight mode is active.", new AcceptableValueRange<float>(0f, 1f)));
         flightMaxSpeed = Config.Bind("Flight", "MaxSpeed", FlightMath.DefaultMaxSpeed,
@@ -91,6 +103,7 @@ public sealed class Plugin : BaseUnityPlugin
 
     private void OnDisable()
     {
+        featherTail?.Detach();
         plague?.Detach();
         On.Player.Jump -= PlayerJump;
         On.Creature.Violence -= CreatureViolence;

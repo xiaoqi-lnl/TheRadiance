@@ -87,6 +87,16 @@ internal static class Program
                 f.Room.game.pauseUpdate=true; for(int i=0;i<50;i++) ring.Update(false);
                 False(ring.slatedForDeletetion); f.Room.game.pauseUpdate=false;
                 for(int i=0;i<22;i++) ring.Update(false); True(ring.slatedForDeletetion);
+            }),
+            ("Shutdown releases a player whose destroyed ring was removed before another player tick", () => {
+                var f=new Fixture(); f.Tick(true); var ring=Rings(f.Room)[0];
+                ring.Destroy(); ring.RemoveFromRoom(); True(ring.room==null);
+                f.Shutdown(); Equal(0,f.AuraRingCount);
+            }),
+            ("Teardown removes a tracked death ring even while the game is paused", () => {
+                var f=new Fixture(); var ring=NewBurst(new Vector2(100,100),120);
+                f.Track(ring); f.Room.game.pauseUpdate=true; f.ClearRings();
+                True(ring.slatedForDeletetion); Equal(0,f.OwnedRingCount);
             })
         };
         int failed=0;
@@ -154,6 +164,8 @@ internal static class Program
         internal readonly Room Room=NewRoom(); internal readonly Player Owner;
         private readonly object system;
         internal IDictionary Hosts => (IDictionary)system.GetType().GetField("hosts",Hidden).GetValue(system);
+        internal int AuraRingCount => ((IDictionary)system.GetType().GetField("auraRings",Hidden).GetValue(system)).Count;
+        internal int OwnedRingCount => ((IDictionary)system.GetType().GetField("rangeRings",Hidden).GetValue(system)).Count;
         internal Fixture() {
             Owner=Make<Player>(Room,100,100);
             var type=Plugin.GetType("TheRadiance.PlagueSystem",true);
@@ -162,6 +174,18 @@ internal static class Program
         internal void Tick(bool meditation) {
             // Invoke void method directly: null return is success, not missing behavior.
             system.GetType().GetMethod("PlayerTick",Hidden).Invoke(system,new object[]{Owner,meditation,true});
+        }
+        internal void Shutdown() {
+            On.RainWorldGame.orig_ShutDownProcess next = game => {};
+            system.GetType().GetMethod("Shutdown",Hidden).Invoke(system,new object[]{next,Room.game});
+        }
+        internal void Track(CosmeticSprite ring) {
+            var method=system.GetType().GetMethod("TrackRing",Hidden)??throw new Exception("Missing death-ring ownership");
+            method.Invoke(system,new object[]{ring,Room});
+        }
+        internal void ClearRings() {
+            var method=system.GetType().GetMethod("ClearRings",Hidden)??throw new Exception("Missing owned-ring teardown");
+            method.Invoke(system,new object[]{null});
         }
     }
     private static Room NewRoom()

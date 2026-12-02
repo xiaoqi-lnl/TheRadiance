@@ -19,7 +19,15 @@ try {
         throw 'Death spread must use the same range/layer policy without a terrain visibility requirement.'
     }
     if ((Calls $tick 'UpdateAuraRing').Count -ne 1) { throw 'Meditation must maintain the ring on every player tick, not only on infection pulses.' }
+    foreach ($name in @('Detach','Shutdown')) {
+        $method = $system.Methods | Where-Object Name -eq $name
+        if ((Calls $method 'ClearRings').Count -ne 1) { throw "$name must clear every owned range marker." }
+    }
+    if ((Calls $death 'TrackRing').Count -ne 1) { throw 'Death markers need ownership until they expire or the plugin detaches.' }
+    $update = $system.Methods | Where-Object Name -eq 'GameUpdate'
+    if ((Calls $update 'PruneRings').Count -ne 1) { throw 'Expired markers must release tracked references during normal simulation.' }
     'PASS compiled range contract: meditation infection precedes terrain-gated repulsion'
     'PASS compiled range contract: death spread uses shared radius/layer policy without terrain gating'
     'PASS compiled range contract: ring lifecycle runs on every player tick'
+    'PASS compiled range contract: all markers have teardown ownership and expired markers are pruned'
 } finally { $assembly.Dispose() }
