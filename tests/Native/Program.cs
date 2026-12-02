@@ -13,6 +13,9 @@ internal static class Program
     {
         var cases = new (string Name, Action Test)[] {
             ("Curved feather mesh preserves artwork geometry", FeatherGraphicsTests.Run),
+#if HAS_DMS
+            ("DMS default registration preserves choices through the real DMS merge", DmsDefaultSkinBindingTests.Run),
+#endif
             ("Infection-protected direct hit does not apply flight hit lock", () => {
                 var f = new Fixture();
                 var flight = new FlightProbe(f);
