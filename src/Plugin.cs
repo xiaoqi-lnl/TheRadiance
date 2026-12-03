@@ -118,7 +118,7 @@ public sealed class Plugin : BaseUnityPlugin
         rainLaneSpacing = Config.Bind("SwordRain", "LaneSpacing", 20f, new ConfigDescription("Room-relative lane spacing in pixels; 0 uses the manual Lanes count.", new AcceptableValueRange<float>(0,200)));
         maxRainLanes = Config.Bind("SwordRain", "MaxLanes", 256, new ConfigDescription("Maximum number of evenly spaced rain lanes in one room.", new AcceptableValueRange<int>(1,256)));
         rainWidth = Config.Bind("SwordRain", "LaneWidth", 8f, new ConfigDescription("Visual and hit lane width in pixels.", new AcceptableValueRange<float>(1,32)));
-        rainTravel = Config.Bind("SwordRain", "TravelSeconds", .6d, new ConfigDescription("Top-to-bottom active travel time.", new AcceptableValueRange<double>(.1,5)));
+        rainTravel = Config.Bind("SwordRain", "TravelSeconds", 1.5d, new ConfigDescription("Top-to-bottom active travel time in simulation seconds (40 active ticks per second).", new AcceptableValueRange<double>(.1,5)));
         orbImagePath=Config.Bind("SkillArtwork","OrbImage",SkillArtwork.DefaultOrbImage,"Optional PNG path relative to the mod folder; leave empty or missing to use the procedural orb.");
         spikeImagePath=Config.Bind("SkillArtwork","SpikeImage",SkillArtwork.DefaultSpikeImage,"Optional PNG path relative to the mod folder; tip points up, root at bottom center.");
         rainImagePath=Config.Bind("SkillArtwork","RainSwordImage",SkillArtwork.DefaultRainImage,"Optional PNG path relative to the mod folder; image aspect and full silhouette are preserved.");

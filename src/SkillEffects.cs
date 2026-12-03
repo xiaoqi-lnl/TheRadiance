@@ -174,5 +174,20 @@ internal sealed class SwordRainEffect : CosmeticSprite
     }
     public override void DrawSprites(RoomCamera.SpriteLeaser l,RoomCamera c,float ts,Vector2 cam)
     {
-        base.DrawSprites(l,c,ts,cam);if(slatedForDeletetion||room!=c.room)return;float y=room.PixelHeight*(1f-(age+ts)/travelTicks)-cam.y;var mesh=(TriangleMesh)l.sprites[0];if(artwork!=null){float half=laneWidth*.5f,visualHeight=laneWidth*artwork.sourceSize.y/artwork.sourceSize.x;for(int i=0;i<lanes.Length;i++){int v=i*4;float x=lanes[i]-cam.x;mesh.MoveVertice(v,new Vector2(x-half,y+visualHeight*.5f));mesh.MoveVertice(v+1,new Vector2(x+half,y+visualHeight*.5f));mesh.MoveVertice(v+2,new Vector2(x+half,y-visualHeight*.5f));mesh.MoveVertice(v+3,new Vector2(x-half,y-visualHeight*.5f));}}else{float half=laneWidth*.5f,point=Mathf.Min(12f,40f);for(int i=0;i<lanes.Length;i++){int v=i*5;float x=lanes[i]-cam.x;mesh.MoveVertice(v,new Vector2(x-half,y+40));mesh.MoveVertice(v+1,new Vector2(x+half,y+40));mesh.MoveVertice(v+2,new Vector2(x+half,y-40+point));mesh.MoveVertice(v+3,new Vector2(x,y-40));mesh.MoveVertice(v+4,new Vector2(x-half,y-40+point));}}}
+        base.DrawSprites(l,c,ts,cam);
+        if(slatedForDeletetion||room!=c.room)return;
+        bool paused=room.game==null||SwordMath.IsSimulationPaused(room.game.pauseMenu!=null,room.game.pauseUpdate,room.game.GamePaused);
+        float progress=paused?age:Math.Max(0,age-1+Mathf.Clamp01(ts));
+        float y=room.PixelHeight*(1f-progress/travelTicks)-cam.y;var mesh=(TriangleMesh)l.sprites[0];
+        if(artwork!=null)
+        {
+            float half=laneWidth*.5f,visualHeight=laneWidth*artwork.sourceSize.y/artwork.sourceSize.x;
+            for(int i=0;i<lanes.Length;i++){int v=i*4;float x=lanes[i]-cam.x;mesh.MoveVertice(v,new Vector2(x-half,y+visualHeight*.5f));mesh.MoveVertice(v+1,new Vector2(x+half,y+visualHeight*.5f));mesh.MoveVertice(v+2,new Vector2(x+half,y-visualHeight*.5f));mesh.MoveVertice(v+3,new Vector2(x-half,y-visualHeight*.5f));}
+        }
+        else
+        {
+            float half=laneWidth*.5f,point=Mathf.Min(12f,40f);
+            for(int i=0;i<lanes.Length;i++){int v=i*5;float x=lanes[i]-cam.x;mesh.MoveVertice(v,new Vector2(x-half,y+40));mesh.MoveVertice(v+1,new Vector2(x+half,y+40));mesh.MoveVertice(v+2,new Vector2(x+half,y-40+point));mesh.MoveVertice(v+3,new Vector2(x,y-40));mesh.MoveVertice(v+4,new Vector2(x-half,y-40+point));}
+        }
+    }
 }
