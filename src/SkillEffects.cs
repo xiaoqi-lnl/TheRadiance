@@ -58,7 +58,7 @@ internal sealed class SkillWarning : CosmeticSprite
 }
 internal sealed class HomingOrb : CosmeticSprite
 {
-    private readonly Player owner; private readonly PlagueSystem plague; private readonly Action<UpdatableAndDeletable> track; private readonly FAtlasElement artwork; private readonly OrbArtworkClock artworkClock=new(); private readonly float damage,explosionRadius,speed; private readonly int lifetimeTicks; private readonly HashSet<AbstractCreature> hit=new(); private Creature target; private int age;
+    private readonly Player owner; private readonly PlagueSystem plague; private readonly Action<UpdatableAndDeletable> track; private readonly FAtlasElement artwork; private readonly OrbArtworkClock artworkClock=new(); private readonly float damage,explosionRadius,speed; private readonly int lifetimeTicks; private readonly HashSet<AbstractCreature> hit=new(); private Creature target; private int age; private bool exploded;
     internal HomingOrb(Player owner,Creature target,float damage,float explosionRadius,float speed,double lifetimeSeconds,PlagueSystem plague,Action<UpdatableAndDeletable> track=null):this(owner,target,damage,explosionRadius,speed,lifetimeSeconds,plague,track,null){}
     internal HomingOrb(Player owner,Creature target,float damage,float explosionRadius,float speed,double lifetimeSeconds,PlagueSystem plague,Action<UpdatableAndDeletable> track,FAtlasElement artwork){this.owner=owner;this.artwork=artwork;this.target=target;this.damage=damage;this.explosionRadius=explosionRadius;this.speed=speed;this.lifetimeTicks=Math.Max(1,Mathf.RoundToInt((float)lifetimeSeconds*40f));this.plague=plague;this.track=track;pos=lastPos=Plugin.FaceLaserHeadOrigin(owner,(target.mainBodyChunk.pos-owner.mainBodyChunk.pos).normalized);vel=(target.mainBodyChunk.pos-pos).normalized*speed;if(vel.sqrMagnitude<0.01f)vel=Vector2.up*speed;}
     public override void Update(bool eu)
@@ -74,7 +74,28 @@ internal sealed class HomingOrb : CosmeticSprite
     }
     private Creature NearestTarget(){Creature best=null;float d=800*800;foreach(AbstractCreature abs in room.abstractRoom.creatures){Creature c=abs.realizedCreature;if(!SkillEffectMath.Eligible(c,owner))continue;float n=(c.mainBodyChunk.pos-pos).sqrMagnitude;if(n<d){d=n;best=c;}}return best;}
     private void Explode()
-    {if(hit.Count>0){Destroy();return;}foreach(AbstractCreature abs in room.abstractRoom.creatures){Creature c=abs.realizedCreature;if(!SkillEffectMath.Eligible(c,owner)||!hit.Add(abs)||(c.mainBodyChunk.pos-pos).sqrMagnitude>explosionRadius*explosionRadius||!FlyingSword.ClearPath(room,pos,c.mainBodyChunk.pos))continue;BodyChunk chunk=c.mainBodyChunk;Vector2 dir=(chunk.pos-pos).normalized;SkillEffectMath.Hit(c,chunk,owner,dir,damage,Creature.DamageType.Explosion,plague,dir*4f);}var burst=new OrbBurstEffect(owner,pos,explosionRadius);room.AddObject(burst);track?.Invoke(burst);Destroy();}
+    {
+        if(exploded){Destroy();return;}
+        exploded=true;
+        float radiusSquared=explosionRadius*explosionRadius;
+        foreach(AbstractCreature abs in room.abstractRoom.creatures)
+        {
+            Creature creature=abs.realizedCreature;
+            if(!SkillEffectMath.Eligible(creature,owner)||hit.Contains(abs))continue;
+            BodyChunk selected=null;float selectedDistance=radiusSquared;
+            foreach(BodyChunk chunk in creature.bodyChunks)
+            {
+                float distance=(chunk.pos-pos).sqrMagnitude;
+                if(distance>radiusSquared||(selected!=null&&distance>=selectedDistance)||!FlyingSword.ClearPath(room,pos,chunk.pos))continue;
+                selected=chunk;selectedDistance=distance;
+            }
+            if(selected==null)continue;
+            hit.Add(abs);
+            Vector2 direction=(selected.pos-pos).normalized;
+            SkillEffectMath.Hit(creature,selected,owner,direction,damage,Creature.DamageType.Explosion,plague,direction*4f);
+        }
+        var burst=new OrbBurstEffect(owner,pos,explosionRadius);room.AddObject(burst);track?.Invoke(burst);Destroy();
+    }
     public override void InitiateSprites(RoomCamera.SpriteLeaser l,RoomCamera c)
     {
         var main=new FSprite(artwork?.name??"Futile_White")

@@ -22,6 +22,7 @@ internal static class Program
             ("Native laser effect pierces terrain, locks beam extent to room, infects before fatal native hit and deduplicates body chunks", SkillLaserNative),
             ("Native spike anchors include solid floors and one-way floor tiles with room-wide cap and spacing", SkillSpikeAnchorsNative),
             ("Native homing orb retarget/explosion hits each eligible creature once with plague first", OrbNative),
+            ("Production HomingOrb body impact reaches BigEel native damage at a distant tail chunk", BigEelOrbBodyHitNative),
             ("Native orb explosion cannot pass through terrain, while sword rain pierces terrain once per creature", OrbAndRainTerrainNative),
             ("Sword rain uses configured active travel ticks for collision and interpolated draw without advancing while paused", SwordRainTimingNative),
             ("Actual Plugin laser dispatch holds faith during warning, spends once at spawn, and preserves zero-faith death", PluginSkillDispatchNative),
@@ -731,16 +732,74 @@ internal static class Program
         RangeCreature.InfectionProbe=null;
     }
 
+    private static void BigEelOrbBodyHitNative()
+    {
+        MethodInfo violence=typeof(BigEel).GetMethod("Violence",Hidden);
+        True(violence!=null&&(violence.DeclaringType==typeof(BigEel)||violence.DeclaringType==typeof(Creature)),"BigEel must use its native Violence implementation");
+        Console.WriteLine("BigEel.Violence implementation: "+violence.DeclaringType.FullName);
+        float directDamage=RunBigEelOrbHit(false);
+        True(directDamage>0,"A directly hit BigEel must take its native damage, accounting for its configured resistance");
+        float tailDamage=RunBigEelOrbHit(true);
+        Near(directDamage,tailDamage);
+    }
+
+    private static float RunBigEelOrbHit(bool distantHead)
+    {
+        var f=new Fixture();OpenRoom(f.Room);f.InstallSwordCallbacks();
+        var eel=distantHead?MakeBigEelTarget(f.Room,new Vector2(250,100),new Vector2(110,100)):MakeBigEelTarget(f.Room,new Vector2(110,100));
+        var health=(HealthState)eel.abstractCreature.state;
+        f.Room.abstractRoom.creatures.Add(eel.abstractCreature);
+        BigEel nearby=null;HealthState nearbyHealth=null;
+        if(distantHead)
+        {
+            nearby=MakeBigEelTarget(f.Room,new Vector2(260,100),new Vector2(115,100));
+            nearbyHealth=(HealthState)nearby.abstractCreature.state;f.Room.abstractRoom.creatures.Add(nearby.abstractCreature);
+        }
+        True((bool)Call(Plugin.GetType("TheRadiance.SkillEffectMath",true),"Eligible",eel,f.Owner),"BigEel fixture must pass the production target policy");
+        True(f.Room.game.IsStorySession&&eel.room==f.Owner.room&&eel.abstractPhysicalObject.rippleLayer==f.Owner.abstractPhysicalObject.rippleLayer,"BigEel fixture must satisfy production infection room/session/layer gates");
+        Type orbType=Plugin.GetType("TheRadiance.HomingOrb",true);
+        var orb=Activator.CreateInstance(orbType,Hidden,null,new object[]{f.Owner,eel,10f,100f,12f,4d,f.Plague,null},null);
+        Set(orb,"pos",new Vector2(100,100));Set(orb,"lastPos",new Vector2(100,100));Set(orb,"vel",new Vector2(12,0));
+        f.Room.AddObject((UpdatableAndDeletable)orb);Set(orb,"room",f.Room);
+        ((UpdatableAndDeletable)orb).Update(false);
+        True(((UpdatableAndDeletable)orb).slatedForDeletetion,"Direct BigEel body impact should resolve one explosion");
+        True(f.Hosts.Contains(eel.abstractCreature),"The Orb impact must register plague for the directly hit BigEel");
+        Near(10,100f-health.health);
+        if(nearby!=null){True(f.Hosts.Contains(nearby.abstractCreature),"The blast must find a nearby BigEel tail even when its main chunk is outside the 100px radius");Near(10,100f-nearbyHealth.health);}
+        object hitSet=orbType.GetField("hit",Hidden).GetValue(orb);int orbHits=(int)hitSet.GetType().GetProperty("Count").GetValue(hitSet);
+        Equal(distantHead?2:1,orbHits);
+        Equal(1,CountOrbBursts(f.Room));
+        float healthAfter=health.health,nearbyHealthAfter=nearbyHealth?.health??0f;
+        ((UpdatableAndDeletable)orb).Update(false);
+        Near(healthAfter,health.health);if(nearbyHealth!=null)Near(nearbyHealthAfter,nearbyHealth.health);Equal(1,CountOrbBursts(f.Room));
+        return 100f-health.health;
+    }
+
+    private static int CountOrbBursts(Room room) => room.updateList.FindAll(x=>x.GetType().Name=="OrbBurstEffect").Count;
+
+    // A bare actual BigEel with a minimal controlled template; this is not a game-constructed creature/template.
+    private static BigEel MakeBigEelTarget(Room room,params Vector2[] positions)
+    {
+        var eel=Make<BigEel>(room,positions[0].x,positions[0].y);
+        eel.Template.type=CreatureTemplate.Type.BigEel;
+        eel.Template.baseDamageResistance=1f;eel.Template.baseStunResistance=1f;eel.Template.instantDeathDamageLimit=1000f;
+        eel.Template.damageRestistances[global::Creature.DamageType.Explosion.Index,0]=1f;
+        eel.abstractCreature.state=new HealthState(eel.abstractCreature);((HealthState)eel.abstractCreature.state).health=100f;
+        var chunks=new BodyChunk[positions.Length];for(int i=0;i<positions.Length;i++)chunks[i]=new BodyChunk(eel,i,positions[i],5f,1f);
+        Set(eel,"bodyChunks",chunks);return eel;
+    }
+
     private static void OrbAndRainTerrainNative()
     {
         var f=new Fixture();ClearTiles(f.Room);
-        var first=(RangeCreature)Creature(f.Room,130,100);var behind=(RangeCreature)Creature(f.Room,165,100);
-        f.Room.abstractRoom.creatures.Add(first.abstractCreature);f.Room.abstractRoom.creatures.Add(behind.abstractCreature);
+        var behind=(RangeCreature)Creature(f.Room,165,100);
+        f.Room.abstractRoom.creatures.Add(behind.abstractCreature);
         for(int y=0;y<f.Room.TileHeight;y++)f.Room.Tiles[7,y].Terrain=Room.Tile.TerrainType.Solid;
         var sword=Plugin.GetType("TheRadiance.FlyingSword",true);sword.GetField("TargetOverride",Hidden).SetValue(null,null);
-        Type orbType=Plugin.GetType("TheRadiance.HomingOrb",true);var orb=Activator.CreateInstance(orbType,Hidden,null,new object[]{f.Owner,first,10f,100f,12f,4d,f.Plague,null},null);f.Room.AddObject((UpdatableAndDeletable)orb);
+        Type orbType=Plugin.GetType("TheRadiance.HomingOrb",true);var orb=Activator.CreateInstance(orbType,Hidden,null,new object[]{f.Owner,behind,10f,100f,12f,4d,f.Plague,null},null);f.Room.AddObject((UpdatableAndDeletable)orb);
         for(int i=0;i<5&&!((UpdatableAndDeletable)orb).slatedForDeletetion;i++)((UpdatableAndDeletable)orb).Update(false);
-        Equal(0,behind.AcceptedHits);
+        Equal(0,behind.AcceptedHits);Equal(1,CountOrbBursts(f.Room));
+        ((UpdatableAndDeletable)orb).Update(false);Equal(0,behind.AcceptedHits);Equal(1,CountOrbBursts(f.Room));
         ClearTiles(f.Room);
         Type rainType=Plugin.GetType("TheRadiance.SwordRainEffect",true);MethodInfo laneCount=rainType.GetMethod("LaneCountForRoom",Hidden);int dense=(int)laneCount.Invoke(null,new object[]{f.Room,20f,256,20});Equal(30,dense);Equal(20,(int)laneCount.Invoke(null,new object[]{f.Room,0f,256,20}));Equal(10,(int)laneCount.Invoke(null,new object[]{f.Room,20f,10,20}));
         var onLane=(RangeCreature)Creature(f.Room,30,300);Set(onLane,"bodyChunks",new[]{new BodyChunk(onLane,0,new Vector2(30,300),5f,1f),new BodyChunk(onLane,1,new Vector2(30,300),5f,1f)});
