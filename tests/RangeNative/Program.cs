@@ -23,6 +23,7 @@ internal static class Program
             ("Native spike anchors include solid floors and one-way floor tiles with room-wide cap and spacing", SkillSpikeAnchorsNative),
             ("Native homing orb retarget/explosion hits each eligible creature once with plague first", OrbNative),
             ("Native orb explosion cannot pass through terrain, while sword rain pierces terrain once per creature", OrbAndRainTerrainNative),
+            ("Sword rain uses configured active travel ticks for collision and interpolated draw without advancing while paused", SwordRainTimingNative),
             ("Actual Plugin laser dispatch holds faith during warning, spends once at spawn, and preserves zero-faith death", PluginSkillDispatchNative),
             ("Actual Plugin Orb precheck rejects unavailable starts and a held stream repeats paid spawns on cooldown", PluginSkillPrecheckNative),
             ("Native orb explosion mesh expands and fades on active ticks, then cleans up", OrbBurstVisualNative),
@@ -750,6 +751,22 @@ internal static class Program
         Type intentType=Plugin.GetType("TheRadiance.SkillIntent",true);object rainIntent=Enum.Parse(intentType,"SwordRain");var warning=(CosmeticSprite)Activator.CreateInstance(Plugin.GetType("TheRadiance.SkillWarning",true),Hidden,null,new object[]{f.Owner,rainIntent,256,20f,dense},null);var warningView=View(warning,f.Room);warning.DrawSprites(warningView.Item1,warningView.Item2,1,Vector2.zero);Equal(dense,warningView.Item1.sprites.Length);Near(30,warningView.Item1.sprites[1].x);
         RangeCreature.InfectionProbe=null;
     }
+    private static void SwordRainTimingNative()
+    {
+        var f=new Fixture();ClearTiles(f.Room);
+        Type type=Plugin.GetType("TheRadiance.SwordRainEffect",true);
+        var slow=(CosmeticSprite)Activator.CreateInstance(type,Hidden,null,new object[]{f.Owner,10f,1,8f,1.5d,f.Plague},null);
+        f.Room.AddObject(slow);
+        var slowView=View(slow,f.Room);
+        for(int i=0;i<23;i++)slow.Update(false);
+        if(slow.slatedForDeletetion)throw new Exception("early delete age="+(int)type.GetField("age",Hidden).GetValue(slow)+" ownerDead="+f.Owner.dead+" ownerRoom="+(f.Owner.room==f.Room)+" effectRoom="+(slow.room==f.Room));
+        var mesh=(TriangleMesh)slowView.Item1.sprites[0];int age=(int)type.GetField("age",Hidden).GetValue(slow);
+        foreach(float ts in new[]{0f,.5f,1f}){slow.DrawSprites(slowView.Item1,slowView.Item2,ts,Vector2.zero);float progress=age-1+ts;Near(f.Room.PixelHeight*(1-progress/60f)-40,mesh.vertices[3].y);}
+        f.Room.game.pauseUpdate=true;slow.Update(false);slow.DrawSprites(slowView.Item1,slowView.Item2,0,Vector2.zero);
+        Near(f.Room.PixelHeight*(1-age/60f)-40,mesh.vertices[3].y);slow.DrawSprites(slowView.Item1,slowView.Item2,1,Vector2.zero);Near(f.Room.PixelHeight*(1-age/60f)-40,mesh.vertices[3].y);Equal(age,(int)type.GetField("age",Hidden).GetValue(slow));
+        f.Room.game.pauseUpdate=false;slow.Update(false);slow.DrawSprites(slowView.Item1,slowView.Item2,0,Vector2.zero);Near(f.Room.PixelHeight*(1-age/60f)-40,mesh.vertices[3].y);slow.DrawSprites(slowView.Item1,slowView.Item2,1,Vector2.zero);Near(f.Room.PixelHeight*(1-(age+1)/60f)-40,mesh.vertices[3].y);for(int i=0;i<36;i++)slow.Update(false);
+        True(slow.slatedForDeletetion);
+    }
     private static void FrozenReleaseNative()
     {
         var f=new Fixture();
@@ -898,7 +915,7 @@ internal static class Program
         Type orbType=Plugin.GetType("TheRadiance.HomingOrb",true);var orb=Activator.CreateInstance(orbType,Hidden,null,new object[]{f.Owner,Creature(f.Room,160,100),10f,100f,12f,4d,f.Plague,null,loadedOrb},null);
         var orbView=View((CosmeticSprite)orb,f.Room);((CosmeticSprite)orb).DrawSprites(orbView.Item1,orbView.Item2,1,Vector2.zero);True(orbView.Item1.sprites[0].element.name==orbArt.name);Near(12,orbView.Item1.sprites[0].width);Near(1,orbView.Item1.sprites[0].color.r);Near(1,orbView.Item1.sprites[0].color.g);Near(1,orbView.Item1.sprites[0].color.b);
         Type spikeType=Plugin.GetType("TheRadiance.GroundSpikesEffect",true);var spikes=Activator.CreateInstance(spikeType,Hidden,null,new object[]{f.Owner,10f,256,20f,100f,8,f.Plague,loadedSpike},null);Set(spikes,"age",7);var spikeView=View((CosmeticSprite)spikes,f.Room);((CosmeticSprite)spikes).DrawSprites(spikeView.Item1,spikeView.Item2,1,Vector2.zero);var spikeMesh=(TriangleMesh)spikeView.Item1.sprites[0];True(spikeMesh.element.name==spikeArt.name);True(spikeMesh.UVvertices[2].y>spikeMesh.UVvertices[0].y,"Spike tip must sample the top of the complete image");Near(0,spikeMesh.UVvertices[0].x);Near(1,spikeMesh.UVvertices[1].x);True(spikeMesh.vertices[2].y>spikeMesh.vertices[0].y);Near(1,spikeMesh.color.r);Near(1,spikeMesh.color.g);Near(1,spikeMesh.color.b);
-        Type rainType=Plugin.GetType("TheRadiance.SwordRainEffect",true);var rain=Activator.CreateInstance(rainType,Hidden,null,new object[]{f.Owner,10f,30,8f,.6d,f.Plague,loadedRain},null);var rainView=View((CosmeticSprite)rain,f.Room);((CosmeticSprite)rain).DrawSprites(rainView.Item1,rainView.Item2,1,Vector2.zero);var rainMesh=(TriangleMesh)rainView.Item1.sprites[0];True(rainMesh.element.name==rainArt.name);True(rainMesh.UVvertices[3].y<rainMesh.UVvertices[0].y,"Rain tip must sample the bottom of the complete image");Near(1,rainMesh.UVvertices[0].y);Near(0,rainMesh.UVvertices[3].y);True(rainMesh.vertices[3].y<rainMesh.vertices[0].y);Near(1,rainMesh.color.r);Near(1,rainMesh.color.g);Near(1,rainMesh.color.b);
+        Type rainType=Plugin.GetType("TheRadiance.SwordRainEffect",true);var rain=Activator.CreateInstance(rainType,Hidden,null,new object[]{f.Owner,10f,30,8f,1.5d,f.Plague,loadedRain},null);var rainView=View((CosmeticSprite)rain,f.Room);((CosmeticSprite)rain).DrawSprites(rainView.Item1,rainView.Item2,1,Vector2.zero);var rainMesh=(TriangleMesh)rainView.Item1.sprites[0];True(rainMesh.element.name==rainArt.name);True(rainMesh.UVvertices[3].y<rainMesh.UVvertices[0].y,"Rain tip must sample the bottom of the complete image");Near(1,rainMesh.UVvertices[0].y);Near(0,rainMesh.UVvertices[3].y);True(rainMesh.vertices[3].y<rainMesh.vertices[0].y);Near(1,rainMesh.color.r);Near(1,rainMesh.color.g);Near(1,rainMesh.color.b);
         WriteSkillArtworkPreview(orbView.Item1.sprites[0],spikeMesh,rainMesh,fixturePaths[0],fixturePaths[3],fixturePaths[4]);
     }
     private static string[] WriteSkillArtFixturePngs()
@@ -932,7 +949,7 @@ internal static class Program
         Add("Spikes warning",(CosmeticSprite)MakeVisual("TheRadiance.SkillWarning",f.Owner,spikes,24,40f,20));
         var spikeEffect=(CosmeticSprite)MakeVisual("TheRadiance.GroundSpikesEffect",f.Owner,0f,24,40f,100f,8,f.Plague);f.Room.AddObject((UpdatableAndDeletable)spikeEffect);for(int i=0;i<4;i++)spikeEffect.Update(false);Add("Spikes rising",spikeEffect);
         Add("Rain warning",(CosmeticSprite)MakeVisual("TheRadiance.SkillWarning",f.Owner,rain,24,40f,20));
-        var rainEffect=(CosmeticSprite)MakeVisual("TheRadiance.SwordRainEffect",f.Owner,0f,20,8f,.6d,f.Plague);f.Room.AddObject((UpdatableAndDeletable)rainEffect);for(int i=0;i<8;i++)rainEffect.Update(false);Add("Rain falling",rainEffect);
+        var rainEffect=(CosmeticSprite)MakeVisual("TheRadiance.SwordRainEffect",f.Owner,0f,20,8f,1.5d,f.Plague);f.Room.AddObject((UpdatableAndDeletable)rainEffect);for(int i=0;i<20;i++)rainEffect.Update(false);Add("Rain falling",rainEffect);
         var burst=(CosmeticSprite)MakeVisual("TheRadiance.OrbBurstEffect",f.Owner,new Vector2(300,300),100f);f.Room.AddObject((UpdatableAndDeletable)burst);for(int i=0;i<2;i++)burst.Update(false);Add("Orb explosion",burst);
         DrawSkillContactSheet(panels,"five-skills-contact-sheet.png");
         void Add(string title,CosmeticSprite visual){var view=View(visual,f.Room);visual.DrawSprites(view.Item1,view.Item2,1,Vector2.zero);panels.Add(Tuple.Create(title,view.Item1));}
