@@ -1,3 +1,4 @@
+param([string]$Filter)
 $ErrorActionPreference = 'Stop'
 $previous = $env:COMPlus_JitMinOpts
 $rangeDirectory = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot 'RangeNative\bin\Release\net48'))
@@ -24,13 +25,25 @@ try {
     $il = $randomGetter.Body.GetILProcessor()
     $il.Append([Mono.Cecil.Cil.Instruction]::Create([Mono.Cecil.Cil.OpCodes]::Ldc_R4, [single]0.5))
     $il.Append([Mono.Cecil.Cil.Instruction]::Create([Mono.Cecil.Cil.OpCodes]::Ret))
+    # Deterministic boundary-only random overloads let cosmetic Spark constructors run outside Unity.
+    $jellyfishImpactTest = 'Flying sword locks, tracks, sweeps and applies one native-style impulse to a JellyFish without damage or death'
+    if (!$Filter -or $jellyfishImpactTest.IndexOf($Filter, [StringComparison]::OrdinalIgnoreCase) -ge 0) {
+        foreach ($range in $randomType.Methods | Where-Object { $_.Name -eq 'Range' -and $_.IsStatic -and $_.Parameters.Count -eq 2 }) {
+            $range.ImplAttributes = [Mono.Cecil.MethodImplAttributes]::IL
+            $range.Body = [Mono.Cecil.Cil.MethodBody]::new($range)
+            $rangeIL = $range.Body.GetILProcessor()
+            $rangeIL.Append([Mono.Cecil.Cil.Instruction]::Create([Mono.Cecil.Cil.OpCodes]::Ldarg_0))
+            $rangeIL.Append([Mono.Cecil.Cil.Instruction]::Create([Mono.Cecil.Cil.OpCodes]::Ret))
+        }
+    }
     $outputStream = [IO.MemoryStream]::new()
     $module.Write($outputStream)
     $patched = $true
     [IO.File]::WriteAllBytes($testCoreModule, $outputStream.ToArray())
 
     $env:COMPlus_JitMinOpts = '1'
-    & (Join-Path $rangeDirectory 'RangeNativeTests.exe')
+    if ($Filter) { & (Join-Path $rangeDirectory 'RangeNativeTests.exe') $Filter }
+    else { & (Join-Path $rangeDirectory 'RangeNativeTests.exe') }
     if ($LASTEXITCODE -ne 0) { throw 'Plague range/render regressions failed.' }
 } finally {
     if ($module) { $module.Dispose() }

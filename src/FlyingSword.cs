@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using RWCustom;
 using UnityEngine;
 
@@ -21,7 +22,7 @@ internal sealed class FlyingSword : CosmeticSprite, SharedPhysics.IProjectileTra
     private readonly SwordTrajectory trajectory;
     private readonly Action<string> reportHit;
     private readonly Vector2[] trail = new Vector2[TrailCount];
-    private Creature target;
+    private PhysicalObject target;
     private int age;
 
     internal FlyingSword(Player owner, Creature target, float damage, Action<string> reportHit)
@@ -31,6 +32,12 @@ internal sealed class FlyingSword : CosmeticSprite, SharedPhysics.IProjectileTra
 
     internal FlyingSword(Player owner, Creature target, float damage, float speed, float initialAngleOffset,
         Action<string> reportHit)
+        : this(owner, (PhysicalObject)target, damage, speed, initialAngleOffset, reportHit)
+    {
+    }
+
+    internal FlyingSword(Player owner, PhysicalObject target, float damage, float speed, float initialAngleOffset,
+        Action<string> reportHit)
     {
         this.owner = owner;
         this.target = target;
@@ -39,7 +46,7 @@ internal sealed class FlyingSword : CosmeticSprite, SharedPhysics.IProjectileTra
         trajectory = new SwordTrajectory(initialAngleOffset);
         this.reportHit = reportHit;
         pos = lastPos = owner.mainBodyChunk.pos;
-        Vector2 initialVelocity = Custom.DirVec(pos, target.mainBodyChunk.pos) * speed;
+        Vector2 initialVelocity = Custom.DirVec(pos, TargetPosition(target)) * speed;
         if (initialVelocity.sqrMagnitude < 1f) initialVelocity = Vector2.up * speed;
         if (initialAngleOffset != 0f)
         {
@@ -53,6 +60,20 @@ internal sealed class FlyingSword : CosmeticSprite, SharedPhysics.IProjectileTra
     internal static bool TryFireVolley(Player owner, Creature target, bool held, bool canAct,
         SwordAttackState attack, FaithState faith, double cost, float baseDamage, double baseCooldown,
         Action<Creature, float, float, float> launch)
+    {
+        int tier = DivineProgression.TryGetTier(owner, out int savedTier) ? savedTier : 1;
+        SwordGrowthProfile growth = SwordGrowth.ForTier(tier, baseDamage, BaseSpeed, baseCooldown);
+        if (!attack.TryFire(held, canAct, target != null, faith, cost, growth.CooldownSeconds)) return false;
+
+        float center = (growth.ProjectileCount - 1) * 0.5f;
+        for (int i = 0; i < growth.ProjectileCount; i++)
+            launch(target, growth.Damage, growth.Speed, (i - center) * growth.FanAngleRadians);
+        return true;
+    }
+
+    internal static bool TryFireVolley(Player owner, PhysicalObject target, bool held, bool canAct,
+        SwordAttackState attack, FaithState faith, double cost, float baseDamage, double baseCooldown,
+        Action<PhysicalObject, float, float, float> launch)
     {
         int tier = DivineProgression.TryGetTier(owner, out int savedTier) ? savedTier : 1;
         SwordGrowthProfile growth = SwordGrowth.ForTier(tier, baseDamage, BaseSpeed, baseCooldown);
@@ -103,7 +124,40 @@ internal sealed class FlyingSword : CosmeticSprite, SharedPhysics.IProjectileTra
         return best;
     }
 
-    public bool HitThisObject(PhysicalObject obj) => obj is Creature creature && IsTarget(creature, owner);
+    internal static bool IsPhysicalTarget(PhysicalObject target, Player owner)
+    {
+        if (target is Creature creature) return IsTarget(creature, owner);
+        if (!(target is JellyFish jelly) || jelly.dead || target.room != owner.room ||
+            target.slatedForDeletetion || target.bodyChunks == null || target.bodyChunks.Length == 0 ||
+            !target.canBeHitByWeapons) return false;
+        if (target.grabbedBy != null)
+            foreach (Creature.Grasp grasp in target.grabbedBy)
+                if (grasp.grabber == owner) return false;
+        return target.abstractPhysicalObject.rippleLayer == owner.abstractPhysicalObject.rippleLayer ||
+            target.abstractPhysicalObject.rippleBothSides || owner.abstractPhysicalObject.rippleBothSides;
+    }
+
+    private static Vector2 TargetPosition(PhysicalObject target) =>
+        target is Creature creature ? creature.mainBodyChunk.pos : target.firstChunk.pos;
+
+    internal static PhysicalObject FindPhysicalTarget(Room room, Player owner, Vector2 origin)
+    {
+        PhysicalObject best = null;
+        float bestDistance = LockRange * LockRange;
+        foreach (List<PhysicalObject> layer in room.physicalObjects)
+        foreach (PhysicalObject candidate in layer)
+        {
+            if (!IsPhysicalTarget(candidate, owner)) continue;
+            Vector2 position = TargetPosition(candidate);
+            float distance = (position - origin).sqrMagnitude;
+            if (distance > bestDistance || !ClearPath(room, origin, position)) continue;
+            best = candidate;
+            bestDistance = distance;
+        }
+        return best;
+    }
+
+    public bool HitThisObject(PhysicalObject obj) => IsPhysicalTarget(obj, owner);
     public bool HitThisChunk(BodyChunk chunk)
     {
         Vector2 step = pos - lastPos;
@@ -124,10 +178,10 @@ internal sealed class FlyingSword : CosmeticSprite, SharedPhysics.IProjectileTra
         { Destroy(); return; }
         if (SwordMath.IsSimulationPaused(room.game.pauseMenu != null, room.game.pauseUpdate, room.game.GamePaused)) return;
         if (++age > Lifetime || room.GetTile(pos).Solid) { Destroy(); return; }
-        if (!IsTarget(target, owner)) target = FindTarget(room, owner, pos);
+        if (!IsPhysicalTarget(target, owner)) target = FindPhysicalTarget(room, owner, pos);
         if (target != null)
         {
-            Vector2 aim = target.mainBodyChunk.pos - pos;
+            Vector2 aim = TargetPosition(target) - pos;
             vel = trajectory.Steer(vel, aim, speed);
         }
         for (int i = trail.Length - 1; i > 0; i--) trail[i] = trail[i - 1];
@@ -154,11 +208,11 @@ internal sealed class FlyingSword : CosmeticSprite, SharedPhysics.IProjectileTra
 
     private BodyChunk FindStartingOverlap(Vector2 origin)
     {
-        foreach (AbstractCreature abstractCreature in room.abstractRoom.creatures)
+        foreach (List<PhysicalObject> layer in room.physicalObjects)
+        foreach (PhysicalObject candidate in layer)
         {
-            Creature creature = abstractCreature.realizedCreature;
-            if (!IsTarget(creature, owner)) continue;
-            foreach (BodyChunk chunk in creature.bodyChunks)
+            if (!IsPhysicalTarget(candidate, owner)) continue;
+            foreach (BodyChunk chunk in candidate.bodyChunks)
                 if ((chunk.pos - origin).sqrMagnitude <= (HitRadius + chunk.rad) * (HitRadius + chunk.rad) &&
                     ClearPath(room, origin, chunk.pos))
                     return chunk;
@@ -179,6 +233,14 @@ internal sealed class FlyingSword : CosmeticSprite, SharedPhysics.IProjectileTra
             if (HitScope != null) HitScope(creature, owner, ApplyHit);
             else ApplyHit();
             reportHit?.Invoke($"Flying sword hit {creature.Template.type}: damage={damage}.");
+        }
+        else if (chunk.owner is JellyFish jelly && IsPhysicalTarget(jelly, owner))
+        {
+            // Mirrors Rock.HitSomething's non-Creature chunk impulse: momentum / hit-chunk mass.
+            // The sword's existing native-stab momentum is four units; JellyFish has no damage/death path.
+            const float impulse = 4f;
+            chunk.vel += vel.normalized * (impulse / chunk.mass);
+            reportHit?.Invoke("Flying sword struck JellyFish: physical impulse only; no native damage, death, infection, or reward.");
         }
         Impact(true);
     }
