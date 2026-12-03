@@ -20,6 +20,11 @@ internal static class Program
     {
         InitAtlas();
         var cases = new (string, Action)[] {
+            ("SkillAudio derives the active mod root from the actual plugin DLL layout", SkillAudioModRootNative),
+            ("Actual FaceLaser Fire emits one success sound and a rejected fire emits none", LaserAudioEventNative),
+            ("Actual ResolveSkill emits only paid Orb, spike and 256-lane rain success events", SkillResolveAudioEventNative),
+            ("Actual HomingOrb explosion is one-shot; death and room-change teardown stay silent", OrbExplosionAudioEventNative),
+            ("One multi-projectile volley makes one sound and preserves the fallback exactly once", SwordVolleyAudioEventNative),
             ("Native laser effect pierces terrain, locks beam extent to room, infects before fatal native hit and deduplicates body chunks", SkillLaserNative),
             ("Native spike anchors include solid floors and one-way floor tiles with room-wide cap and spacing", SkillSpikeAnchorsNative),
             ("Native homing orb retarget/explosion hits each eligible creature once with plague first", OrbNative),
@@ -1041,6 +1046,148 @@ internal static class Program
         typeof(TheRadiance.Plugin).GetProperty("PhysicalSkillKeyOverride",Hidden).SetValue(null,null,null);typeof(TheRadiance.Plugin).GetProperty("PhysicalThrowOverride",Hidden).SetValue(null,null,null);releaseReader.SetValue(null,oldRelease);
     }
 
+    private static void SkillAudioModRootNative()
+    {
+        Type audio = Plugin.GetType("TheRadiance.SkillAudio", true);
+        MethodInfo resolve = audio.GetMethod("ModRootFromPluginLocation", Hidden);
+        True(resolve != null, "SkillAudio must expose its testable plugin-location root resolver");
+        string root = Path.GetFullPath(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "..", "..", "..", "..", "..", "mod"));
+        string plugin = Path.Combine(root, "newest", "plugins", "TheRadiance.dll");
+        string actual = (string)resolve.Invoke(null, new object[] { plugin });
+        Equal(root, actual);
+        True(File.Exists(Path.Combine(actual, "modify", "soundeffects", "sounds.txt")));
+    }
+    private static void LaserAudioEventNative()
+    {
+        SkillAudioCallProbe.Reset(true);
+        var f = new Fixture();
+        var type = Plugin.GetType("TheRadiance.FaceLaser", true);
+        var laser = Activator.CreateInstance(type, Hidden, null, new object[] { f.Owner, 1, 0 }, null);
+        Set(laser, "room", f.Room);
+        type.GetMethod("Fire", Hidden).Invoke(laser, new object[] { new Vector2(100, 100), 10f, 8f, f.Plague });
+        type.GetMethod("Fire", Hidden).Invoke(laser, new object[] { new Vector2(100, 100), 10f, 8f, f.Plague });
+        Equal(1, SkillAudioCallProbe.Events.Count);
+        Equal("LaserFire", SkillAudioCallProbe.Events[0].ToString());
+        SkillAudioCallProbe.Reset(true);
+        var noRoom = new Fixture();
+        Set(noRoom.Owner, "room", null);
+        var rejected = Activator.CreateInstance(type, Hidden, null, new object[] { noRoom.Owner, 1, 0 }, null);
+        type.GetMethod("Fire", Hidden).Invoke(rejected, new object[] { Vector2.zero, 10f, 8f, noRoom.Plague });
+        Equal(0, SkillAudioCallProbe.Events.Count);
+    }
+
+    private static void SkillResolveAudioEventNative()
+    {
+        SkillAudioCallProbe.Reset(true);
+        var orb = new Fixture(); ClearTiles(orb.Room); orb.Owner.SlugCatClass = new SlugcatStats.Name("Radiance");
+        var target = Creature(orb.Room, 180, 100); orb.Room.abstractRoom.creatures.Add(target.abstractCreature); orb.InstallSwordCallbacks();
+        var plugin = Bare<TheRadiance.Plugin>(); InitSkillDispatchPlugin(plugin, orb);
+        SetConfig(plugin, "orbCost", 6d); SetConfig(plugin, "orbCooldown", 1.5d); SetConfig(plugin, "orbDamage", 10f); SetConfig(plugin, "orbRadius", 100f); SetConfig(plugin, "orbSpeed", 12f); SetConfig(plugin, "orbLifetime", 4d);
+        ResolveSkill(plugin, orb, "Orb", 10d);
+        Equal(1, CountSkillAudio(TheRadiance.SkillSoundEvent.OrbLaunch));
+        SkillAudioCallProbe.Reset(true);
+        var noTarget = new Fixture(); noTarget.Owner.SlugCatClass = new SlugcatStats.Name("Radiance");
+        var denied = Bare<TheRadiance.Plugin>(); InitSkillDispatchPlugin(denied, noTarget); ResolveSkill(denied, noTarget, "Orb", 10d);
+        Equal(0, SkillAudioCallProbe.Events.Count);
+        var poor = new Fixture(); ClearTiles(poor.Room); poor.Owner.SlugCatClass = new SlugcatStats.Name("Radiance");
+        var poorTarget = Creature(poor.Room, 180, 100); poor.Room.abstractRoom.creatures.Add(poorTarget.abstractCreature); poor.InstallSwordCallbacks();
+        var poorPlugin = Bare<TheRadiance.Plugin>(); InitSkillDispatchPlugin(poorPlugin, poor);
+        SetConfig(poorPlugin, "orbCost", 6d); SetConfig(poorPlugin, "orbCooldown", 1.5d); SetConfig(poorPlugin, "orbDamage", 10f); SetConfig(poorPlugin, "orbRadius", 100f); SetConfig(poorPlugin, "orbSpeed", 12f); SetConfig(poorPlugin, "orbLifetime", 4d);
+        ResolveSkill(poorPlugin, poor, "Orb", 1d);
+        Equal(0, SkillAudioCallProbe.Events.Count);
+        SkillAudioCallProbe.Reset(true);
+        var cooling = new Fixture(); ClearTiles(cooling.Room); cooling.Owner.SlugCatClass = new SlugcatStats.Name("Radiance");
+        var coolingTarget = Creature(cooling.Room, 180, 100); cooling.Room.abstractRoom.creatures.Add(coolingTarget.abstractCreature); cooling.InstallSwordCallbacks();
+        var coolingPlugin = Bare<TheRadiance.Plugin>(); InitSkillDispatchPlugin(coolingPlugin, cooling);
+        SetConfig(coolingPlugin, "orbCost", 6d); SetConfig(coolingPlugin, "orbCooldown", 1.5d); SetConfig(coolingPlugin, "orbDamage", 10f); SetConfig(coolingPlugin, "orbRadius", 100f); SetConfig(coolingPlugin, "orbSpeed", 12f); SetConfig(coolingPlugin, "orbLifetime", 4d);
+        var coolingState = Activator.CreateInstance(Plugin.GetType("TheRadiance.SkillPlayerState", true), true); Set(coolingState, "Cast", Enum.Parse(Plugin.GetType("TheRadiance.SkillIntent", true), "Orb")); Set(coolingState, "CastRoom", cooling.Room); Set(coolingState, "OrbCooldown", 0.1d);
+        var coolingFaith = Activator.CreateInstance(Plugin.GetType("TheRadiance.FaithState", true), Hidden, null, new object[] { 10d, 0d }, null);
+        typeof(TheRadiance.Plugin).GetMethod("ResolveSkill", Hidden).Invoke(coolingPlugin, new object[] { cooling.Owner, coolingFaith, coolingState });
+        Equal(0, SkillAudioCallProbe.Events.Count);
+
+        SkillAudioCallProbe.Reset(true);
+        var spikes = new Fixture(); ClearTiles(spikes.Room); spikes.Owner.SlugCatClass = new SlugcatStats.Name("Radiance");
+        for (int x = 0; x < spikes.Room.TileWidth; x++) spikes.Room.Tiles[x, 0].Terrain = Room.Tile.TerrainType.Solid;
+        var spikePlugin = Bare<TheRadiance.Plugin>(); InitSkillDispatchPlugin(spikePlugin, spikes);
+        SetConfig(spikePlugin, "spikesCost", 8d); SetConfig(spikePlugin, "spikesCooldown", 2d); SetConfig(spikePlugin, "spikesDamage", 10f); SetConfig(spikePlugin, "maxSpikeAnchors", 24); SetConfig(spikePlugin, "spikeSpacing", 40f); SetConfig(spikePlugin, "spikeHeight", 100f); SetConfig(spikePlugin, "spikeActiveTicks", 8);
+        ResolveSkill(spikePlugin, spikes, "GroundSpikes", 10d);
+        Equal(1, CountSkillAudio(TheRadiance.SkillSoundEvent.SpikesRelease));
+
+        SkillAudioCallProbe.Reset(true);
+        var rain = new Fixture(); ClearTiles(rain.Room); rain.Owner.SlugCatClass = new SlugcatStats.Name("Radiance");
+        var rainPlugin = Bare<TheRadiance.Plugin>(); InitSkillDispatchPlugin(rainPlugin, rain);
+        SetConfig(rainPlugin, "rainCost", 10d); SetConfig(rainPlugin, "rainCooldown", 3d); SetConfig(rainPlugin, "rainDamage", 10f); SetConfig(rainPlugin, "rainLanes", 256); SetConfig(rainPlugin, "rainLaneSpacing", 0f); SetConfig(rainPlugin, "maxRainLanes", 256); SetConfig(rainPlugin, "rainWidth", 8f); SetConfig(rainPlugin, "rainTravel", 1.5d); SetConfig(rainPlugin, "rainSwordRotate180", false);
+        ResolveSkill(rainPlugin, rain, "SwordRain", 12d);
+        Equal(1, CountSkillAudio(TheRadiance.SkillSoundEvent.SwordRainRelease));
+        var effects = (IList)typeof(TheRadiance.Plugin).GetField("skillObjects", Hidden).GetValue(rainPlugin);
+        object rainEffect = null; foreach (object effect in effects) if (effect.GetType().Name == "SwordRainEffect") rainEffect = effect;
+        True(rainEffect != null); Equal(256, ((float[])rainEffect.GetType().GetField("lanes", Hidden).GetValue(rainEffect)).Length);
+    }
+
+    private static void OrbExplosionAudioEventNative()
+    {
+        SkillAudioCallProbe.Reset(true);
+        var f = new Fixture(); ClearTiles(f.Room); f.Owner.SlugCatClass = new SlugcatStats.Name("Radiance");
+        var target = Creature(f.Room, 180, 100); f.Room.abstractRoom.creatures.Add(target.abstractCreature); f.InstallSwordCallbacks();
+        var type = Plugin.GetType("TheRadiance.HomingOrb", true);
+        var orb = Activator.CreateInstance(type, Hidden, null, new object[] { f.Owner, target, 10f, 100f, 12f, 4d, f.Plague, null }, null);
+        Set(orb, "room", f.Room);
+        type.GetMethod("Explode", Hidden).Invoke(orb, null);
+        type.GetMethod("Explode", Hidden).Invoke(orb, null);
+        Equal(1, CountSkillAudio(TheRadiance.SkillSoundEvent.OrbExplosion));
+        SkillAudioCallProbe.Reset(true);
+        var dead = new Fixture(); dead.Owner.SlugCatClass = new SlugcatStats.Name("Radiance");
+        var deadTarget = Creature(dead.Room, 180, 100); var deathOrb = Activator.CreateInstance(type, Hidden, null, new object[] { dead.Owner, deadTarget, 10f, 100f, 12f, 4d, dead.Plague, null }, null);
+        Set(deathOrb, "room", dead.Room); Set(dead.Owner, "dead", true); ((UpdatableAndDeletable)deathOrb).Update(false);
+        Equal(0, SkillAudioCallProbe.Events.Count);
+        var moved = new Fixture(); moved.Owner.SlugCatClass = new SlugcatStats.Name("Radiance");
+        var movedTarget = Creature(moved.Room, 180, 100); var movedOrb = Activator.CreateInstance(type, Hidden, null, new object[] { moved.Owner, movedTarget, 10f, 100f, 12f, 4d, moved.Plague, null }, null);
+        Set(movedOrb, "room", moved.Room); Set(moved.Owner, "room", new Fixture().Room); ((UpdatableAndDeletable)movedOrb).Update(false);
+        Equal(0, SkillAudioCallProbe.Events.Count);
+    }
+
+    private static void SwordVolleyAudioEventNative()
+    {
+        MethodInfo fire = typeof(TheRadiance.Plugin).GetMethod("TryFireVolleyWithSound", Hidden);
+        True(fire != null, "PlayerUpdate must use the tested single-volley sound boundary");
+        var f = new Fixture(); f.Owner.SlugCatClass = new SlugcatStats.Name("Radiance");
+        var story = f.Room.game.session as StoryGameSession;
+        Set(story, "saveStateNumber", new SlugcatStats.Name("Radiance"));
+        var save = Bare<SaveState>(); var persistent = Bare<DeathPersistentSaveData>(); Set(persistent, "karma", 9); Set(save, "deathPersistentSaveData", persistent); Set(story, "saveState", save);
+        object attackType = Activator.CreateInstance(Plugin.GetType("TheRadiance.SwordAttackState", true), true);
+        object faithType = Activator.CreateInstance(Plugin.GetType("TheRadiance.FaithState", true), Hidden, null, new object[] { 20d, 0d }, null);
+        var launched = new List<int>(); object target = f.Owner;
+        object[] args = { f.Owner, f.Room, target, true, true, attackType, faithType, 2d, 10f, .4d, new Action<PhysicalObject, float, float, float>((_, _, _, _) => launched.Add(1)) };
+        SkillAudioCallProbe.Reset(true); RoomSoundCallProbe.Reset();
+        True((bool)fire.Invoke(null, args)); True(launched.Count > 1); Equal(1, CountSkillAudio(TheRadiance.SkillSoundEvent.SwordVolley)); Equal(0, RoomSoundCallProbe.Count);
+        SkillAudioCallProbe.Reset(false); RoomSoundCallProbe.Reset(); launched.Clear();
+        args[5] = Activator.CreateInstance(Plugin.GetType("TheRadiance.SwordAttackState", true), true); args[6] = Activator.CreateInstance(Plugin.GetType("TheRadiance.FaithState", true), Hidden, null, new object[] { 20d, 0d }, null);
+        True((bool)fire.Invoke(null, args)); True(launched.Count > 1); Equal(1, CountSkillAudio(TheRadiance.SkillSoundEvent.SwordVolley)); Equal(1, RoomSoundCallProbe.Count); Equal(SoundID.Slugcat_Throw_Spear.value, RoomSoundCallProbe.LastSound.value); Near(.6, RoomSoundCallProbe.LastVolume); Near(1.4, RoomSoundCallProbe.LastPitch);
+        SkillAudioCallProbe.Reset(true); RoomSoundCallProbe.Reset();
+        args[2] = null; args[5] = Activator.CreateInstance(Plugin.GetType("TheRadiance.SwordAttackState", true), true); args[6] = Activator.CreateInstance(Plugin.GetType("TheRadiance.FaithState", true), Hidden, null, new object[] { 20d, 0d }, null);
+        False((bool)fire.Invoke(null, args)); Equal(0, SkillAudioCallProbe.Events.Count); Equal(0, RoomSoundCallProbe.Count);
+    }
+
+    private static void InitSkillDispatchPlugin(TheRadiance.Plugin plugin, Fixture f)
+    {
+        FieldInfo grabbedBy = typeof(Player).GetField("grabbedBy", Hidden);
+        if (grabbedBy != null && grabbedBy.GetValue(f.Owner) == null) Set(f.Owner, "grabbedBy", Activator.CreateInstance(grabbedBy.FieldType));
+        typeof(TheRadiance.Plugin).GetField("plague", Hidden).SetValue(plugin, f.Plague);
+        typeof(TheRadiance.Plugin).GetField("skillStates", Hidden).SetValue(plugin, Activator.CreateInstance(typeof(TheRadiance.Plugin).GetField("skillStates", Hidden).FieldType));
+        typeof(TheRadiance.Plugin).GetField("skillObjects", Hidden).SetValue(plugin, new List<UpdatableAndDeletable>());
+    }
+
+    private static void ResolveSkill(TheRadiance.Plugin plugin, Fixture f, string intentName, double balance)
+    {
+        Type intentType = Plugin.GetType("TheRadiance.SkillIntent", true);
+        object state = Activator.CreateInstance(Plugin.GetType("TheRadiance.SkillPlayerState", true), true);
+        Set(state, "Cast", Enum.Parse(intentType, intentName)); Set(state, "CastRoom", f.Room);
+        object faith = Activator.CreateInstance(Plugin.GetType("TheRadiance.FaithState", true), Hidden, null, new object[] { balance, 0d }, null);
+        typeof(TheRadiance.Plugin).GetMethod("ResolveSkill", Hidden).Invoke(plugin, new object[] { f.Owner, faith, state });
+    }
+
+    private static int CountSkillAudio(TheRadiance.SkillSoundEvent soundEvent)
+    { int count = 0; foreach (var item in SkillAudioCallProbe.Events) if (item == soundEvent) count++; return count; }
     private static void PluginSkillDispatchNative()
     {
         var f=new Fixture();ClearTiles(f.Room);f.Owner.SlugCatClass=new SlugcatStats.Name("Radiance");Set(f.Owner,"stun",0);for(int x=0;x<f.Room.TileWidth;x++)f.Room.Tiles[x,0].Terrain=Room.Tile.TerrainType.Solid;
@@ -1651,4 +1798,25 @@ internal static class Program
         internal int DeathCalls; internal bool InfectedBeforeDeath;
         public override void Die(){DeathCalls++;InfectedBeforeDeath=BeforeDieProbe?.Invoke(this)??false;base.dead=true;State.Die();}
     }
+}
+
+
+
+public static class SkillAudioCallProbe
+{
+    public static readonly List<TheRadiance.SkillSoundEvent> Events = new();
+    public static bool Consume = true;
+    public static bool Play(TheRadiance.SkillSoundEvent soundEvent, Room room, Vector2 position)
+    { Events.Add(soundEvent); return Consume; }
+    public static void Reset(bool consume) { Events.Clear(); Consume = consume; }
+}
+
+public static class RoomSoundCallProbe
+{
+    public static int Count;
+    public static SoundID LastSound;
+    public static float LastVolume, LastPitch;
+    public static void Record(Room room, SoundID sound, Vector2 position, float volume, float pitch)
+    { Count++; LastSound = sound; LastVolume = volume; LastPitch = pitch; }
+    public static void Reset() { Count = 0; LastSound = default; LastVolume = LastPitch = 0f; }
 }

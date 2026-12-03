@@ -107,6 +107,14 @@ public static class SkillAudio
 
     internal static void AttachForTests(string modFolder, Action<string> warn = null) => AttachCore(null, modFolder, warn, installNativeHook: false);
 
+    internal static string ModRootFromPluginLocation(string pluginLocation)
+    {
+        if (string.IsNullOrWhiteSpace(pluginLocation)) return null;
+        string pluginDirectory = Path.GetDirectoryName(Path.GetFullPath(pluginLocation));
+        if (string.IsNullOrWhiteSpace(pluginDirectory)) return null;
+        return Path.GetFullPath(Path.Combine(pluginDirectory, "..", ".."));
+    }
+
     private static void AttachCore(ConfigFile config, string modFolder, Action<string> warn, bool installNativeHook)
     {
         lock (Gate)

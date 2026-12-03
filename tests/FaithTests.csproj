@@ -17,5 +17,5 @@
     <Compile Include="..\src\SkillInputState.cs" Link="SkillInputState.cs" />
     <Compile Include="..\src\OrbArtworkPresentation.cs" Link="OrbArtworkPresentation.cs" />
   </ItemGroup>
-  <ItemGroup><Compile Remove="Native\**\*.cs;RangeNative\**\*.cs" /></ItemGroup>
+  <ItemGroup><Compile Remove="Native\**\*.cs;RangeNative\**\*.cs;SkillAudioNative\**\*.cs" /></ItemGroup>
 </Project>

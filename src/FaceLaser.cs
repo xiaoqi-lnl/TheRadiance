@@ -35,6 +35,7 @@ internal sealed class FaceLaser : CosmeticSprite
     {
         if (fired || owner.room == null) return;
         fired = true;
+        SkillAudio.Play(SkillSoundEvent.LaserFire, owner.room, lockedOrigin);
         origin = lockedOrigin;
         beamWidth = Mathf.Max(1f, width);
         length = RoomRayLength(owner.room, origin, direction) * FiredLengthMultiplier;

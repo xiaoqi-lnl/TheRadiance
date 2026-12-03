@@ -4,7 +4,7 @@ if ($PluginOnly -and !$Deploy) { throw '-PluginOnly requires -Deploy.' }
 $root = $PSScriptRoot
 $env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'
 $env:NUGET_PACKAGES = Join-Path $root 'p'
-foreach ($project in @('tests\FaithTests.csproj', 'src\Radiance.csproj', 'tests\Native\PlagueNativeTests.csproj', 'tests\RangeNative\RangeNativeTests.csproj')) {
+foreach ($project in @('tests\FaithTests.csproj', 'src\Radiance.csproj', 'tests\Native\PlagueNativeTests.csproj', 'tests\RangeNative\RangeNativeTests.csproj', 'tests\SkillAudioNative\SkillAudioNative.csproj')) {
     & dotnet restore (Join-Path $root $project) --configfile (Join-Path $root 'NuGet.Config') --packages $env:NUGET_PACKAGES
     if ($LASTEXITCODE -ne 0) { throw "Restore failed: $project" }
 }
@@ -18,6 +18,10 @@ if ($LASTEXITCODE -ne 0) { throw 'Native regression build failed' }
 & dotnet build (Join-Path $root 'tests\RangeNative\RangeNativeTests.csproj') -c Release --no-restore
 if ($LASTEXITCODE -ne 0) { throw 'Range regression build failed' }
 & (Join-Path $root 'tests\RunPlagueRangeTests.ps1')
+& dotnet build (Join-Path $root 'tests\SkillAudioNative\SkillAudioNative.csproj') -c Release --no-restore
+if ($LASTEXITCODE -ne 0) { throw 'SkillAudio native regression build failed' }
+& (Join-Path $root 'tests\SkillAudioNative\bin\Release\net48\SkillAudioNative.exe')
+if ($LASTEXITCODE -ne 0) { throw 'SkillAudio native regression tests failed' }
 & (Join-Path $root 'tests\VerifyPlagueIntegration.ps1')
 & (Join-Path $root 'tests\VerifyPlagueRangeIntegration.ps1')
 & (Join-Path $root 'tests\VerifyFeatherIntegration.ps1')

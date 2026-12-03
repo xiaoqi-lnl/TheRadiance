@@ -94,7 +94,9 @@ internal sealed class HomingOrb : CosmeticSprite
             Vector2 direction=(selected.pos-pos).normalized;
             SkillEffectMath.Hit(creature,selected,owner,direction,damage,Creature.DamageType.Explosion,plague,direction*4f);
         }
-        var burst=new OrbBurstEffect(owner,pos,explosionRadius);room.AddObject(burst);track?.Invoke(burst);Destroy();
+        var burst=new OrbBurstEffect(owner,pos,explosionRadius);room.AddObject(burst);track?.Invoke(burst);
+        SkillAudio.Play(SkillSoundEvent.OrbExplosion, room, pos);
+        Destroy();
     }
     public override void InitiateSprites(RoomCamera.SpriteLeaser l,RoomCamera c)
     {

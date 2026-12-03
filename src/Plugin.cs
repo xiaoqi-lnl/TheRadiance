@@ -63,6 +63,7 @@ public sealed class Plugin : BaseUnityPlugin
 
     private void OnEnable()
     {
+        SkillAudio.Attach(Config, SkillAudio.ModRootFromPluginLocation(Info.Location), message => Logger.LogWarning(message));
         On.RainWorld.OnModsInit += DmsModsInit;
         initialFaith = Config.Bind("Faith", "InitialFaith", 100d,
             new ConfigDescription("Starting faith each cycle (0-100).", new AcceptableValueRange<double>(0, 100)));
@@ -430,9 +431,9 @@ public sealed class Plugin : BaseUnityPlugin
         skills.Input.SetCasting(skills.Cast!=SkillIntent.None || laserState.IsActive);
         bool attacking=!simulationFrozen && physicalThrow && input.AllowSword;
         PhysicalObject target=attacking && canAttack && attack.Ready ? FlyingSword.FindPhysicalTarget(room,self,self.mainBodyChunk.pos) : null;
-        if(FlyingSword.TryFireVolley(self,target,attacking,canAttack,attack,faith,swordCost.Value,swordDamage.Value,swordCooldown.Value,
-            (shotTarget,damage,speed,offset)=>room.AddObject(new FlyingSword(self,shotTarget,damage,speed,offset,message=>Logger.LogInfo(message)))))
-        {room.PlaySound(SoundID.Slugcat_Throw_Spear,self.mainBodyChunk.pos,.6f,1.4f);}
+        TryFireVolleyWithSound(self, room, (PhysicalObject)target, attacking, canAttack, attack, faith, swordCost.Value,
+            swordDamage.Value, swordCooldown.Value,
+            (shotTarget, damage, speed, offset) => room.AddObject(new FlyingSword(self, shotTarget, damage, speed, offset, message => Logger.LogInfo(message))));
         bool moving=self.input[0].x!=0 || self.input[0].y!=0 || self.input[0].jmp || self.input[0].analogueDir.sqrMagnitude>.01f
             || (self.mainBodyChunk.pos-self.mainBodyChunk.lastPos).sqrMagnitude>1f || (self.bodyChunks[1].pos-self.bodyChunks[1].lastPos).sqrMagnitude>1f;
         bool meditate=active && !flight.IsFlying && !attacking && !input.BlockMeditation && !laserState.IsActive
@@ -557,8 +558,27 @@ public sealed class Plugin : BaseUnityPlugin
         }
         if(!faith.TrySpend(cost)){skills.ClearCast();if(intent==SkillIntent.Orb)skills.Input.StopOrbStream();skills.SetFeedback("SKILL: LOW FAITH");return;}
         player.room.AddObject(effect);skillObjects.Add(effect);
+        SkillSoundEvent? soundEvent = intent switch
+        {
+            SkillIntent.Orb => SkillSoundEvent.OrbLaunch,
+            SkillIntent.GroundSpikes => SkillSoundEvent.SpikesRelease,
+            SkillIntent.SwordRain => SkillSoundEvent.SwordRainRelease,
+            _ => null
+        };
+        if (soundEvent.HasValue) SkillAudio.Play(soundEvent.Value, player.room, player.mainBodyChunk.pos);
         skills.SetCooldown(intent,intent==SkillIntent.Orb?orbCooldown.Value:intent==SkillIntent.GroundSpikes?spikesCooldown.Value:rainCooldown.Value);
         skills.ClearCast();if(faith.Remaining<=0)player.Die();
+    }
+
+    private static bool TryFireVolleyWithSound(Player player, Room room, PhysicalObject target, bool held, bool canAct,
+        SwordAttackState attack, FaithState faith, double cost, float damage, double cooldown,
+        System.Action<PhysicalObject, float, float, float> launch)
+    {
+        bool fired = FlyingSword.TryFireVolley(player, target, held, canAct, attack, faith, cost, damage, cooldown, launch);
+        if (!fired) return false;
+        if (!SkillAudio.Play(SkillSoundEvent.SwordVolley, room, player.mainBodyChunk.pos))
+            room.PlaySound(SoundID.Slugcat_Throw_Spear, player.mainBodyChunk.pos, .6f, 1.4f);
+        return true;
     }
 
     private int RainLaneCount(Room room)=>SwordRainEffect.LaneCountForRoom(room,rainLaneSpacing.Value,maxRainLanes.Value,rainLanes.Value);

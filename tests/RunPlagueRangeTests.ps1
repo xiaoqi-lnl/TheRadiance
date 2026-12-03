@@ -9,10 +9,55 @@ if (!$testCoreModule.StartsWith($allowedDirectory, [StringComparison]::OrdinalIg
     throw "Refusing to patch assembly outside the isolated RangeNative output: $testCoreModule"
 }
 $originalBytes = [IO.File]::ReadAllBytes($testCoreModule)
+$patchedAssemblies = @()
 $patched = $false
 $module = $null
 $inputStream = $null
 $outputStream = $null
+function Patch-TestAssemblyMethod([string]$path,[string]$typeName,[string]$methodName,[int]$parameterCount,[string]$probeName,[string]$probeMethodName,[bool]$probeReturnsBool,[string[]]$parameterTypes) {
+    $fullPath=[IO.Path]::GetFullPath($path)
+    if (!$fullPath.StartsWith($allowedDirectory,[StringComparison]::OrdinalIgnoreCase)) { throw "Refusing to patch test dependency outside RangeNative output: $fullPath" }
+    $bytes=[IO.File]::ReadAllBytes($fullPath)
+    $input=[IO.MemoryStream]::new($bytes,$false)
+    $testModule=$null; $output=[IO.MemoryStream]::new()
+    try {
+        $resolver=[Mono.Cecil.DefaultAssemblyResolver]::new()
+        $resolver.AddSearchDirectory($rangeDirectory)
+        $resolver.AddSearchDirectory((Join-Path (Split-Path $rangeDirectory -Parent) 'Managed'))
+        $resolver.AddSearchDirectory('D:\SteamLibrary\steamapps\common\Rain World\BepInEx\core')
+        $reader=[Mono.Cecil.ReaderParameters]::new()
+        $reader.AssemblyResolver=$resolver
+        $testModule=[Mono.Cecil.ModuleDefinition]::ReadModule($input,$reader)
+        $declaring=$testModule.Types | Where-Object FullName -eq $typeName
+        $methods=@($declaring.Methods | Where-Object {
+            $_.Name -eq $methodName -and $_.Parameters.Count -eq $parameterCount -and
+            (!$parameterTypes -or (($_.Parameters | ForEach-Object { $_.ParameterType.FullName }) -join '|') -eq ($parameterTypes -join '|'))
+        })
+        if (!$declaring -or $methods.Count -ne 1) { throw "Expected one $typeName.$methodName/$parameterCount method; found $($methods.Count)." }
+        $target=$methods[0]
+        $runnerPath=Join-Path $rangeDirectory 'RangeNativeTests.exe'
+        $runnerName=[Reflection.AssemblyName]::GetAssemblyName($runnerPath)
+        $runnerRef=[Mono.Cecil.AssemblyNameReference]::new($runnerName.Name,$runnerName.Version)
+        $testModule.AssemblyReferences.Add($runnerRef)
+        $probeType=[Mono.Cecil.TypeReference]::new('', $probeName, $testModule, $runnerRef, $false)
+        $returnType=if($probeReturnsBool){$testModule.TypeSystem.Boolean}else{$testModule.TypeSystem.Void}
+        $probe=[Mono.Cecil.MethodReference]::new($probeMethodName,$returnType,$probeType)
+        $probe.HasThis=$false
+        if (!$target.IsStatic) { $probe.Parameters.Add([Mono.Cecil.ParameterDefinition]::new($testModule.ImportReference($target.DeclaringType))) }
+        foreach($parameter in $target.Parameters) { $probe.Parameters.Add([Mono.Cecil.ParameterDefinition]::new($testModule.ImportReference($parameter.ParameterType))) }
+        $target.ImplAttributes=[Mono.Cecil.MethodImplAttributes]::IL
+        $target.Body=[Mono.Cecil.Cil.MethodBody]::new($target)
+        $target.Body.MaxStackSize=$parameterCount+1
+        $il=$target.Body.GetILProcessor()
+        if(!$target.IsStatic){$il.Append([Mono.Cecil.Cil.Instruction]::Create([Mono.Cecil.Cil.OpCodes]::Ldarg_0))}
+        foreach($parameter in $target.Parameters){$il.Append([Mono.Cecil.Cil.Instruction]::Create([Mono.Cecil.Cil.OpCodes]::Ldarg,$parameter))}
+        $il.Append([Mono.Cecil.Cil.Instruction]::Create([Mono.Cecil.Cil.OpCodes]::Call,$probe))
+        $il.Append([Mono.Cecil.Cil.Instruction]::Create([Mono.Cecil.Cil.OpCodes]::Ret))
+        $testModule.Write($output)
+        [IO.File]::WriteAllBytes($fullPath,$output.ToArray())
+        $script:patchedAssemblies += ,@{Path=$fullPath;Bytes=$bytes}
+    } finally { if($testModule){$testModule.Dispose()}; if($resolver){$resolver.Dispose()}; $input.Dispose(); $output.Dispose() }
+}
 try {
     Add-Type -Path (Join-Path $rangeDirectory 'Mono.Cecil.dll')
     $inputStream = [IO.MemoryStream]::new($originalBytes, $false)
@@ -40,13 +85,17 @@ try {
     $module.Write($outputStream)
     $patched = $true
     [IO.File]::WriteAllBytes($testCoreModule, $outputStream.ToArray())
+    # Instrument only isolated RangeNative copies so actual production methods exercise real call sites.
+    Patch-TestAssemblyMethod (Join-Path $rangeDirectory 'TheRadiance.dll') 'TheRadiance.SkillAudio' 'Play' 3 'SkillAudioCallProbe' 'Play' $true $null
+    Patch-TestAssemblyMethod (Join-Path $rangeDirectory 'Assembly-CSharp.dll') 'Room' 'PlaySound' 4 'RoomSoundCallProbe' 'Record' $false @('SoundID','UnityEngine.Vector2','System.Single','System.Single')
 
     $env:COMPlus_JitMinOpts = '1'
-    if ($Filter) { & (Join-Path $rangeDirectory 'RangeNativeTests.exe') $Filter }
-    else { & (Join-Path $rangeDirectory 'RangeNativeTests.exe') }
+    if ($Filter) { & (Join-Path $rangeDirectory 'RangeNativeTests.exe') $Filter 2>&1 | ForEach-Object { Write-Host $_ } }
+    else { & (Join-Path $rangeDirectory 'RangeNativeTests.exe') 2>&1 | ForEach-Object { Write-Host $_ } }
     if ($LASTEXITCODE -ne 0) { throw 'Plague range/render regressions failed.' }
 } finally {
     if ($module) { $module.Dispose() }
+    foreach($entry in $patchedAssemblies){[IO.File]::WriteAllBytes($entry.Path,$entry.Bytes)}
     if ($inputStream) { $inputStream.Dispose() }
     if ($outputStream) { $outputStream.Dispose() }
     if ($patched) { [IO.File]::WriteAllBytes($testCoreModule, $originalBytes) }

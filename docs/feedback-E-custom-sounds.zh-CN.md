@@ -36,8 +36,8 @@ if (!SkillAudio.Play(SkillSoundEvent.SwordVolley, room, self.mainBodyChunk.pos))
     room.PlaySound(SoundID.Slugcat_Throw_Spear, self.mainBodyChunk.pos, .6f, 1.4f);
 ```
 
-将 `Attach` 放在 BepInEx 插件最早的 `Awake`/`OnEnable` 初始化路径；`modRoot` 指 The Radiance 模组目录。若从插件 DLL 位置推导，可使用 `Path.GetFullPath(Path.Combine(Path.GetDirectoryName(Info.Location), "..", "..", ".."))`。不能等到第一次出招或 `OnModsInit` 后才注册 SoundID。当前独立模块尚未改 `Plugin.cs` 或技能事件调用点；最终整合者需先按此接入 `Attach`，再在成功事件边界接入 `Play`。当前原生调用链是 `ProcessManager.CleanSlate -> InitSoundLoader -> new SoundLoader`，随后 RoomCamera 创建 VirtualMicrophone 并读取该 loader；因此在插件启用期注册早于实际进入游戏/创建摄像机。模块注册幂等。
+`Plugin.OnEnable` 已在其他初始化与 `OnModsInit` 订阅之前调用 `SkillAudio.Attach`。实际插件位于 `...\the-radiance\newest\plugins\TheRadiance.dll`；从 `Info.Location` 推导模组根目录时先取 `Path.GetDirectoryName(Info.Location)`，再向上两级（`plugins` → `newest` → `the-radiance`）。不能等到第一次出招或 `OnModsInit` 后才注册 SoundID。当前原生调用链是 `ProcessManager.CleanSlate -> InitSoundLoader -> new SoundLoader`，随后 RoomCamera 创建 VirtualMicrophone 并读取该 loader；插件启用时注册早于进入游戏创建 SoundLoader。模块注册幂等。
 
-`SkillSoundEvent` 的六项为 `SwordVolley`、`LaserFire`、`OrbLaunch`、`OrbExplosion`、`SpikesRelease`、`SwordRainRelease`。只在技能真实成功边界调用一次，不在 Draw、相机回调、雨 lane 或每个飞剑重复调用。`Room.PlaySound(id, position, volume, pitch)` 是 Rain World 的原生定位音效入口；它会按游戏的虚拟麦克风/相机混音契约路由，本模块只调用该入口一次。真实成功事件接线留给最终整合者，不属于此独立模块。
+`SkillSoundEvent` 的六项为 `SwordVolley`、`LaserFire`、`OrbLaunch`、`OrbExplosion`、`SpikesRelease`、`SwordRainRelease`。飞剑齐射在一次成功 volley 后派发，替代当前投掷声；`SkillAudio.Play` 返回 false 时仅回退到原声 `.6f, 1.4f`。激光在实际 Fire 锁存后派发；光球、地刺、剑雨在费用成功且对象加入房间后派发；光球爆炸只在幂等爆炸完成路径派发。取消、目标丢失、费用不足、冷却中及死亡/换房销毁不派发。不要从 Draw、相机回调、雨 lane 或每把飞剑重复调用。`Room.PlaySound(id, position, volume, pitch)` 是 Rain World 的原生定位音效入口；它会按游戏的虚拟麦克风/相机混音契约路由，本模块每个事件只调用该入口一次。
 
 本模块只接受位置和事件，不加载常驻 AudioSource、不做循环或热重载。合成测试 WAV 放在忽略的 `artifacts/feedback-E-native-tests`，不是用户素材或定稿。
