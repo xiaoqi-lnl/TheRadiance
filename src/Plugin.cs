@@ -3,14 +3,16 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using BepInEx;
+using BepInEx.Bootstrap;
 using BepInEx.Configuration;
 using HUD;
 using UnityEngine;
 
 namespace TheRadiance;
 
-[BepInPlugin(ModId, "The Radiance", "0.5.0")]
+[BepInPlugin(ModId, "The Radiance", "0.5.2")]
 [BepInDependency("slime-cubed.slugbase")]
+[BepInDependency("dressmyslugcat", BepInDependency.DependencyFlags.SoftDependency)]
 public sealed class Plugin : BaseUnityPlugin
 {
     public const string ModId = "local.theradiance";
@@ -35,9 +37,13 @@ public sealed class Plugin : BaseUnityPlugin
     private readonly ConditionalWeakTable<AbstractCreature, SwordAttackState> swordStates = new();
     private readonly ConditionalWeakTable<AbstractCreature, FlightState> flightStates = new();
     private readonly ConditionalWeakTable<Player, LightSource> meditationLights = new();
+    private bool dmsMainMenuHooked;
+    private bool dmsBindingWarningReported;
+    private bool dmsBindingRegistered;
 
     private void OnEnable()
     {
+        On.RainWorld.OnModsInit += DmsModsInit;
         initialFaith = Config.Bind("Faith", "InitialFaith", 100d,
             new ConfigDescription("Starting faith each cycle (0-100).", new AcceptableValueRange<double>(0, 100)));
         passiveDecay = Config.Bind("Faith", "DecayPerSecond", 0.4d,
@@ -61,9 +67,18 @@ public sealed class Plugin : BaseUnityPlugin
         var plagueDeathFaith = Config.Bind("Plague", "FaithOnDeath", 5d,
             new ConfigDescription("Faith from each infected death, only once.", new AcceptableValueRange<double>(0, 100)));
         var plagueBurstRadius = Config.Bind("Plague", "BurstRadius", 120f,
-            new ConfigDescription("Death-spore infection radius in pixels, blocked by solid terrain.", new AcceptableValueRange<float>(20, 500)));
+            new ConfigDescription("Death-spore infection radius in pixels; infection passes through terrain within the same room and ripple layer.", new AcceptableValueRange<float>(20, 500)));
         plague = new PlagueSystem(IsRadiance, RecoverFaith, plagueDamage.Value, plagueFaith.Value,
             plagueDeathFaith.Value, plagueBurstRadius.Value, message => Logger.LogInfo(message));
+        var auraImage = Config.Bind("PlagueVisuals", "AuraImage", PlagueRingArt.DefaultAuraImage,
+            "Optional square transparent PNG, relative to mod assets. Empty or unavailable uses the thin range ring. Restart after changing artwork.");
+        var deathImage = Config.Bind("PlagueVisuals", "DeathImage", PlagueRingArt.DefaultDeathImage,
+            "Optional separate death-spread ring PNG. Preserve a transparent center and draw the circular boundary at the canvas edges.");
+        var ringRotation = Config.Bind("PlagueVisuals", "RotationDegreesPerSecond", PlagueRingArt.DefaultRotation,
+            new ConfigDescription("Clockwise ring rotation per simulated second. 0 disables rotation; negative reverses it. Pause freezes rotation.",
+                new AcceptableValueRange<float>(-180f, 180f)));
+        plague.ConfigureRingArt(new PlagueRingArt(auraImage.Value, deathImage.Value, ringRotation.Value,
+            message => Logger.LogWarning(message)));
         plague.Attach();
         var featherEnabled = Config.Bind("FeatherTail", "Enabled", true, "Render custom tail feathers when artwork is installed. Tail physics are unchanged.");
         var featherScale = Config.Bind("FeatherTail", "Scale", 1f,
@@ -103,6 +118,15 @@ public sealed class Plugin : BaseUnityPlugin
 
     private void OnDisable()
     {
+        On.RainWorld.OnModsInit -= DmsModsInit;
+        if (dmsMainMenuHooked)
+        {
+            On.Menu.MainMenu.ctor -= DmsMainMenuCtor;
+            dmsMainMenuHooked = false;
+        }
+        dmsBindingWarningReported = false;
+        dmsBindingRegistered = false;
+        DmsDefaultSkinBinding.Remove(GetDmsAssembly());
         featherTail?.Detach();
         plague?.Detach();
         On.Player.Jump -= PlayerJump;
@@ -121,6 +145,49 @@ public sealed class Plugin : BaseUnityPlugin
         On.HUD.FoodMeter.ClearSprites -= ClearFoodMeter;
         foreach (FLabel label in labels.Values) label.RemoveFromContainer();
         labels.Clear();
+    }
+
+    private void DmsModsInit(On.RainWorld.orig_OnModsInit orig, RainWorld self)
+    {
+        orig(self);
+        if (dmsMainMenuHooked || GetDmsAssembly() == null) return;
+        On.Menu.MainMenu.ctor += DmsMainMenuCtor;
+        dmsMainMenuHooked = true;
+    }
+
+    private void DmsMainMenuCtor(On.Menu.MainMenu.orig_ctor orig, Menu.MainMenu self, ProcessManager manager, bool showRegionSpecificBkg)
+    {
+        orig(self, manager, showRegionSpecificBkg);
+        var dmsAssembly = GetDmsAssembly();
+        if (dmsAssembly == null) return;
+        try
+        {
+            bool registered = DmsDefaultSkinBinding.TryRegister(dmsAssembly);
+            if (registered && !dmsBindingRegistered)
+            {
+                Logger.LogInfo("Dress My Slugcat default appearance registered for Radiance.");
+                dmsBindingRegistered = true;
+            }
+            else if (!registered && !dmsBindingWarningReported)
+            {
+                Logger.LogWarning("Dress My Slugcat is enabled, but the Radiance skin atlas is not ready; no default appearance was registered.");
+                dmsBindingWarningReported = true;
+            }
+        }
+        catch (Exception exception)
+        {
+            if (!dmsBindingWarningReported)
+            {
+                Logger.LogWarning("Dress My Slugcat default appearance could not be registered: " + exception.GetBaseException().Message);
+                dmsBindingWarningReported = true;
+            }
+        }
+    }
+
+    private static System.Reflection.Assembly GetDmsAssembly()
+    {
+        if (!Chainloader.PluginInfos.TryGetValue("dressmyslugcat", out var info) || info.Instance == null) return null;
+        return info.Instance.GetType().Assembly;
     }
 
     private static bool IsRadiance(Player player) => player != null && player.SlugCatClass.value == CharacterId;
@@ -151,13 +218,13 @@ public sealed class Plugin : BaseUnityPlugin
         if (!IsRadiance(self)) { orig(self, eu); return; }
 
         FlightState flight = flightStates.GetValue(self.abstractCreature, _ => new FlightState());
-        if (IsGrounded(self)) flight.Cancel();
+        if (HasFlightSupport(self)) flight.Cancel();
 
         // Use this frame's input and actual displacement after vanilla has processed input/physics.
         orig(self, eu);
 
-        // Body contact may have been established by this frame's native collisions.
-        if (self.dead || IsGrounded(self)) flight.Cancel();
+        // Native movement may have landed or grabbed a beam during this update.
+        if (self.dead || HasFlightSupport(self)) flight.Cancel();
 
         FaithState state = StateFor(self);
         bool wasMeditating = state.IsMeditating;
@@ -232,10 +299,9 @@ public sealed class Plugin : BaseUnityPlugin
         // RWInput.PlayerInputLogic uses action 0 for Jump; GetButton preserves keyboard/gamepad bindings.
         Options.ControlSetup controls = self.room.game.rainWorld.options.controls[self.playerState.playerNumber];
         bool jumpReleased = controls.GetActive() && !controls.GetButton(0);
-        bool grounded = IsGrounded(self);
-        bool canToggleFlight = !grounded && self.Submersion <= 0.1f && !self.dead && self.Consious && self.room != null;
-        // checkInput runs before BodyChunk.Update, so a toggle affects this frame's physics.
-        if (flight.UpdateToggle(jumpPressed, jumpReleased, !grounded, canToggleFlight, !grounded))
+        // checkInput precedes physics and pole-jump handling. An attached Jump must
+        // remain a native departure jump, not toggle flight before leaving the beam.
+        if (UpdateFlightToggle(self, flight, jumpPressed, jumpReleased))
             Logger.LogInfo($"Flight mode {(flight.IsFlying ? "enabled" : "disabled")}.");
     }
 
@@ -380,5 +446,24 @@ public sealed class Plugin : BaseUnityPlugin
             labels.Remove(self);
         }
         orig(self);
+    }
+
+    private static bool HasFlightSupport(Player player) => IsGrounded(player)
+        || player.bodyMode == Player.BodyModeIndex.ClimbingOnBeam
+        || player.animation == Player.AnimationIndex.HangFromBeam
+        || player.animation == Player.AnimationIndex.GetUpOnBeam
+        || player.animation == Player.AnimationIndex.StandOnBeam
+        || player.animation == Player.AnimationIndex.ClimbOnBeam
+        || player.animation == Player.AnimationIndex.GetUpToBeamTip
+        || player.animation == Player.AnimationIndex.HangUnderVerticalBeam
+        || player.animation == Player.AnimationIndex.BeamTip
+        || player.animation == Player.AnimationIndex.ZeroGPoleGrab;
+
+    private static bool UpdateFlightToggle(Player player, FlightState flight, bool jumpPressed, bool jumpReleased)
+    {
+        // Beam tiles alone are not support: only vanilla's actual attachment states count.
+        bool airborne = !HasFlightSupport(player);
+        bool canToggle = airborne && player.Submersion <= 0.1f && !player.dead && player.Consious && player.room != null;
+        return flight.UpdateToggle(jumpPressed, jumpReleased, airborne, canToggle, airborne);
     }
 }
