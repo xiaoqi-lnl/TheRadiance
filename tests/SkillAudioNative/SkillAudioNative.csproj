@@ -16,7 +16,3 @@
     <Reference Include="UnityEngine.CoreModule"><HintPath>$(RainWorldDir)\RainWorld_Data\Managed\UnityEngine.CoreModule.dll</HintPath></Reference>
   </ItemGroup>
 </Project>
-
-
-
-

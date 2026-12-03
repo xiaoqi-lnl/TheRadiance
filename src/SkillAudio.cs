@@ -498,6 +498,3 @@ public static class SkillAudio
         catch { /* Optional-audio diagnostics never interrupt skill updates. */ }
     }
 }
-
-
-
