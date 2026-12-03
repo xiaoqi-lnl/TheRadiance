@@ -161,9 +161,9 @@ internal sealed class SwordRainEffect : CosmeticSprite
     {
         if(artwork!=null)
         {
-            var mesh=new TriangleMesh(artwork.name,new[]{new TriangleMesh.Triangle(0,1,2),new TriangleMesh.Triangle(0,2,3)},false,false){color=Color.white};
-            Vector2 tl=artwork.uvTopLeft,tr=artwork.uvTopRight,br=artwork.uvBottomRight,bl=artwork.uvBottomLeft;
-            mesh.UVvertices[0]=rotateRainArt?br:tl;mesh.UVvertices[1]=rotateRainArt?bl:tr;mesh.UVvertices[2]=rotateRainArt?tl:br;mesh.UVvertices[3]=rotateRainArt?tr:bl;
+            var triangles=new TriangleMesh.Triangle[lanes.Length*2];for(int i=0;i<lanes.Length;i++){int v=i*4,t=i*2;triangles[t]=new TriangleMesh.Triangle(v,v+1,v+2);triangles[t+1]=new TriangleMesh.Triangle(v,v+2,v+3);}var mesh=new TriangleMesh(artwork.name,triangles,false,false){color=Color.white};
+            Vector2 tl=artwork.uvTopLeft,tr=artwork.uvTopRight,br=artwork.uvBottomRight,bl=artwork.uvBottomLeft;Vector2 uv0=rotateRainArt?br:tl,uv1=rotateRainArt?bl:tr,uv2=rotateRainArt?tl:br,uv3=rotateRainArt?tr:bl;
+            for(int i=0;i<lanes.Length;i++){int v=i*4;mesh.UVvertices[v]=uv0;mesh.UVvertices[v+1]=uv1;mesh.UVvertices[v+2]=uv2;mesh.UVvertices[v+3]=uv3;}
             l.sprites=new FSprite[]{mesh};
         }
         else
