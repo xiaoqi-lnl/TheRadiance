@@ -28,3 +28,27 @@ internal static class OrbArtworkPresentation
         return ticks * (DegreesPerSimulationSecond / 40f);
     }
 }
+
+/// <summary>Holds the last pose actually presented when simulation pauses between simulation ticks.</summary>
+internal sealed class OrbArtworkClock
+{
+    private float lastPresentedDegrees;
+    private bool hasPresented;
+
+    internal float DrawDegrees(int ageTicks, float timeStacker, bool paused)
+    {
+        if (paused)
+        {
+            if (!hasPresented)
+            {
+                lastPresentedDegrees = OrbArtworkPresentation.RotationDegrees(ageTicks, 0f, true);
+                hasPresented = true;
+            }
+            return lastPresentedDegrees;
+        }
+
+        lastPresentedDegrees = OrbArtworkPresentation.RotationDegrees(ageTicks, timeStacker, false);
+        hasPresented = true;
+        return lastPresentedDegrees;
+    }
+}

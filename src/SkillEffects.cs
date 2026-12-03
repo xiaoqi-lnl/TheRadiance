@@ -59,7 +59,7 @@ internal sealed class SkillWarning : CosmeticSprite
 internal sealed class HomingOrb : CosmeticSprite
 {
     private const float HaloSize = 42f;
-    private readonly Player owner; private readonly PlagueSystem plague; private readonly Action<UpdatableAndDeletable> track; private readonly FAtlasElement artwork; private readonly float damage,explosionRadius,speed; private readonly int lifetimeTicks; private readonly HashSet<AbstractCreature> hit=new(); private Creature target; private int age;
+    private readonly Player owner; private readonly PlagueSystem plague; private readonly Action<UpdatableAndDeletable> track; private readonly FAtlasElement artwork; private readonly OrbArtworkClock artworkClock=new(); private readonly float damage,explosionRadius,speed; private readonly int lifetimeTicks; private readonly HashSet<AbstractCreature> hit=new(); private Creature target; private int age;
     internal HomingOrb(Player owner,Creature target,float damage,float explosionRadius,float speed,double lifetimeSeconds,PlagueSystem plague,Action<UpdatableAndDeletable> track=null):this(owner,target,damage,explosionRadius,speed,lifetimeSeconds,plague,track,null){}
     internal HomingOrb(Player owner,Creature target,float damage,float explosionRadius,float speed,double lifetimeSeconds,PlagueSystem plague,Action<UpdatableAndDeletable> track,FAtlasElement artwork){this.owner=owner;this.artwork=artwork;this.target=target;this.damage=damage;this.explosionRadius=explosionRadius;this.speed=speed;this.lifetimeTicks=Math.Max(1,Mathf.RoundToInt((float)lifetimeSeconds*40f));this.plague=plague;this.track=track;pos=lastPos=Plugin.FaceLaserHeadOrigin(owner,(target.mainBodyChunk.pos-owner.mainBodyChunk.pos).normalized);vel=(target.mainBodyChunk.pos-pos).normalized*speed;if(vel.sqrMagnitude<0.01f)vel=Vector2.up*speed;}
     public override void Update(bool eu)
@@ -76,21 +76,35 @@ internal sealed class HomingOrb : CosmeticSprite
     private Creature NearestTarget(){Creature best=null;float d=800*800;foreach(AbstractCreature abs in room.abstractRoom.creatures){Creature c=abs.realizedCreature;if(!SkillEffectMath.Eligible(c,owner))continue;float n=(c.mainBodyChunk.pos-pos).sqrMagnitude;if(n<d){d=n;best=c;}}return best;}
     private void Explode()
     {if(hit.Count>0){Destroy();return;}foreach(AbstractCreature abs in room.abstractRoom.creatures){Creature c=abs.realizedCreature;if(!SkillEffectMath.Eligible(c,owner)||!hit.Add(abs)||(c.mainBodyChunk.pos-pos).sqrMagnitude>explosionRadius*explosionRadius||!FlyingSword.ClearPath(room,pos,c.mainBodyChunk.pos))continue;BodyChunk chunk=c.mainBodyChunk;Vector2 dir=(chunk.pos-pos).normalized;SkillEffectMath.Hit(c,chunk,owner,dir,damage,Creature.DamageType.Explosion,plague,dir*4f);}var burst=new OrbBurstEffect(owner,pos,explosionRadius);room.AddObject(burst);track?.Invoke(burst);Destroy();}
-    public override void InitiateSprites(RoomCamera.SpriteLeaser l,RoomCamera c){l.sprites=new[]{new FSprite("Futile_White"){shader=c.game.rainWorld.Shaders["FlatLight"],color=PlagueEyes.Orange,alpha=.28f,anchorX=.5f,anchorY=.5f},new FSprite(artwork?.name??"Futile_White"){color=artwork==null?new Color(1f,.76f,.2f):Color.white,anchorX=.5f,anchorY=.5f}};AddToContainer(l,c,null);}
+    public override void InitiateSprites(RoomCamera.SpriteLeaser l,RoomCamera c)
+    {
+        var main=new FSprite(artwork?.name??"Futile_White")
+        {color=artwork==null?new Color(1f,.76f,.2f):Color.white,anchorX=.5f,anchorY=.5f};
+        var halo=new FSprite("Futile_White")
+        {shader=c.game.rainWorld.Shaders["FlatLight"],color=PlagueEyes.Orange,alpha=artwork == null ? .5f : .28f,anchorX=.5f,anchorY=.5f};
+        l.sprites=artwork==null?new[]{main,halo}:new[]{halo,main};
+        AddToContainer(l,c,null);
+    }
     public override void DrawSprites(RoomCamera.SpriteLeaser l,RoomCamera c,float ts,Vector2 cam)
     {
         base.DrawSprites(l,c,ts,cam);if(slatedForDeletetion||room!=c.room)return;
         Vector2 p=Vector2.Lerp(lastPos,pos,ts)-cam;
-        FSprite halo=l.sprites[0],orb=l.sprites[1];
-        halo.SetPosition(p);halo.width=halo.height=HaloSize;
-        orb.SetPosition(p);
-        if(artwork==null)orb.width=orb.height=12f;
+        FSprite orb,halo;
+        if(artwork==null)
+        {
+            orb=l.sprites[0];halo=l.sprites[1];
+            orb.SetPosition(p);orb.width=orb.height=12f;
+            halo.SetPosition(p);halo.width=halo.height=26f;
+        }
         else
         {
+            halo=l.sprites[0];orb=l.sprites[1];
+            halo.SetPosition(p);halo.width=halo.height=HaloSize;
+            orb.SetPosition(p);
             OrbArtworkSize size=OrbArtworkPresentation.Fit(artwork.sourceSize.x,artwork.sourceSize.y);
             orb.width=size.Width;orb.height=size.Height;
             bool paused=room.game!=null&&SwordMath.IsSimulationPaused(room.game.pauseMenu!=null,room.game.pauseUpdate,room.game.GamePaused);
-            orb.rotation=OrbArtworkPresentation.RotationDegrees(age,ts,paused);
+            orb.rotation=artworkClock.DrawDegrees(age,ts,paused);
         }
     }
 }

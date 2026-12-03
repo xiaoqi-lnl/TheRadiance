@@ -20,8 +20,12 @@ internal static class OrbArtworkPresentationCases
         Near(27f, OrbArtworkPresentation.RotationDegrees(1, 0f, false), "one active tick angle");
         Near(270f, OrbArtworkPresentation.RotationDegrees(10, 0f, false), "quarter active second angle");
         Near(1080f, OrbArtworkPresentation.RotationDegrees(40, 0f, false), "one active second angle");
-        Near(27f, OrbArtworkPresentation.RotationDegrees(1, .5f, true), "paused angle ignores interpolation");
-        Near(27f, OrbArtworkPresentation.RotationDegrees(1, 0f, true), "paused angle remains stable");
+        var clock = new OrbArtworkClock();
+        Near(13.5f, clock.DrawDegrees(0, .5f, false), "active fractional-frame pose");
+        Near(13.5f, clock.DrawDegrees(0, .9f, true), "pause freezes last presented pose");
+        Near(13.5f, clock.DrawDegrees(0, .1f, true), "paused redraw with different interpolation remains fixed");
+        Near(13.5f, clock.DrawDegrees(0, .5f, false), "same active frame across cameras does not advance");
+        Near(27f, clock.DrawDegrees(1, 0f, false), "resume continues from next simulation tick");
     }
 
     private static void Near(float expected, float actual, string label)
