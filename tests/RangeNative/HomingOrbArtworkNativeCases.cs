@@ -41,15 +41,10 @@ internal static class HomingOrbArtworkNativeCases
             var view = makeView(orb, room);
             var lease = view.Item1; var camera = view.Item2;
 
-            FContainer foreground = camera.ReturnFContainer("Foreground");
-            FSprite level = camera.levelGraphic;
-            Check(foreground.GetChildIndex(lease.sprites[0]) > foreground.GetChildIndex(level),
-                "custom-art Orb must draw after the level graphic, outside LevelColor shadow capture");
+            CheckEmissiveLayer(lease, camera);
             var repeated = makeView(orb, room);
             orb.AddToContainer(repeated.Item1, repeated.Item2, null);
-            Check(repeated.Item2.ReturnFContainer("Foreground").GetChildIndex(repeated.Item1.sprites[0]) >
-                repeated.Item2.ReturnFContainer("Foreground").GetChildIndex(repeated.Item2.levelGraphic),
-                "repeated AddToContainer must preserve custom Orb ordering");
+            CheckEmissiveLayer(repeated.Item1, repeated.Item2);
 
             Draw(orb, lease, camera, .5f);
             Check(lease.sprites.Length == 1, "custom-art Orb must not add a circular FlatLight backing layer");
@@ -69,15 +64,17 @@ internal static class HomingOrbArtworkNativeCases
             Near(.5f, main.anchorX, "center rotation anchor x"); Near(.5f, main.anchorY, "center rotation anchor y");
             Near(1, main.color.r, "art red tint"); Near(1, main.color.g, "art green tint"); Near(1, main.color.b, "art blue tint"); Near(1, main.alpha, "art sprite alpha");
             Near(13.5f, main.rotation, "half-tick production draw angle");
+            orb.lastPos=new Vector2(200,260);orb.pos=new Vector2(210,280);
+            orb.DrawSprites(lease,camera,.5f,new Vector2(17,29));
+            Near(188,main.x,"emissive Orb retains world-to-camera x");
+            Near(241,main.y,"emissive Orb retains world-to-camera y");
 
             int ageBeforeDraw = (int)Get(orb, "age");
             Vector2 velocityBeforeDraw = (Vector2)Get(orb, "vel");
             int hitCountBeforeDraw = (int)Get(orb, "hit").GetType().GetProperty("Count").GetValue(Get(orb, "hit"));
             var secondCameraView = makeView(orb, room);
             Draw(orb, secondCameraView.Item1, secondCameraView.Item2, .5f);
-            Check(secondCameraView.Item2.ReturnFContainer("Foreground").GetChildIndex(secondCameraView.Item1.sprites[0]) >
-                secondCameraView.Item2.ReturnFContainer("Foreground").GetChildIndex(secondCameraView.Item2.levelGraphic),
-                "each camera must place its custom Orb after that camera's level graphic");
+            CheckEmissiveLayer(secondCameraView.Item1, secondCameraView.Item2);
             Near(main.rotation, secondCameraView.Item1.sprites[0].rotation, "same-tick multiple-camera angle");
             Check((int)Get(orb, "age") == ageBeforeDraw, "sprite draws must not advance orb age");
             Check(((Vector2)Get(orb, "vel")).x == velocityBeforeDraw.x && ((Vector2)Get(orb, "vel")).y == velocityBeforeDraw.y, "sprite draws must not change projectile velocity");
@@ -126,6 +123,24 @@ internal static class HomingOrbArtworkNativeCases
             explicitOrb.AddToContainer(explicitView.Item1, explicitView.Item2, requested);
             Check(requested.GetChildIndex(explicitView.Item1.sprites[0]) >= 0,
                 "explicit caller container must be respected for custom artwork");
+        }
+    }
+
+    private static void CheckEmissiveLayer(RoomCamera.SpriteLeaser lease, RoomCamera camera)
+    {
+        var layers=(FContainer[])typeof(RoomCamera).GetField("SpriteLayers",Hidden).GetValue(camera);
+        var indices=(Dictionary<string,int>)typeof(RoomCamera).GetField("SpriteLayerIndex",Hidden).GetValue(camera);
+        int actual=Array.IndexOf(layers,lease.sprites[0].container);
+        foreach(string earlier in new[]{"Foreground","ForegroundLights","Water"})
+            Check(actual>indices[earlier],"emissive Orb must draw after "+earlier+"; later terrain/mask-dependent passes can cover a Foreground Orb");
+        Check(actual==indices["GrabShaders"],"Orb uses the last camera-zoomed world layer, not unzoomed UI");
+        Check(actual<indices["Bloom"]&&actual<indices["HUD"],"Orb must stay below global bloom and UI");
+        // Even lights/fog inserted later must remain below the projectile's stage.
+        foreach(string earlier in new[]{"Foreground","ForegroundLights"})
+        {
+            var overlay=new FSprite("Futile_White");camera.ReturnFContainer(earlier).AddChild(overlay);
+            Check(Array.IndexOf(layers,overlay.container)<actual,"late-added scene overlay must stay below Orb");
+            overlay.RemoveFromContainer();
         }
     }
 

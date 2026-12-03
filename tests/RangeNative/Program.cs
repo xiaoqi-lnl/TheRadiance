@@ -1801,8 +1801,12 @@ internal static class Program
     private static Tuple<RoomCamera.SpriteLeaser,RoomCamera> View(CosmeticSprite ring,Room room)
     {
         ring.room=room; var camera=Bare<RoomCamera>(); Set(camera,"room",room); camera.game=room.game;
-        Set(camera,"SpriteLayers",new[]{new FContainer(),new FContainer()});
-        Set(camera,"SpriteLayerIndex",new Dictionary<string,int>{{"Foreground",1},{"Midground",0}});
+        // RoomCamera's actual world/postprocess/UI ordering, not a two-layer approximation.
+        string[] names={"Shadows","BackgroundShortcuts","Background","Midground","Items","Foreground","Sand","ForegroundLights","Shortcuts","Water","GrabShaders","Bloom","WarpPoint","HUD","HUD2"};
+        var layers=new FContainer[names.Length]; var indices=new Dictionary<string,int>();
+        for(int i=0;i<names.Length;i++){layers[i]=new FContainer();indices.Add(names[i],i);}
+        Set(camera,"SpriteLayers",layers);
+        Set(camera,"SpriteLayerIndex",indices);
         camera.levelGraphic=new FSprite("Futile_White"); camera.ReturnFContainer("Foreground").AddChild(camera.levelGraphic);
         var lease=Bare<RoomCamera.SpriteLeaser>(); ring.InitiateSprites(lease,camera);
         return Tuple.Create(lease,camera);

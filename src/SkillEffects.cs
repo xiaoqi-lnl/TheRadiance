@@ -113,13 +113,10 @@ internal sealed class HomingOrb : CosmeticSprite
     }
     public override void AddToContainer(RoomCamera.SpriteLeaser leaser,RoomCamera camera,FContainer container)
     {
-        // Custom PNGs use the foreground so LevelColor's shadow GrabPass cannot
-        // turn their transparent edge pixels into a dark silhouette. Keep the
-        // procedural orb on CosmeticSprite's original Midground path.
-        bool foregroundArtwork=artwork!=null&&container==null;
-        base.AddToContainer(leaser,camera,container??(foregroundArtwork?camera.ReturnFContainer("Foreground"):null));
-        if(foregroundArtwork)
-            foreach(FSprite sprite in leaser.sprites) sprite.MoveInFrontOfOtherNode(camera.levelGraphic);
+        // Emissive PNGs must draw after both LevelColor's shadow grab and the
+        // later terrain/mask-dependent lights and fog. GrabShaders is still a
+        // camera-transformed world layer, below global bloom and the HUD.
+        base.AddToContainer(leaser,camera,container??(artwork!=null?camera.ReturnFContainer("GrabShaders"):null));
     }
     public override void DrawSprites(RoomCamera.SpriteLeaser l,RoomCamera c,float ts,Vector2 cam)
     {
