@@ -5,7 +5,7 @@ $root = $PSScriptRoot
 $mod = Join-Path $root 'mod'
 $instructions = Join-Path $root 'docs\FRIENDS_INSTALL.zh-CN.txt'
 $artifactDir = Join-Path $root 'artifacts'
-$zipPath = Join-Path $artifactDir 'TheRadiance-0.6.4-Friends.zip'
+$zipPath = Join-Path $artifactDir 'TheRadiance-0.6.5-Friends.zip'
 if (!(Test-Path -LiteralPath $instructions -PathType Leaf)) { throw "Missing friend instructions: $instructions" }
 if (!$SkipBuild) {
     & (Join-Path $root 'build.ps1')
@@ -16,7 +16,7 @@ $dllPath = Join-Path $mod 'newest\plugins\TheRadiance.dll'
 $paths = @($metadataPath,$dllPath,(Join-Path $mod 'slugbase\radiance.json'),(Join-Path $mod 'illustrations\radiance_feather.png'))
 foreach ($path in $paths) { if (!(Test-Path -LiteralPath $path -PathType Leaf)) { throw "Required package input missing: $path" } }
 $metadata = Get-Content -LiteralPath $metadataPath -Raw | ConvertFrom-Json
-if ($metadata.version -ne '0.6.4') { throw "modinfo version must be 0.6.4; found '$($metadata.version)'" }
+if ($metadata.version -ne '0.6.5') { throw "modinfo version must be 0.6.5; found '$($metadata.version)'" }
 $assemblyVersion = [Reflection.AssemblyName]::GetAssemblyName($dllPath).Version.ToString()
 $expectedAssemblyVersion = [Version]::Parse("$($metadata.version).0")
 if ([Version]$assemblyVersion -ne $expectedAssemblyVersion) { throw "DLL assembly version '$assemblyVersion' does not match modinfo $($metadata.version)" }

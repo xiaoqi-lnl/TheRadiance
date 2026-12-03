@@ -21,6 +21,6 @@ radiance_death_ring.png：死亡传播环。
 把自定义技能图放在已安装MOD文件夹的 illustrations/ 下；改完后完整重启游戏。
 radiance_orb.png：建议64×64，图案中心对齐。
 radiance_spike.png：建议32×128，尖端朝上，底部中央作为落地根部。
-radiance_rain_sword.png：建议32×128，尖端朝下，剑柄朝上。
+radiance_rain_sword.png：任意尺寸均可，完整保留图像比例；默认尖端朝下。尖端朝上的素材可设置 `[SkillArtwork] RainSwordRotate180 = true` 旋转180度。
 建议透明背景；其它尺寸可用，贴图会适配现有世界几何，不改变命中范围、费用或伤害。原色保留。
 缺失、损坏或全透明图片会自动保留程序绘制效果。三张PNG为可选个人素材，不进入代码包或版本库。

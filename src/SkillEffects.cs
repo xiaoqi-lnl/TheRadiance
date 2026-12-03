@@ -147,15 +147,32 @@ internal sealed class GroundSpikesEffect : CosmeticSprite
 }
 internal sealed class SwordRainEffect : CosmeticSprite
 {
-    private readonly Player owner;private readonly PlagueSystem plague;private readonly FAtlasElement artwork;private readonly float damage,laneWidth;private readonly int travelTicks;private readonly HashSet<AbstractCreature> hit=new();private readonly float[] lanes;private int age;
+    private readonly Player owner;private readonly PlagueSystem plague;private readonly FAtlasElement artwork;private readonly float damage,laneWidth;private readonly int travelTicks;private readonly HashSet<AbstractCreature> hit=new();private readonly float[] lanes;private readonly bool rotateRainArt;private int age;
     internal SwordRainEffect(Player owner,float damage,int laneCount,float laneWidth,double travelSeconds,PlagueSystem plague):this(owner,damage,laneCount,laneWidth,travelSeconds,plague,null){}
-    internal SwordRainEffect(Player owner,float damage,int laneCount,float laneWidth,double travelSeconds,PlagueSystem plague,FAtlasElement artwork){this.owner=owner;this.artwork=artwork;this.damage=damage;this.laneWidth=laneWidth;this.travelTicks=Math.Max(1,Mathf.RoundToInt((float)travelSeconds*40f));this.plague=plague;lanes=new float[Math.Max(1,laneCount)];for(int i=0;i<lanes.Length;i++)lanes[i]=roomWidth(owner.room)*(i+.5f)/lanes.Length;pos=lastPos=Vector2.zero;}
+    internal SwordRainEffect(Player owner,float damage,int laneCount,float laneWidth,double travelSeconds,PlagueSystem plague,FAtlasElement artwork):this(owner,damage,laneCount,laneWidth,travelSeconds,plague,artwork,false){}
+    internal SwordRainEffect(Player owner,float damage,int laneCount,float laneWidth,double travelSeconds,PlagueSystem plague,FAtlasElement artwork,bool rotateRainArt){this.owner=owner;this.artwork=artwork;this.rotateRainArt=rotateRainArt;this.damage=damage;this.laneWidth=laneWidth;this.travelTicks=Math.Max(1,Mathf.RoundToInt((float)travelSeconds*40f));this.plague=plague;lanes=new float[Math.Max(1,laneCount)];for(int i=0;i<lanes.Length;i++)lanes[i]=roomWidth(owner.room)*(i+.5f)/lanes.Length;pos=lastPos=Vector2.zero;}
     private static float roomWidth(Room room)=>room.PixelWidth;
     internal static int LaneCountForRoom(Room room,float laneSpacing,int maxLanes,int manualLanes)
     {if(room==null)return 1;int cap=Math.Max(1,maxLanes);if(laneSpacing<=0)return Mathf.Clamp(manualLanes,1,cap);return Mathf.Clamp(Mathf.CeilToInt(room.PixelWidth/laneSpacing),1,cap);}
     public override void Update(bool eu)
     {if(owner.dead||owner.room!=room||owner.inShortcut||owner.enteringShortCut.HasValue){Destroy();return;}if(SwordMath.IsSimulationPaused(room.game.pauseMenu!=null,room.game.pauseUpdate,room.game.GamePaused))return;float old=room.PixelHeight*(1f-age/(float)travelTicks);age++;float now=room.PixelHeight*(1f-age/(float)travelTicks);foreach(AbstractCreature abs in room.abstractRoom.creatures){Creature c=abs.realizedCreature;if(!SkillEffectMath.Eligible(c,owner)||hit.Contains(abs))continue;foreach(BodyChunk chunk in c.bodyChunks)if(chunk.pos.y+chunk.rad>=now&&chunk.pos.y-chunk.rad<=old&&NearLane(chunk.pos.x,chunk.rad)){hit.Add(abs);SkillEffectMath.Hit(c,chunk,owner,Vector2.down,damage,Creature.DamageType.Stab,plague);break;}}if(age>=travelTicks)Destroy();}
     private bool NearLane(float x,float radius){foreach(float lane in lanes)if(Mathf.Abs(x-lane)<=radius+laneWidth*0.5f)return true;return false;}
-      public override void InitiateSprites(RoomCamera.SpriteLeaser l,RoomCamera c){var triangles=new TriangleMesh.Triangle[lanes.Length*3];for(int i=0;i<lanes.Length;i++){int v=i*5,t=i*3;triangles[t]=new TriangleMesh.Triangle(v,v+1,v+2);triangles[t+1]=new TriangleMesh.Triangle(v,v+2,v+3);triangles[t+2]=new TriangleMesh.Triangle(v,v+3,v+4);}var mesh=new TriangleMesh(artwork?.name??"Futile_White",triangles,false,false){color=artwork==null?new Color(1f,.9f,.58f):Color.white};if(artwork!=null)for(int i=0;i<lanes.Length;i++){int v=i*5;Vector2 bottomCenter=(artwork.uvBottomLeft+artwork.uvBottomRight)*.5f;mesh.UVvertices[v]=artwork.uvTopLeft;mesh.UVvertices[v+1]=artwork.uvTopRight;mesh.UVvertices[v+2]=Vector2.Lerp(artwork.uvTopRight,artwork.uvBottomRight,.85f);mesh.UVvertices[v+3]=bottomCenter;mesh.UVvertices[v+4]=Vector2.Lerp(artwork.uvTopLeft,artwork.uvBottomLeft,.85f);}l.sprites=new FSprite[]{mesh};AddToContainer(l,c,null);}
-      public override void DrawSprites(RoomCamera.SpriteLeaser l,RoomCamera c,float ts,Vector2 cam){base.DrawSprites(l,c,ts,cam);if(slatedForDeletetion||room!=c.room)return;float y=room.PixelHeight*(1f-(age+ts)/travelTicks)-cam.y;var mesh=(TriangleMesh)l.sprites[0];float half=laneWidth*.5f,point=Mathf.Min(12f,40f);for(int i=0;i<lanes.Length;i++){int v=i*5;float x=lanes[i]-cam.x;mesh.MoveVertice(v,new Vector2(x-half,y+40));mesh.MoveVertice(v+1,new Vector2(x+half,y+40));mesh.MoveVertice(v+2,new Vector2(x+half,y-40+point));mesh.MoveVertice(v+3,new Vector2(x,y-40));mesh.MoveVertice(v+4,new Vector2(x-half,y-40+point));}}
+    public override void InitiateSprites(RoomCamera.SpriteLeaser l,RoomCamera c)
+    {
+        if(artwork!=null)
+        {
+            var mesh=new TriangleMesh(artwork.name,new[]{new TriangleMesh.Triangle(0,1,2),new TriangleMesh.Triangle(0,2,3)},false,false){color=Color.white};
+            Vector2 tl=artwork.uvTopLeft,tr=artwork.uvTopRight,br=artwork.uvBottomRight,bl=artwork.uvBottomLeft;
+            mesh.UVvertices[0]=rotateRainArt?br:tl;mesh.UVvertices[1]=rotateRainArt?bl:tr;mesh.UVvertices[2]=rotateRainArt?tl:br;mesh.UVvertices[3]=rotateRainArt?tr:bl;
+            l.sprites=new FSprite[]{mesh};
+        }
+        else
+        {
+            var triangles=new TriangleMesh.Triangle[lanes.Length*3];for(int i=0;i<lanes.Length;i++){int v=i*5,t=i*3;triangles[t]=new TriangleMesh.Triangle(v,v+1,v+2);triangles[t+1]=new TriangleMesh.Triangle(v,v+2,v+3);triangles[t+2]=new TriangleMesh.Triangle(v,v+3,v+4);}l.sprites=new FSprite[]{new TriangleMesh("Futile_White",triangles,false,false){color=new Color(1f,.9f,.58f)}};
+        }
+        AddToContainer(l,c,null);
+    }
+    public override void DrawSprites(RoomCamera.SpriteLeaser l,RoomCamera c,float ts,Vector2 cam)
+    {
+        base.DrawSprites(l,c,ts,cam);if(slatedForDeletetion||room!=c.room)return;float y=room.PixelHeight*(1f-(age+ts)/travelTicks)-cam.y;var mesh=(TriangleMesh)l.sprites[0];if(artwork!=null){float half=laneWidth*.5f,visualHeight=laneWidth*artwork.sourceSize.y/artwork.sourceSize.x;for(int i=0;i<lanes.Length;i++){int v=i*4;float x=lanes[i]-cam.x;mesh.MoveVertice(v,new Vector2(x-half,y+visualHeight*.5f));mesh.MoveVertice(v+1,new Vector2(x+half,y+visualHeight*.5f));mesh.MoveVertice(v+2,new Vector2(x+half,y-visualHeight*.5f));mesh.MoveVertice(v+3,new Vector2(x-half,y-visualHeight*.5f));}}else{float half=laneWidth*.5f,point=Mathf.Min(12f,40f);for(int i=0;i<lanes.Length;i++){int v=i*5;float x=lanes[i]-cam.x;mesh.MoveVertice(v,new Vector2(x-half,y+40));mesh.MoveVertice(v+1,new Vector2(x+half,y+40));mesh.MoveVertice(v+2,new Vector2(x+half,y-40+point));mesh.MoveVertice(v+3,new Vector2(x,y-40));mesh.MoveVertice(v+4,new Vector2(x-half,y-40+point));}}}
 }

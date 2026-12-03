@@ -27,6 +27,7 @@ internal static class Program
             ("Actual Plugin Orb precheck rejects unavailable starts and a held stream repeats paid spawns on cooldown", PluginSkillPrecheckNative),
             ("Native orb explosion mesh expands and fades on active ticks, then cleans up", OrbBurstVisualNative),
             ("Custom skill atlas art preserves world geometry, tip UVs, white color, and procedural fallback", SkillArtworkNative),
+("Provided rain art keeps its full aspect ratio and rotates down without changing procedural geometry", RainArtworkAspectNative),
             ("Native skill warning and active visuals render as a single contact sheet", SkillVisualContactSheetNative),
             ("Native draw hook observes a true frozen key release and cancels orb charge", FrozenReleaseNative),
             ("Production Blunt beam runs native Creature.Violence with base and type resistance before fatal infection", NativeLaserViolence),
@@ -900,6 +901,44 @@ internal static class Program
         Type spikeType=Plugin.GetType("TheRadiance.GroundSpikesEffect",true);var spikes=Activator.CreateInstance(spikeType,Hidden,null,new object[]{f.Owner,10f,256,20f,100f,8,f.Plague,loadedSpike},null);Set(spikes,"age",7);var spikeView=View((CosmeticSprite)spikes,f.Room);((CosmeticSprite)spikes).DrawSprites(spikeView.Item1,spikeView.Item2,1,Vector2.zero);var spikeMesh=(TriangleMesh)spikeView.Item1.sprites[0];True(spikeMesh.element.name==spikeArt.name);True(spikeMesh.UVvertices[2].y>spikeMesh.UVvertices[0].y,"Spike tip must sample the top of the complete image");Near(0,spikeMesh.UVvertices[0].x);Near(1,spikeMesh.UVvertices[1].x);True(spikeMesh.vertices[2].y>spikeMesh.vertices[0].y);Near(1,spikeMesh.color.r);Near(1,spikeMesh.color.g);Near(1,spikeMesh.color.b);
         Type rainType=Plugin.GetType("TheRadiance.SwordRainEffect",true);var rain=Activator.CreateInstance(rainType,Hidden,null,new object[]{f.Owner,10f,30,8f,.6d,f.Plague,loadedRain},null);var rainView=View((CosmeticSprite)rain,f.Room);((CosmeticSprite)rain).DrawSprites(rainView.Item1,rainView.Item2,1,Vector2.zero);var rainMesh=(TriangleMesh)rainView.Item1.sprites[0];True(rainMesh.element.name==rainArt.name);True(rainMesh.UVvertices[3].y<rainMesh.UVvertices[0].y,"Rain tip must sample the bottom of the complete image");Near(1,rainMesh.UVvertices[0].y);Near(0,rainMesh.UVvertices[3].y);True(rainMesh.vertices[3].y<rainMesh.vertices[0].y);Near(1,rainMesh.color.r);Near(1,rainMesh.color.g);Near(1,rainMesh.color.b);
         WriteSkillArtworkPreview(orbView.Item1.sprites[0],spikeMesh,rainMesh,fixturePaths[0],fixturePaths[3],fixturePaths[4]);
+    }
+    private static void RainArtworkAspectNative()
+    {
+        var f=new Fixture();ClearTiles(f.Room);FAtlasElement art=Element("RainAspect59x469",59,469);
+        var all=(Dictionary<string,FAtlasElement>)typeof(FAtlasManager).GetField("_allElementsByName",Hidden).GetValue(Futile.atlasManager);all.Add(art.name,art);
+        Type type=Plugin.GetType("TheRadiance.SwordRainEffect",true);
+        object custom=Activator.CreateInstance(type,Hidden,null,new object[]{f.Owner,10f,1,8f,.6d,f.Plague,art,true},null);
+        var view=View((CosmeticSprite)custom,f.Room);((CosmeticSprite)custom).DrawSprites(view.Item1,view.Item2,1,new Vector2(17,29));
+        TriangleMesh mesh=(TriangleMesh)view.Item1.sprites[0];True(mesh.vertices.Length==4,"Custom rain art should use one full rectangular quad per lane");
+        float width=mesh.vertices[1].x-mesh.vertices[0].x,height=mesh.vertices[0].y-mesh.vertices[3].y;Near(8,width);Near(8*469d/59d,height);Near(59d/469d,width/height);
+        Near(1,mesh.UVvertices[0].x);Near(0,mesh.UVvertices[0].y);Near(0,mesh.UVvertices[1].x);Near(0,mesh.UVvertices[1].y);
+        Near(0,mesh.UVvertices[2].x);Near(1,mesh.UVvertices[2].y);Near(1,mesh.UVvertices[3].x);Near(1,mesh.UVvertices[3].y);
+        Near(1,mesh.color.r);Near(1,mesh.color.g);Near(1,mesh.color.b);Near(art.sourceSize.x,59);Near(art.sourceSize.y,469);
+        Near((f.Room.PixelWidth/2f)-17,(mesh.vertices[0].x+mesh.vertices[1].x)/2);Near(f.Room.PixelHeight*(1f-1f/24f)-29+height*.5f-40,mesh.vertices[0].y-40);
+        object original=Activator.CreateInstance(type,Hidden,null,new object[]{f.Owner,10f,1,8f,.6d,f.Plague,art,false},null);
+        var originalView=View((CosmeticSprite)original,f.Room);((CosmeticSprite)original).DrawSprites(originalView.Item1,originalView.Item2,1,Vector2.zero);
+        TriangleMesh originalMesh=(TriangleMesh)originalView.Item1.sprites[0];True(originalMesh.vertices.Length==4);Near(8*469d/59d,originalMesh.vertices[0].y-originalMesh.vertices[3].y);
+        Near(0,originalMesh.UVvertices[0].x);Near(1,originalMesh.UVvertices[0].y);Near(1,originalMesh.UVvertices[1].x);Near(1,originalMesh.UVvertices[1].y);
+        var fallback=Activator.CreateInstance(type,Hidden,null,new object[]{f.Owner,10f,1,8f,.6d,f.Plague},null);var fallbackView=View((CosmeticSprite)fallback,f.Room);((CosmeticSprite)fallback).DrawSprites(fallbackView.Item1,fallbackView.Item2,1,Vector2.zero);
+        var fallbackMesh=(TriangleMesh)fallbackView.Item1.sprites[0];True(fallbackMesh.vertices.Length==5);Near(80,fallbackMesh.vertices[0].y-fallbackMesh.vertices[3].y);
+        string external=Path.Combine("D:\\SteamLibrary\\steamapps\\common\\Rain World\\RainWorld_Data\\StreamingAssets\\mods\\the-radiance\\illustrations\\radiance_rain_sword.png");
+        if(File.Exists(external))WriteRainArtworkPreview(mesh,external,Path.Combine("artifacts","rain-art-aspect","rain-user-art-mesh-preview.png"));
+    }
+    private static FAtlasElement Element(string name,int width,int height) => new FAtlasElement{
+        name=name,sourceSize=new Vector2(width,height),sourcePixelSize=new Vector2(width,height),sourceRect=new Rect(0,0,width,height),uvRect=new Rect(0,0,1,1),uvTopLeft=new Vector2(0,1),uvTopRight=new Vector2(1,1),uvBottomRight=new Vector2(1,0),uvBottomLeft=new Vector2(0,0)
+    };
+    private static void WriteRainArtworkPreview(TriangleMesh mesh,string image,string output)
+    {
+        using(var bitmap=new Bitmap(420,500))using(var texture=new Bitmap(image))using(var graphics=System.Drawing.Graphics.FromImage(bitmap))
+        {
+            graphics.Clear(System.Drawing.Color.FromArgb(25,30,42));graphics.InterpolationMode=InterpolationMode.NearestNeighbor;
+            PointF[] points=new PointF[4];Vector2 center=(mesh.vertices[0]+mesh.vertices[2])*.5f;float scale=4f;
+            for(int i=0;i<4;i++){Vector2 v=mesh.vertices[i]-center;points[i]=new PointF(210+v.x*scale,250-v.y*scale);}
+            var t1=mesh.triangles[0];DrawTexturedTriangle(bitmap,texture,points[t1.a],points[t1.b],points[t1.c],mesh.UVvertices[t1.a],mesh.UVvertices[t1.b],mesh.UVvertices[t1.c]);
+            var t2=mesh.triangles[1];DrawTexturedTriangle(bitmap,texture,points[t2.a],points[t2.b],points[t2.c],mesh.UVvertices[t2.a],mesh.UVvertices[t2.b],mesh.UVvertices[t2.c]);
+            using(var pen=new Pen(System.Drawing.Color.White,1))graphics.DrawPolygon(pen,points);
+            Directory.CreateDirectory(Path.GetDirectoryName(output));bitmap.Save(output);
+        }
     }
     private static string[] WriteSkillArtFixturePngs()
     {

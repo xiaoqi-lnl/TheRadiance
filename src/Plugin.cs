@@ -11,7 +11,7 @@ using UnityEngine;
 
 namespace TheRadiance;
 
-[BepInPlugin(ModId, "The Radiance", "0.6.4")]
+[BepInPlugin(ModId, "The Radiance", "0.6.5")]
 [BepInDependency("slime-cubed.slugbase")]
 [BepInDependency("dressmyslugcat", BepInDependency.DependencyFlags.SoftDependency)]
 public sealed class Plugin : BaseUnityPlugin
@@ -53,6 +53,7 @@ public sealed class Plugin : BaseUnityPlugin
     private ConfigEntry<float> orbDamage, orbRadius, orbSpeed, spikesDamage, spikeHeight, spikeSpacing, rainDamage, rainWidth, rainLaneSpacing;
     private ConfigEntry<int> maxSpikeAnchors, spikeActiveTicks, rainLanes, maxRainLanes;
     private ConfigEntry<string> orbImagePath, spikeImagePath, rainImagePath;
+    private ConfigEntry<bool> rainSwordRotate180;
     private SkillArtwork skillArtwork;
     private readonly Dictionary<AbstractCreature, SkillPlayerState> skillStates = new();
     private readonly List<UpdatableAndDeletable> skillObjects = new();
@@ -120,7 +121,8 @@ public sealed class Plugin : BaseUnityPlugin
         rainTravel = Config.Bind("SwordRain", "TravelSeconds", .6d, new ConfigDescription("Top-to-bottom active travel time.", new AcceptableValueRange<double>(.1,5)));
         orbImagePath=Config.Bind("SkillArtwork","OrbImage",SkillArtwork.DefaultOrbImage,"Optional PNG path relative to the mod folder; leave empty or missing to use the procedural orb.");
         spikeImagePath=Config.Bind("SkillArtwork","SpikeImage",SkillArtwork.DefaultSpikeImage,"Optional PNG path relative to the mod folder; tip points up, root at bottom center.");
-        rainImagePath=Config.Bind("SkillArtwork","RainSwordImage",SkillArtwork.DefaultRainImage,"Optional PNG path relative to the mod folder; tip points down, handle at top.");
+        rainImagePath=Config.Bind("SkillArtwork","RainSwordImage",SkillArtwork.DefaultRainImage,"Optional PNG path relative to the mod folder; image aspect and full silhouette are preserved.");
+        rainSwordRotate180=Config.Bind("SkillArtwork","RainSwordRotate180",false,"Rotate custom rain sword art 180 degrees; useful when source art points up.");
         skillArtwork=new SkillArtwork(orbImagePath.Value,spikeImagePath.Value,rainImagePath.Value,message=>Logger.LogWarning(message));
         var plagueDamage = Config.Bind("Plague", "DamagePerSecond", 0.25f,
             new ConfigDescription("Base infection damage each simulated second; native resistances still apply.", new AcceptableValueRange<float>(0, 10)));
@@ -508,7 +510,7 @@ public sealed class Plugin : BaseUnityPlugin
         {
             case SkillIntent.Orb:effect=new HomingOrb(player,orbTarget,orbDamage.Value,orbRadius.Value,orbSpeed.Value,orbLifetime.Value,plague,item=>skillObjects.Add(item),skillArtwork?.Orb());break;
             case SkillIntent.GroundSpikes:effect=new GroundSpikesEffect(player,spikesDamage.Value,maxSpikeAnchors.Value,spikeSpacing.Value,spikeHeight.Value,spikeActiveTicks.Value,plague,skillArtwork?.Spike());if(!((GroundSpikesEffect)effect).HasAnyAnchor){skills.ClearCast();return;}break;
-            case SkillIntent.SwordRain:effect=new SwordRainEffect(player,rainDamage.Value,RainLaneCount(player.room),rainWidth.Value,rainTravel.Value,plague,skillArtwork?.RainSword());break;
+            case SkillIntent.SwordRain:effect=new SwordRainEffect(player,rainDamage.Value,RainLaneCount(player.room),rainWidth.Value,rainTravel.Value,plague,skillArtwork?.RainSword(),rainSwordRotate180.Value);break;
             default:skills.ClearCast();return;
         }
         if(!faith.TrySpend(cost)){skills.ClearCast();if(intent==SkillIntent.Orb)skills.Input.StopOrbStream();return;}

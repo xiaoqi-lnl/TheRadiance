@@ -28,7 +28,7 @@ $dlls = @(Get-ChildItem -LiteralPath $mod -Recurse -File -Filter '*.dll')
 if ($dlls.Count -ne 1 -or $dlls[0].Name -ne 'TheRadiance.dll') { throw 'Unexpected DLLs in distribution' }
 $artifactDir = Join-Path $root 'artifacts'
 New-Item -ItemType Directory -Path $artifactDir -Force | Out-Null
-$zip = Join-Path $artifactDir 'TheRadiance-0.6.4.zip'
+$zip = Join-Path $artifactDir 'TheRadiance-0.6.5.zip'
 $packageRoot = Join-Path $artifactDir ('five-skills\code-only-package-' + [guid]::NewGuid().ToString('N'))
 $packageFiles = @(
     @{ Source = 'newest\plugins\TheRadiance.dll'; Relative = 'newest\plugins\TheRadiance.dll' },
