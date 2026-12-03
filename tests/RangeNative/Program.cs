@@ -924,7 +924,7 @@ internal static class Program
         var f=new Fixture();ClearTiles(f.Room);FAtlasElement art=Element("RainAspect59x469",59,469);
         var all=(Dictionary<string,FAtlasElement>)typeof(FAtlasManager).GetField("_allElementsByName",Hidden).GetValue(Futile.atlasManager);all.Add(art.name,art);
         Type type=Plugin.GetType("TheRadiance.SwordRainEffect",true);
-        object custom=Activator.CreateInstance(type,Hidden,null,new object[]{f.Owner,10f,30,8f,.6d,f.Plague,art,true},null);
+        object custom=Activator.CreateInstance(type,Hidden,null,new object[]{f.Owner,10f,30,8f,1.5d,f.Plague,art,true},null);
         var view=View((CosmeticSprite)custom,f.Room);((CosmeticSprite)custom).DrawSprites(view.Item1,view.Item2,1,new Vector2(17,29));
         TriangleMesh mesh=(TriangleMesh)view.Item1.sprites[0];True(mesh.vertices.Length==120,"Each of 30 custom lanes must own four vertices");
         float width=mesh.vertices[1].x-mesh.vertices[0].x,height=mesh.vertices[0].y-mesh.vertices[3].y;Near(8,width);Near(8*469d/59d,height);Near(59d/469d,width/height);
@@ -933,11 +933,16 @@ internal static class Program
         Near(0,mesh.UVvertices[2].x);Near(1,mesh.UVvertices[2].y);Near(1,mesh.UVvertices[3].x);Near(1,mesh.UVvertices[3].y);
         Near(1,mesh.color.r);Near(1,mesh.color.g);Near(1,mesh.color.b);Near(art.sourceSize.x,59);Near(art.sourceSize.y,469);
         Near(f.Room.PixelWidth*(.5f/30f)-17,(mesh.vertices[0].x+mesh.vertices[1].x)/2);Near(f.Room.PixelHeight-29+height*.5f-40,mesh.vertices[0].y-40);
-        object original=Activator.CreateInstance(type,Hidden,null,new object[]{f.Owner,10f,30,8f,.6d,f.Plague,art,false},null);
+        for(int tick=0;tick<23;tick++)((UpdatableAndDeletable)custom).Update(false);
+        int age=(int)type.GetField("age",Hidden).GetValue(custom);
+        foreach(float ts in new[]{0f,.5f,1f}){((CosmeticSprite)custom).DrawSprites(view.Item1,view.Item2,ts,new Vector2(17,29));float progress=Math.Max(0,age-1+ts);for(int lane=0;lane<30;lane++){int v=lane*4;Near(f.Room.PixelHeight*(1-progress/60f)-29,(mesh.vertices[v].y+mesh.vertices[v+2].y)*.5f);}}
+        f.Room.game.pauseUpdate=true;((UpdatableAndDeletable)custom).Update(false);((CosmeticSprite)custom).DrawSprites(view.Item1,view.Item2,0,new Vector2(17,29));float pausedY=(mesh.vertices[0].y+mesh.vertices[2].y)*.5f;((CosmeticSprite)custom).DrawSprites(view.Item1,view.Item2,1,new Vector2(17,29));Near(pausedY,(mesh.vertices[0].y+mesh.vertices[2].y)*.5f);Near(f.Room.PixelHeight*(1-age/60f)-29,pausedY);
+        f.Room.game.pauseUpdate=false;((UpdatableAndDeletable)custom).Update(false);age++;((CosmeticSprite)custom).DrawSprites(view.Item1,view.Item2,0,new Vector2(17,29));Near(f.Room.PixelHeight*(1-(age-1)/60f)-29,(mesh.vertices[0].y+mesh.vertices[2].y)*.5f);((CosmeticSprite)custom).DrawSprites(view.Item1,view.Item2,1,new Vector2(17,29));Near(f.Room.PixelHeight*(1-age/60f)-29,(mesh.vertices[0].y+mesh.vertices[2].y)*.5f);
+        object original=Activator.CreateInstance(type,Hidden,null,new object[]{f.Owner,10f,30,8f,1.5d,f.Plague,art,false},null);
         var originalView=View((CosmeticSprite)original,f.Room);((CosmeticSprite)original).DrawSprites(originalView.Item1,originalView.Item2,1,Vector2.zero);
         TriangleMesh originalMesh=(TriangleMesh)originalView.Item1.sprites[0];True(originalMesh.vertices.Length==120);Near(8*469d/59d,originalMesh.vertices[0].y-originalMesh.vertices[3].y);
         Near(0,originalMesh.UVvertices[0].x);Near(1,originalMesh.UVvertices[0].y);Near(1,originalMesh.UVvertices[1].x);Near(1,originalMesh.UVvertices[1].y);
-        var fallback=Activator.CreateInstance(type,Hidden,null,new object[]{f.Owner,10f,30,8f,.6d,f.Plague},null);var fallbackView=View((CosmeticSprite)fallback,f.Room);((CosmeticSprite)fallback).DrawSprites(fallbackView.Item1,fallbackView.Item2,1,Vector2.zero);
+        var fallback=Activator.CreateInstance(type,Hidden,null,new object[]{f.Owner,10f,30,8f,1.5d,f.Plague},null);var fallbackView=View((CosmeticSprite)fallback,f.Room);((CosmeticSprite)fallback).DrawSprites(fallbackView.Item1,fallbackView.Item2,1,Vector2.zero);
         var fallbackMesh=(TriangleMesh)fallbackView.Item1.sprites[0];True(fallbackMesh.vertices.Length==150);Near(80,fallbackMesh.vertices[0].y-fallbackMesh.vertices[3].y);
         string external=Path.Combine("D:\\SteamLibrary\\steamapps\\common\\Rain World\\RainWorld_Data\\StreamingAssets\\mods\\the-radiance\\illustrations\\radiance_rain_sword.png");
         if(File.Exists(external))WriteRainArtworkPreview(mesh,external,Path.Combine("artifacts","rain-art-aspect","rain-user-art-mesh-preview.png"));
