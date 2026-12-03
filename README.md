@@ -218,4 +218,3 @@ DMS仍可调整骨架的长度/宽度；羽片跟随当前骨架，但PNG显示�
 桌面新增“雨世界（直接启动）”快捷方式，直接运行已安装的 RainWorld.exe；它省去 Steam 库点击步骤，但不会省去 MOD 初始化，且游戏仍可能要求 Steam 客户端运行。
 
 参考：https://slimecubed.github.io/slugbase/articles/features.html 和 https://slimecubed.github.io/slugbase/articles/custom-features.html
-

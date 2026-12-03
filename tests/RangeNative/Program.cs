@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.IO;
+using System.Linq;
 using System.Reflection;
 using System.Runtime.Serialization;
 using UnityEngine;
@@ -334,6 +335,11 @@ internal static class Program
                 FillVerticalWall(f.Room,7);
                 False(ReferenceEquals(nearestNeutral,FindTarget(f.Room,f.Owner,new Vector2(100,100))));
             }),
+            ("Flying sword locks, tracks, sweeps and applies one native-style impulse to a JellyFish without damage or death", FlyingSwordJellyFishNative),
+            ("Physical target selection and aiming preserve a Creature's nonzero mainBodyChunk", FlyingSwordCreatureMainChunk),
+            ("Held JellyFish are excluded from lock and starting-overlap collision", FlyingSwordHeldJellyFish),
+            ("JellyFish whitelist preserves weapon, death, room, ripple, range, and wall guards", FlyingSwordJellyFishGuards),
+            ("Flying sword retargets a JellyFish after its prior target becomes invalid", FlyingSwordJellyFishRetarget),
             ("Integrated laser independently promotes Light to Heavy before lethal native damage", () => {
                 var first=new Fixture(); first.InstallSwordCallbacks();
                 var firstFatal=NativeCreature(first.Room,180,100); SetResistance(firstFatal,2f,1f,2f);
@@ -568,6 +574,9 @@ internal static class Program
                 True((bool)Call(type,"HasVisiblePixels",(object)new[]{new Color32(255,190,60,1),new Color32(0,0,0,0)}));
             })
         };
+        if (args.Length > 0)
+            cases = cases.Where(test => test.Item1.IndexOf(args[0], StringComparison.OrdinalIgnoreCase) >= 0).ToArray();
+        if (cases.Length == 0) throw new ArgumentException("No RangeNative test matched: " + args[0]);
         int failed=0,total=0;
         foreach(var test in cases) {
             if (args.Length > 0 && test.Item1.IndexOf(args[0],StringComparison.OrdinalIgnoreCase)<0) continue;
@@ -648,6 +657,168 @@ internal static class Program
     }
     private static bool SwordTarget(Creature target,Player owner) => (bool)Call(Plugin.GetType("TheRadiance.FlyingSword",true),"IsTarget",target,owner);
     private static Creature FindTarget(Room room,Player owner,Vector2 origin) => (Creature)Call(Plugin.GetType("TheRadiance.FlyingSword",true),"FindTarget",room,owner,origin);
+    private static PhysicalObject FindPhysicalTarget(Room room,Player owner,Vector2 origin) => (PhysicalObject)Call(Plugin.GetType("TheRadiance.FlyingSword",true),"FindPhysicalTarget",room,owner,origin);
+    private static void FlyingSwordJellyFishNative()
+    {
+        var f=new Fixture(); ClearTiles(f.Room);
+        Set(f.Room,"physicalObjects",new List<PhysicalObject>[] { new(), new() });
+        JellyFish fish=MakeJellyFish(f.Room,200,100);
+        // This ordinary placed object is absent from AbstractRoom.creatures, so the old Creature-only lock cannot see it.
+        True(FindTarget(f.Room,f.Owner,new Vector2(100,100))==null);
+        Type swordType=Plugin.GetType("TheRadiance.FlyingSword",true);
+        if (swordType.GetMethod("FindPhysicalTarget",Hidden)==null)
+        {
+            // Run the baseline production Update: with no creature target, it never sees the placed JellyFish.
+            var dummy=Creature(f.Room,500,100);
+            fish.firstChunk.pos=new Vector2(118,100); // One baseline tick crosses the real body-hit radius.
+            var oldCtor=swordType.GetConstructor(Hidden,null,new[]{typeof(Player),typeof(Creature),typeof(float),typeof(Action<string>)},null);
+            var oldSword=(CosmeticSprite)oldCtor.Invoke(new object[]{f.Owner,dummy,10f,null});
+            Set(oldSword,"room",f.Room);
+            oldSword.Update(false);
+            Near(0,fish.firstChunk.vel.sqrMagnitude);
+            True(!oldSword.slatedForDeletetion);
+            Console.WriteLine("BASELINE OBSERVATION: Creature-only FindTarget returns null; one production Update sweeps through the close JellyFish but produces no hit impulse.");
+            throw new Exception("RED: expected the ordinary JellyFish to be selected as a sword target, but a646 Creature-only FindTarget returned null.");
+        }
+        True(ReferenceEquals(fish,FindPhysicalTarget(f.Room,f.Owner,new Vector2(100,100))));
+        True((bool)Call(swordType,"IsPhysicalTarget",fish,f.Owner));
+
+        // Two overlapping chunks verify a single impact per physical object.
+        Set(fish,"bodyChunks",new[] {
+            new BodyChunk(fish,0,new Vector2(200,100),9.5f,0.2f),
+            new BodyChunk(fish,1,new Vector2(201,100),9.5f,0.2f)
+        });
+        var ctor=swordType.GetConstructor(Hidden,null,new[]{typeof(Player),typeof(PhysicalObject),typeof(float),typeof(float),typeof(float),typeof(Action<string>)},null);
+        True(ctor!=null,"PhysicalObject overload must remain explicit");
+        var sword=(CosmeticSprite)ctor.Invoke(new object[]{f.Owner,fish,10f,20f,0f,null});
+        Set(sword,"room",f.Room);
+        fish.bodyChunks[0].pos=new Vector2(200,200); // The locked target moves before the first simulation tick.
+        sword.Update(false);
+        True(sword.vel.y>0f,"steering should follow the JellyFish after it moves");
+        True(!sword.slatedForDeletetion,"the first tracking step must not hit the distant target");
+        Vector2 predictedHit=GetVector(sword,"pos")+GetVector(sword,"vel").normalized*18f;
+        fish.bodyChunks[0].pos=predictedHit; fish.bodyChunks[1].pos=predictedHit+new Vector2(1,0); // Move it onto the next swept segment.
+        sword.Update(false);
+
+        Near(20,fish.firstChunk.vel.magnitude); // 4f impulse / 0.2 chunk mass.
+        Near(0,fish.bodyChunks[1].vel.sqrMagnitude); // One projectile hit per object, not one per overlapping chunk.
+        True(!fish.slatedForDeletetion,"flying sword must not destroy a JellyFish");
+        True(!fish.dead,"flying sword must not kill a JellyFish");
+        True(sword.slatedForDeletetion,"Impact consumes the sword after its first contact");
+        Equal(0,f.Room.abstractRoom.creatures.Count); // No Creature, infection, or kill/reward path is fabricated.
+
+        // Explicitly excluded non-targets remain ineligible.
+        var ripple=(Watcher.RippleJelly)Bare<Watcher.RippleJelly>();
+        Set(ripple,"room",f.Room); Set(ripple,"bodyChunks",new[]{new BodyChunk(ripple,0,new Vector2(125,100),9f,0.2f)});
+        Set(ripple,"abstractPhysicalObject",Bare<AbstractCreature>());
+        Set(ripple,"canBeHitByWeapons",false);
+        False((bool)Call(swordType,"IsPhysicalTarget",ripple,f.Owner));
+        Set(ripple,"canBeHitByWeapons",true);
+        False((bool)Call(swordType,"IsPhysicalTarget",ripple,f.Owner)); // Type allowlist excludes ripple neurons even if the flag is changed.
+        var rock=Bare<Rock>(); Set(rock,"abstractPhysicalObject",Bare<AbstractCreature>());
+        Set(rock,"room",f.Room); Set(rock,"bodyChunks",new[]{new BodyChunk(rock,0,new Vector2(130,100),5f,0.2f)});
+        False((bool)Call(swordType,"IsPhysicalTarget",rock,f.Owner));
+    }
+    private static void FlyingSwordCreatureMainChunk()
+    {
+        var f=new Fixture(); ClearTiles(f.Room); EnsurePhysicalLayers(f.Room);
+        var creature=Creature(f.Room,900,100);
+        Set(creature,"bodyChunks",new[] { new BodyChunk(creature,0,new Vector2(900,100),5f,1f), new BodyChunk(creature,1,new Vector2(140,160),5f,1f) });
+        Set(creature,"mainBodyChunkIndex",1);
+        Set(creature,"grabbedBy",new List<Creature.Grasp>());
+        f.Room.abstractRoom.creatures.Add(creature.abstractCreature); f.Room.physicalObjects[0].Add(creature);
+        True(ReferenceEquals(creature,FindPhysicalTarget(f.Room,f.Owner,new Vector2(100,100))));
+        var swordType=Plugin.GetType("TheRadiance.FlyingSword",true);
+        var ctor=swordType.GetConstructor(Hidden,null,new[]{typeof(Player),typeof(Creature),typeof(float),typeof(float),typeof(float),typeof(Action<string>)},null);
+        var sword=(CosmeticSprite)ctor.Invoke(new object[]{f.Owner,creature,10f,20f,0f,null});
+        Set(sword,"room",f.Room);
+        Vector2 initialVelocity=GetVector(sword,"vel");
+        True(initialVelocity.y>0f && initialVelocity.x>0f,"initial aim must use mainBodyChunk at index 1, not distant firstChunk");
+        creature.mainBodyChunk.pos=new Vector2(140,250);
+        sword.Update(false);
+        True(sword.vel.y>initialVelocity.y,"steering must continue to use the Creature mainBodyChunk");
+    }
+    private static void FlyingSwordHeldJellyFish()
+    {
+        var f=new Fixture(); ClearTiles(f.Room); EnsurePhysicalLayers(f.Room);
+        var fish=MakeJellyFish(f.Room,105,100);
+        var swordType=Plugin.GetType("TheRadiance.FlyingSword",true);
+        var ctor=swordType.GetConstructor(Hidden,null,new[]{typeof(Player),typeof(PhysicalObject),typeof(float),typeof(float),typeof(float),typeof(Action<string>)},null);
+        var sword=(CosmeticSprite)ctor.Invoke(new object[]{f.Owner,fish,10f,20f,0f,null});
+        Set(sword,"room",f.Room);
+        HoldBy(fish,f.Owner);
+        False((bool)Call(swordType,"IsPhysicalTarget",fish,f.Owner));
+        True(FindPhysicalTarget(f.Room,f.Owner,new Vector2(100,100))==null);
+        sword.Update(false); // Starting-overlap must obey the same held-object filter as native swept collision.
+        Near(0,fish.firstChunk.vel.sqrMagnitude);
+        True(!sword.slatedForDeletetion,"owner-held JellyFish must not consume the sword on overlap");
+
+        var movingFish=MakeJellyFish(f.Room,180,100);
+        var movingSword=(CosmeticSprite)ctor.Invoke(new object[]{f.Owner,movingFish,10f,20f,0f,null});
+        Set(movingSword,"room",f.Room); movingSword.Update(false);
+        Vector2 contact=GetVector(movingSword,"pos")+GetVector(movingSword,"vel").normalized*18f;
+        movingFish.firstChunk.pos=contact;
+        HoldBy(movingFish,f.Owner); // The item becomes held after launch but before an otherwise colliding sweep.
+        movingSword.Update(false);
+        Near(0,movingFish.firstChunk.vel.sqrMagnitude);
+        True(!movingSword.slatedForDeletetion,"a newly owner-held JellyFish must be filtered before collision");
+    }
+    private static void FlyingSwordJellyFishGuards()
+    {
+        var f=new Fixture(); ClearTiles(f.Room); EnsurePhysicalLayers(f.Room);
+        var fish=MakeJellyFish(f.Room,180,100);
+        var swordType=Plugin.GetType("TheRadiance.FlyingSword",true);
+        True((bool)Call(swordType,"IsPhysicalTarget",fish,f.Owner));
+        Set(fish,"canBeHitByWeapons",false); False((bool)Call(swordType,"IsPhysicalTarget",fish,f.Owner)); Set(fish,"canBeHitByWeapons",true);
+        Set(fish,"dead",true); False((bool)Call(swordType,"IsPhysicalTarget",fish,f.Owner)); Set(fish,"dead",false);
+        Set(fish,"slatedForDeletetion",true); False((bool)Call(swordType,"IsPhysicalTarget",fish,f.Owner)); Set(fish,"slatedForDeletetion",false);
+        Set(fish,"bodyChunks",Array.Empty<BodyChunk>()); False((bool)Call(swordType,"IsPhysicalTarget",fish,f.Owner));
+        Set(fish,"bodyChunks",new[]{new BodyChunk(fish,0,new Vector2(180,100),9.5f,0.2f)});
+        Set(fish,"room",NewRoom()); False((bool)Call(swordType,"IsPhysicalTarget",fish,f.Owner)); Set(fish,"room",f.Room);
+        Set(fish.abstractPhysicalObject,"rippleLayer",1); False((bool)Call(swordType,"IsPhysicalTarget",fish,f.Owner));
+        Set(fish.abstractPhysicalObject,"rippleBothSides",true); True((bool)Call(swordType,"IsPhysicalTarget",fish,f.Owner));
+        Set(fish.abstractPhysicalObject,"rippleBothSides",false); Set(fish.abstractPhysicalObject,"rippleLayer",0);
+        fish.firstChunk.pos=new Vector2(901,100); True(FindPhysicalTarget(f.Room,f.Owner,new Vector2(100,100))==null);
+        fish.firstChunk.pos=new Vector2(180,100); FillVerticalWall(f.Room,7);
+        True(FindPhysicalTarget(f.Room,f.Owner,new Vector2(100,100))==null);
+    }
+    private static void FlyingSwordJellyFishRetarget()
+    {
+        var f=new Fixture(); ClearTiles(f.Room); EnsurePhysicalLayers(f.Room);
+        var oldTarget=MakeJellyFish(f.Room,200,100);
+        var newTarget=MakeJellyFish(f.Room,250,150);
+        var swordType=Plugin.GetType("TheRadiance.FlyingSword",true);
+        var ctor=swordType.GetConstructor(Hidden,null,new[]{typeof(Player),typeof(PhysicalObject),typeof(float),typeof(float),typeof(float),typeof(Action<string>)},null);
+        var sword=(CosmeticSprite)ctor.Invoke(new object[]{f.Owner,oldTarget,10f,20f,0f,null});
+        Set(sword,"room",f.Room); sword.Update(false);
+        Set(oldTarget,"dead",true);
+        sword.Update(false);
+        True(ReferenceEquals(newTarget,swordType.GetField("target",Hidden).GetValue(sword)));
+    }
+    private static JellyFish MakeJellyFish(Room room,float x,float y)
+    {
+        EnsurePhysicalLayers(room);
+        var fish=Bare<JellyFish>();
+        var abstractObject=Bare<AbstractCreature>();
+        Set(fish,"abstractPhysicalObject",abstractObject); Set(fish,"room",room); Set(fish,"dead",false);
+        Set(abstractObject,"rippleLayer",0);
+        Set(fish,"canBeHitByWeapons",true);
+        Set(fish,"grabbedBy",new List<Creature.Grasp>());
+        Set(fish,"bodyChunks",new[]{new BodyChunk(fish,0,new Vector2(x,y),9.5f,0.2f)});
+        room.physicalObjects[0].Add(fish);
+        return fish;
+    }
+    private static void EnsurePhysicalLayers(Room room)
+    {
+        if (room.physicalObjects==null) Set(room,"physicalObjects",new List<PhysicalObject>[] { new(), new() });
+    }
+    private static void HoldBy(JellyFish fish,Creature owner)
+    {
+        var grasp=(Creature.Grasp)Bare<Creature.Grasp>();
+        Set(grasp,"grabber",owner);
+        fish.grabbedBy.Add(grasp);
+    }
+    private static Vector2 GetVector(object target,string name) => (Vector2)target.GetType().GetField(name,Hidden).GetValue(target);
     private static bool OriginallyAttackable(object host) => (bool)host.GetType().GetField("OriginallyAttackable",Hidden).GetValue(host);
     private static int HitTarget(Player owner,Creature target)
     {

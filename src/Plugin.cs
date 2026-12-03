@@ -429,7 +429,7 @@ public sealed class Plugin : BaseUnityPlugin
         activeFaceLasers.RemoveWhere(laser=>laser.slatedForDeletetion);
         skills.Input.SetCasting(skills.Cast!=SkillIntent.None || laserState.IsActive);
         bool attacking=!simulationFrozen && physicalThrow && input.AllowSword;
-        Creature target=attacking && canAttack && attack.Ready ? FlyingSword.FindTarget(room,self,self.mainBodyChunk.pos) : null;
+        PhysicalObject target=attacking && canAttack && attack.Ready ? FlyingSword.FindPhysicalTarget(room,self,self.mainBodyChunk.pos) : null;
         if(FlyingSword.TryFireVolley(self,target,attacking,canAttack,attack,faith,swordCost.Value,swordDamage.Value,swordCooldown.Value,
             (shotTarget,damage,speed,offset)=>room.AddObject(new FlyingSword(self,shotTarget,damage,speed,offset,message=>Logger.LogInfo(message)))))
         {room.PlaySound(SoundID.Slugcat_Throw_Spear,self.mainBodyChunk.pos,.6f,1.4f);}

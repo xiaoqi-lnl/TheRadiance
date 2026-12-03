@@ -77,7 +77,18 @@ internal static class SwordVolleyBoundaryCases
     private static bool Fire(Player owner, Creature target, object attack, object faith, bool held, bool canAct, List<Shot> shots)
     {
         var type = typeof(Plugin).Assembly.GetType("TheRadiance.FlyingSword", true);
-        MethodInfo method = type.GetMethod("TryFireVolley", Private);
+        MethodInfo method = null;
+        foreach (MethodInfo candidate in type.GetMethods(Private))
+        {
+            ParameterInfo[] parameters = candidate.GetParameters();
+            if (candidate.Name == "TryFireVolley" && parameters.Length == 10 &&
+                parameters[1].ParameterType == typeof(Creature) &&
+                parameters[9].ParameterType == typeof(Action<Creature, float, float, float>))
+            {
+                method = candidate;
+                break;
+            }
+        }
         if (method == null) throw new Exception("FlyingSword.TryFireVolley production boundary is missing");
         var launch = new Action<Creature, float, float, float>((shotTarget, damage, speed, offset) => shots.Add(new Shot {
             Target = shotTarget, Damage = damage, Speed = speed, Offset = offset
