@@ -17,13 +17,17 @@ internal sealed class TeleportSystem
         internal TeleportPreview Preview;
         internal Vector2 Shown, Drawn;
         internal bool ShownValid, DrawnValid, HasDrawn;
-        internal bool WindupSoundPlayed;
+        internal bool WindupSoundPlayed, HasWeakness, Preparing;
+        internal DarknessProfile Weakness=DarknessProfile.Normal;
+        internal double PrepareRemaining;
+        internal Vector2 Destination;
     }
     private readonly Dictionary<Player, Session> sessions = new();
     private readonly float range;
     private readonly double cost, cooldown;
     private readonly Action<PlayerGraphics> resetFeathers;
     private readonly Action<Player> recordTeleportAppearance;
+    internal Func<Player,DarknessProfile> WeaknessProfile;
 
     internal TeleportSystem(float range, double cost, double cooldown, Action<PlayerGraphics> resetFeathers)
         : this(range, cost, cooldown, resetFeathers, null)
@@ -44,6 +48,19 @@ internal sealed class TeleportSystem
         Room room = player.room;
         if (room != null) session.Game = room.game;
         session.State.Advance(1d / 40d, active);
+        if(session.Preparing)
+        {
+            if(!eligible || !controlsActive || room!=session.Room || !ValidDestination(room,player,session.Destination,range))
+            {session.State.Cancel();Hide(session);return false;}
+            // Keep observing the real edge while this cast prepares; a held new press can aim the next cast.
+            session.State.Step(true,controlsActive,grabDown,direction.sqrMagnitude>0.01f,true);
+            if(!active)return false;
+            session.PrepareRemaining-=1d/40d;
+            if(session.PrepareRemaining>1e-9)return false;
+            bool completed=TryCast(player,faith,session.State,session.Destination,range,session.Weakness.Cost(cost),cooldown,resetFeathers);
+            if(completed){SkillAudio.Play(SkillSoundEvent.PlayerAppear,room,player.mainBodyChunk.pos);recordTeleportAppearance?.Invoke(player);}
+            Hide(session);return completed;
+        }
         bool sameRoom = session.Room == null || session.Room == room;
         bool hasDirection = direction.sqrMagnitude > 0.01f;
         TeleportInput input = session.State.Step(eligible && room != null, controlsActive, grabDown, hasDirection, sameRoom);
@@ -62,7 +79,9 @@ internal sealed class TeleportSystem
                 room.AddObject(session.Preview);
             }
             session.Shown = found ?? player.mainBodyChunk.pos + direction * range;
-            session.ShownValid = found.HasValue && session.State.Ready && faith.Remaining > 0 && faith.Remaining >= cost;
+            var weakness=session.HasWeakness?session.Weakness:(WeaknessProfile?.Invoke(player)??DarknessProfile.Normal);
+            session.ShownValid = found.HasValue && session.State.Ready && faith.Remaining > 0 && faith.Remaining >= weakness.Cost(cost);
+            if(session.ShownValid&&!session.HasWeakness){session.Weakness=weakness;session.HasWeakness=true;}
             session.Preview.SetTarget(session.Shown, direction, session.ShownValid);
             if (session.ShownValid && !session.WindupSoundPlayed)
             {
@@ -71,8 +90,13 @@ internal sealed class TeleportSystem
             }
             return false;
         }
-        bool cast = input == TeleportInput.Cast && session.Room == room && session.HasDrawn && session.DrawnValid &&
-            TryCast(player, faith, session.State, session.Drawn, range, cost, cooldown, resetFeathers);
+        bool requested = input == TeleportInput.Cast && session.Room == room && session.HasDrawn && session.DrawnValid;
+        if(requested && session.Weakness.AddedWindup>0)
+        {
+            session.Preparing=true;session.PrepareRemaining=session.Weakness.AddedWindup;session.Destination=session.Drawn;
+            session.Preview?.Destroy();session.Preview=null;return false;
+        }
+        bool cast=requested&&TryCast(player,faith,session.State,session.Drawn,range,session.Weakness.Cost(cost),cooldown,resetFeathers);
         if (cast)
         {
             SkillAudio.Play(SkillSoundEvent.PlayerAppear, room, player.mainBodyChunk.pos);
@@ -87,6 +111,7 @@ internal sealed class TeleportSystem
         session.Preview?.Destroy();
         session.Preview=null; session.Room=null; session.ShownValid=false;
         session.HasDrawn=false; session.DrawnValid=false; session.WindupSoundPlayed=false;
+        session.HasWeakness=false;session.Weakness=DarknessProfile.Normal;session.Preparing=false;session.PrepareRemaining=0;
     }
 
     internal void CancelGame(RainWorldGame game)

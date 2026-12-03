@@ -27,7 +27,7 @@
 
 ## 音量与映射
 
-八个原生 SoundID 和文件映射在 `modify\soundeffects\sounds.txt`，每项 `vol=0.25` 是保守的游戏内 SFX 音量；该音量仍乘以游戏的 Sound Effects 全局音量。`[SkillAudio] Volume`（0–1，默认 1）再作为整体乘数。要单独调一个事件，改它对应行的 `vol`；要更换对应文件，改冒号右侧的 WAV 基名，并同步让右侧名字和 `soundeffects` 中实际 WAV 一致。保留 `[ADD]`，它会追加到游戏/其他 MOD 的声音表，不覆盖全局表。本接口当前只接受标准 PCM16 WAV。
+八个原生 SoundID 和文件映射在 `modify\soundeffects\sounds.txt`，每项 `vol=0.25` 是保守的游戏内 SFX 音量；该音量仍乘以游戏的 Sound Effects 全局音量。自定义音效行还固定 `pitch=1`、`dopplerFac=0`、`ignoreEffects=1`：原生 SoundLoader 以固定 1 倍音高解析、关闭 Doppler；`ignoreEffects=1` 会同时绕过 VirtualMicrophone 的游戏 timeSpeed 音高变化和 SoundObject 的低通滤波，因此这八种自定义声在水下也不会变闷。用户选择彻底锁定原音高与原音色，接受这八种自定义声不受水下低通滤波影响；其他游戏声音不变。`[SkillAudio] Volume`（0–1，默认 1）再作为整体乘数。要单独调一个事件，改它对应行的 `vol`；要更换对应文件，改冒号右侧的 WAV 基名，并同步让右侧名字和 `soundeffects` 中实际 WAV 一致。保留 `[ADD]`，它会追加到游戏/其他 MOD 的声音表，不覆盖全局表。本接口当前只接受标准 PCM16 WAV。
 
 定义文件只有 sound ID 和声音基名，没有素材时 SoundLoader 会跳过不可用 trigger；接口先检查严格的 PCM16 WAV 结构，再检查原生 `SoundLoader.loadingDone` 与该 SoundID 的 `workingTriggers` 位，最后只通过一次 `Room.PlaySound` 请求派发；不会先调用会抽取随机音量/音调的 `GetSoundData`，也不会重复调用 `ShouldSoundPlay` 以免消耗额外随机状态。剑齐射调用方只在 `SkillAudio.Play(...)` 返回 false 时播放原来的投掷声，不能无条件同时播。
 

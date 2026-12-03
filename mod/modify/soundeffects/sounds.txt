@@ -1,8 +1,8 @@
-[ADD]theradiance_sword/vol=0.25 : theradiance-sword
-[ADD]theradiance_laser/vol=0.25 : theradiance-laser
-[ADD]theradiance_orb/vol=0.25 : theradiance-orb
-[ADD]theradiance_orbburst/vol=0.25 : theradiance-orbburst
-[ADD]theradiance_spike/vol=0.25 : theradiance-spike
-[ADD]theradiance_rain/vol=0.25 : theradiance-rain
-[ADD]theradiance_teleport/vol=0.25 : theradiance-teleport
-[ADD]theradiance_appear/vol=0.25 : theradiance-appear
+[ADD]theradiance_sword/vol=0.25/pitch=1/dopplerFac=0/ignoreEffects=1 : theradiance-sword
+[ADD]theradiance_laser/vol=0.25/pitch=1/dopplerFac=0/ignoreEffects=1 : theradiance-laser
+[ADD]theradiance_orb/vol=0.25/pitch=1/dopplerFac=0/ignoreEffects=1 : theradiance-orb
+[ADD]theradiance_orbburst/vol=0.25/pitch=1/dopplerFac=0/ignoreEffects=1 : theradiance-orbburst
+[ADD]theradiance_spike/vol=0.25/pitch=1/dopplerFac=0/ignoreEffects=1 : theradiance-spike
+[ADD]theradiance_rain/vol=0.25/pitch=1/dopplerFac=0/ignoreEffects=1 : theradiance-rain
+[ADD]theradiance_teleport/vol=0.25/pitch=1/dopplerFac=0/ignoreEffects=1 : theradiance-teleport
+[ADD]theradiance_appear/vol=0.25/pitch=1/dopplerFac=0/ignoreEffects=1 : theradiance-appear

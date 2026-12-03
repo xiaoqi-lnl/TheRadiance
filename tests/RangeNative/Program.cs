@@ -12,7 +12,7 @@ using Color = UnityEngine.Color;
 
 // Runs actual production range/lifecycle handlers and Futile mesh drawing, outside Unity.
 // An in-memory white atlas entry replaces texture loading; sprites/containers/meshes are native.
-internal static class Program
+internal static partial class Program
 {
     private static readonly Assembly Plugin = typeof(TheRadiance.Plugin).Assembly;
     private const BindingFlags Hidden = BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
@@ -20,6 +20,18 @@ internal static class Program
     {
         InitAtlas();
         var cases = new (string, Action)[] {
+            ("Darkness actual paid Orb uses its captured cost and damage", DarknessPaidOrbNative),
+            ("Darkness queued Orb keeps its snapshot when environment changes", DarknessQueuedOrbNative),
+            ("Darkness paid spikes and 256 lane rain each scale one cost and damage", DarknessAreaSkillsNative),
+            ("Darkness teleport waits then spends one captured cost", DarknessTeleportNative),
+            ("Darkness teleport accepts the next press immediately after preparation", DarknessTeleportNextPressNative),
+            ("Darkness runtime flight drains pauses and only rests on stable support", DarknessFlightRuntimeNative),
+            ("Darkness teleport cancels preparation when physical controls become inactive", DarknessTeleportInactiveControlsNative),
+            ("Darkness teleport retains a held second press during preparation", DarknessTeleportHeldDuringPreparationNative),
+            ("Darkness infection scales actual damage and zero scale does no hit", DarknessPlagueNative),
+            ("Darkness actual sword respects preparation and one multiplied payment", DarknessSwordNative),
+            ("Darkness native sensor excludes self light and preserves base faith drain", DarknessSensorNative),
+            ("Darkness native shiver is reversible and does not accumulate", DarknessShiverNative),
             ("SkillAudio derives the active mod root from the actual plugin DLL layout", SkillAudioModRootNative),
             ("Actual FaceLaser Fire emits one success sound and a rejected fire emits none", LaserAudioEventNative),
             ("Actual ResolveSkill emits only paid Orb, spike and 256-lane rain success events", SkillResolveAudioEventNative),

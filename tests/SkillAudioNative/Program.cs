@@ -36,6 +36,7 @@ internal static class Program
         var missingRoot = Path.Combine(root, "missing");
         var brokenRoot = Path.Combine(root, "broken");
         var validRoot = Path.Combine(root, "valid");
+        var testAudioInputRoot = Path.Combine(root, "test-owned-audio-inputs");
         Directory.CreateDirectory(root);
         CopyDefinitions(repo, validRoot);
         CopyDefinitions(repo, missingRoot);
@@ -44,9 +45,11 @@ internal static class Program
             if (item.Event != SkillSoundEvent.TeleportWindup && item.Event != SkillSoundEvent.PlayerAppear)
                 WriteFile(validRoot, item.File, MakePcmWave());
 
-        Test("User-provided teleport and appearance WAVs validate and copy to ignored aliases", () => {
-            CopyUserSoundAlias(validRoot, "radiance_teleport.wav", "theradiance-teleport.wav");
-            CopyUserSoundAlias(validRoot, "mage_lord_onscreen_appear.wav", "theradiance-appear.wav");
+        Test("Test-owned PCM WAV inputs validate and copy to mapped teleport/appearance aliases", () => {
+            WriteFile(testAudioInputRoot, "teleport-fixture.wav", MakePcmWave());
+            WriteFile(testAudioInputRoot, "appearance-fixture.wav", MakePcmWave());
+            CopyPcmFixtureToSoundAlias(testAudioInputRoot, validRoot, "teleport-fixture.wav", "theradiance-teleport.wav");
+            CopyPcmFixtureToSoundAlias(testAudioInputRoot, validRoot, "appearance-fixture.wav", "theradiance-appear.wav");
             True(SkillAudio.IsValidPcmWave(Path.Combine(validRoot, "soundeffects", "theradiance-teleport.wav")));
             True(SkillAudio.IsValidPcmWave(Path.Combine(validRoot, "soundeffects", "theradiance-appear.wav")));
         });
@@ -58,10 +61,34 @@ internal static class Program
             Equal("theradiance_teleport", SkillAudio.SoundIdFor(windup).value);
             Equal("theradiance_appear", SkillAudio.SoundIdFor(appear).value);
             string definition = File.ReadAllText(Path.Combine(repo, "mod", "modify", "soundeffects", "sounds.txt"));
-            True(definition.Contains("[ADD]theradiance_teleport/vol=0.25 : theradiance-teleport"));
-            True(definition.Contains("[ADD]theradiance_appear/vol=0.25 : theradiance-appear"));
+            True(definition.Contains("[ADD]theradiance_teleport/vol=0.25/pitch=1/dopplerFac=0/ignoreEffects=1 : theradiance-teleport"));
+            True(definition.Contains("[ADD]theradiance_appear/vol=0.25/pitch=1/dopplerFac=0/ignoreEffects=1 : theradiance-appear"));
             True(SkillAudio.IsValidPcmWave(Path.Combine(validRoot, "soundeffects", "theradiance-teleport.wav")));
             True(SkillAudio.IsValidPcmWave(Path.Combine(validRoot, "soundeffects", "theradiance-appear.wav")));
+        });
+        Test("Native trigger parser locks pitch and disables Doppler/timeSpeed effects for all owned sounds", () => {
+            string definition = File.ReadAllText(Path.Combine(repo, "mod", "modify", "soundeffects", "sounds.txt"));
+            var triggerType = typeof(SoundLoader).GetNestedType("SoundTrigger", BindingFlags.Public | BindingFlags.NonPublic);
+            var instructionType = typeof(SoundLoader).GetNestedType("SoundPlayInstruction", BindingFlags.Public | BindingFlags.NonPublic);
+            var triggerCtor = triggerType.GetConstructor(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic, null,
+                new[] { typeof(SoundID), instructionType.MakeArrayType(), typeof(float), typeof(SoundLoader), typeof(string[]) }, null);
+            var doppler = RequiredField(triggerType, "dopplerFactor", BindingFlags.Instance | BindingFlags.NonPublic);
+            var ignoreEffects = RequiredField(triggerType, "ignoreEffects", BindingFlags.Instance | BindingFlags.NonPublic);
+            var minPitch = RequiredField(triggerType, "minPitch", BindingFlags.Instance | BindingFlags.NonPublic);
+            var maxPitch = RequiredField(triggerType, "maxPitch", BindingFlags.Instance | BindingFlags.NonPublic);
+            var minVol = RequiredField(triggerType, "minVol", BindingFlags.Instance | BindingFlags.NonPublic);
+            foreach (var item in Cases)
+            {
+                string line = Array.Find(File.ReadAllLines(Path.Combine(repo, "mod", "modify", "soundeffects", "sounds.txt")), x => x.StartsWith("[ADD]" + item.Id, StringComparison.Ordinal));
+                True(line != null);
+                string[] tokens = line.Substring(0, line.IndexOf(" : ", StringComparison.Ordinal)).Split('/');
+                var trigger = triggerCtor.Invoke(new object[] { SkillAudio.SoundIdFor(item.Event), Array.CreateInstance(instructionType, 1), 1f, null, tokens });
+                Equal(0f, (float)doppler.GetValue(trigger));
+                Equal(1f, (float)ignoreEffects.GetValue(trigger));
+                Equal(1f, (float)minPitch.GetValue(trigger));
+                Equal(1f, (float)maxPitch.GetValue(trigger));
+                Equal(.25f, (float)minVol.GetValue(trigger));
+            }
         });
         Test("Repeated Attach does not register duplicate SoundIDs", () => {
             int afterFirst = ExtEnum<SoundID>.values.Count;
@@ -223,7 +250,7 @@ internal static class Program
             {
                 Equal(item.Id, SkillAudio.SoundIdFor(item.Event).value);
                 True(SkillAudio.SoundIdFor(item.Event).Index >= 0);
-                True(definition.Contains("[ADD]" + item.Id + "/vol=0.25 : " + Path.GetFileNameWithoutExtension(item.File)));
+                True(definition.Contains("[ADD]" + item.Id + "/vol=0.25/pitch=1/dopplerFac=0/ignoreEffects=1 : " + Path.GetFileNameWithoutExtension(item.File)));
             }
         });
 
@@ -343,11 +370,10 @@ internal static class Program
         File.Copy(Path.Combine(repo, "mod", "modify", "soundeffects", "sounds.txt"), Path.Combine(directory, "sounds.txt"), overwrite: true);
     }
 
-    private static void CopyUserSoundAlias(string testRoot, string originalName, string aliasName)
+    private static void CopyPcmFixtureToSoundAlias(string fixtureRoot, string testRoot, string fixtureName, string aliasName)
     {
-        string source = Path.Combine("D:\\SteamLibrary\\steamapps\\common\\Rain World\\RainWorld_Data\\StreamingAssets\\mods\\the-radiance\\soundeffects", originalName);
-        if (!File.Exists(source)) throw new FileNotFoundException("User-provided source WAV is not available for the local native test.", source);
-        if (!SkillAudio.IsValidPcmWave(source)) throw new InvalidDataException("User-provided source WAV failed the module PCM preflight: " + originalName);
+        string source = Path.Combine(fixtureRoot, "soundeffects", fixtureName);
+        if (!SkillAudio.IsValidPcmWave(source)) throw new InvalidDataException("Test-owned PCM fixture failed module preflight: " + fixtureName);
         var directory = Path.Combine(testRoot, "soundeffects");
         Directory.CreateDirectory(directory);
         File.Copy(source, Path.Combine(directory, aliasName), overwrite: true);

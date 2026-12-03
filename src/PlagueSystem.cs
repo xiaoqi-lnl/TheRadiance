@@ -9,6 +9,7 @@ namespace TheRadiance;
 internal sealed class PlagueSystem
 {
     internal const float MeditationRadius = 85f;
+    internal Func<Player,float> OwnerDamageMultiplier;
     private sealed class Host
     {
         internal AbstractCreature Creature, Owner;
@@ -531,7 +532,8 @@ internal sealed class PlagueSystem
         if (damagePerSecond <= 0f) return;
         HealthState health = creature.abstractCreature.state as HealthState;
         float before = health?.health ?? 0f;
-        float rate = damagePerSecond * host.State.DamageMultiplier;
+        float rate = damagePerSecond * host.State.DamageMultiplier * (OwnerDamageMultiplier?.Invoke(host.Owner?.realizedCreature as Player) ?? 1f);
+        if (rate <= 0f) return;
         float damage = health == null ? (float)host.State.AccumulateStatelessDamage(rate) : rate;
         creature.SetKillTag(host.Owner);
         BodyChunk victim = creature.bodyChunks.Length > 1 ? creature.bodyChunks[1] : creature.mainBodyChunk;

@@ -3,6 +3,7 @@ namespace TheRadiance;
 internal sealed class SkillPlayerState
 {
     internal readonly SkillInputState Input = new();
+    internal DarknessProfile Weakness = DarknessProfile.Normal, LaserWeakness = DarknessProfile.Normal;
     internal SkillIntent Cast;
     internal double CastRemaining;
     internal double LaserCooldown, OrbCooldown, SpikesCooldown, RainCooldown;

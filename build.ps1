@@ -4,10 +4,12 @@ if ($PluginOnly -and !$Deploy) { throw '-PluginOnly requires -Deploy.' }
 $root = $PSScriptRoot
 $env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'
 $env:NUGET_PACKAGES = Join-Path $root 'p'
-foreach ($project in @('tests\FaithTests.csproj', 'src\Radiance.csproj', 'tests\Native\PlagueNativeTests.csproj', 'tests\RangeNative\RangeNativeTests.csproj', 'tests\SkillAudioNative\SkillAudioNative.csproj')) {
+foreach ($project in @('tests\FaithTests.csproj', 'tests\DarknessPure\DarknessPure.csproj', 'src\Radiance.csproj', 'tests\Native\PlagueNativeTests.csproj', 'tests\RangeNative\RangeNativeTests.csproj', 'tests\SkillAudioNative\SkillAudioNative.csproj')) {
     & dotnet restore (Join-Path $root $project) --configfile (Join-Path $root 'NuGet.Config') --packages $env:NUGET_PACKAGES
     if ($LASTEXITCODE -ne 0) { throw "Restore failed: $project" }
 }
+& dotnet run --project (Join-Path $root 'tests\DarknessPure\DarknessPure.csproj') -c Release --no-restore
+if ($LASTEXITCODE -ne 0) { throw 'Darkness pure tests failed' }
 & dotnet run --project (Join-Path $root 'tests\FaithTests.csproj') -c Release --no-restore
 if ($LASTEXITCODE -ne 0) { throw 'Faith tests failed' }
 & dotnet build (Join-Path $root 'src\Radiance.csproj') -c Release --no-restore
@@ -51,6 +53,7 @@ $audioDoc = Join-Path $root 'docs\feedback-E-custom-sounds.zh-CN.md'
 $docsDir = Join-Path $packageRoot 'docs'
 New-Item -ItemType Directory -Path $docsDir -Force | Out-Null
 Copy-Item -LiteralPath $audioDoc -Destination $docsDir
+Copy-Item -LiteralPath (Join-Path $root 'docs\darkness-weakness-prototype.zh-CN.md') -Destination $docsDir
 Compress-Archive -Path (Join-Path $packageRoot '*') -DestinationPath $zip -Force
 Write-Output "Package: $zip"
 if ($Deploy) {

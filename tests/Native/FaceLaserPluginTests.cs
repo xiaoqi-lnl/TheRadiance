@@ -17,6 +17,22 @@ internal static class FaceLaserPluginTests
     private static readonly Type LaserState = Plugin.Assembly.GetType("TheRadiance.FaceLaserState", true);
     private static readonly Type SwordState = Plugin.Assembly.GetType("TheRadiance.SwordAttackState", true);
 
+    internal static void DarknessLaserUsesCapturedProfile()
+    {
+        var boundary=Plugin.Assembly.GetType("TheRadiance.FaceLaserInput",true);var reader=boundary.GetField("Reader",All);var old=reader.GetValue(null);bool down=true;
+        reader.SetValue(null,new Func<KeyCode,bool>(key=>key==KeyCode.L&&down));
+        try
+        {
+            var f=new Fixture(20);var cfg=f.ConfigureDarkness();
+            f.Update(false,1);Near(20,f.Faith);Check(f.LaserPhase=="Telegraph","dark laser failed to prepare");
+            down=false;cfg.Bind("DarknessWeakness","TestDarkness",-1d).Value=0;
+            for(int i=0;i<16;i++)f.Update(false,1);
+            Near(20,f.Faith);Check(f.LaserPhase=="Telegraph","dark laser fired before .44 seconds");
+            f.Update(false,1);Near(9.5,f.Faith);Check(f.LaserPhase=="Flash","captured dark laser did not fire once");
+        }
+        finally{reader.SetValue(null,old);}
+    }
+
     internal static void ValidIntentAndLowFaithBlockSwordThroughPlayerUpdate()
     {
         var physical=Plugin.GetProperty("PhysicalThrowOverride",All);object old=physical.GetValue(null);
@@ -522,6 +538,18 @@ internal static class FaceLaserPluginTests
         private readonly object faith, laser, sword;
         private static readonly ConstructorInfo FaithCtor = Plugin.Assembly.GetType("TheRadiance.FaithState", true)
             .GetConstructor(All, null, new[] { typeof(double), typeof(double) }, null);
+
+        internal ConfigFile ConfigureDarkness()
+        {
+            string directory=System.IO.Path.GetFullPath(System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"..","..","..","..","..","artifacts","darkness"));
+            System.IO.Directory.CreateDirectory(directory);var cfg=new ConfigFile(System.IO.Path.Combine(directory,"laser.cfg"),false);cfg.SaveOnConfigSet=false;
+            var type=Plugin.Assembly.GetType("TheRadiance.DarknessSystem",true);
+            object system=Activator.CreateInstance(type,All,null,new object[]{cfg,(Func<Player,bool>)(p=>p==player)},null);Set(plugin,"darkness",system);
+            cfg.Bind("DarknessWeakness","TestDarkness",-1d).Value=1;
+            object flying=Activator.CreateInstance(Plugin.Assembly.GetType("TheRadiance.FlightState",true),true);
+            for(int i=0;i<12;i++)type.GetMethod("Tick",All).Invoke(system,new[]{(object)player,.025d,true,false,flying});
+            return cfg;
+        }
 
         internal Fixture(double initialFaith, bool interceptDie = false)
         {
