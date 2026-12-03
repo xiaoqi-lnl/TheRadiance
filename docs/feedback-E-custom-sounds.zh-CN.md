@@ -6,7 +6,7 @@
 
 `D:\SteamLibrary\steamapps\common\Rain World\RainWorld_Data\StreamingAssets\mods\the-radiance\soundeffects\`（其他安装位置请替换 Steam 游戏根目录）
 
-把短的一次性 WAV 放在这个目录，默认文件名如下；改名时只用 `theradiance-` 前缀，修改 `modify\soundeffects\sounds.txt` 对应行冒号右侧的基名，并放入同名 `.wav`：
+把短的一次性 WAV 放在这个目录，默认文件名如下；改名时只用 `theradiance-` 前缀且不要使用下划线（包括 `_1` 这类数字变体），修改 `modify\soundeffects\sounds.txt` 对应行冒号右侧的基名，并放入同名 `.wav`：
 
 | 成功事件 | 文件名 | 原来没有自定义音时 |
 |---|---|---|
@@ -17,7 +17,7 @@
 | 地刺实际释放 | `theradiance-spike.wav` | 静音 |
 | 剑雨实际释放 | `theradiance-rain.wav` | 静音 |
 
-推荐 PCM 16-bit、22.05 或 44.1 kHz、单声道/立体声、约 0.1–2 秒的 WAV。文件应是完整音效，不需要带淡出循环；不要把占位或空文件放进去。`sounds.txt` 是映射唯一权威，且只能映射到 `theradiance-` 私有前缀，以免拦截其他模组音效。首次放入或更换后，重启游戏让 Remix 重合并声音定义并重新加载 SoundLoader。此 mod 的 `checksum_override_version` 为 false，不需要额外切换禁用/启用。
+推荐 PCM 16-bit、22.05 或 44.1 kHz、单声道/立体声、约 0.1–2 秒的 WAV。文件应是完整音效，不需要带淡出循环；不要把占位或空文件放进去。`sounds.txt` 是映射唯一权威，且只能映射到不带下划线的 `theradiance-` 私有基名，以免和原生 `_数字` 变体命名冲突或拦截其他模组音效。启动期过滤会拒绝本模块 `theradiance-` 命名空间内带下划线的基名，其他模组的名称不受影响。首次放入或更换后，重启游戏让 Remix 重合并声音定义并重新加载 SoundLoader。此 mod 的 `checksum_override_version` 为 false，不需要额外切换禁用/启用。
 
 没有 WAV 时技能仍按原有逻辑施放：飞剑回到当前投掷声，原本无声的技能保持无声。映射 WAV 缺失或 PCM16 结构无效时，早期原生文件资格 hook 会仅拒绝本模块 `theradiance-` 文件名，避免无效文件进入原生 SoundImporter；技能检查也会诊断并回退。结构有效不等于 Unity 解码成功；原生加载状态若为 Failed，技能保持原声/静音回退。SoundLoader 在启动合并阶段也会把缺少的文件记录到自己的错误列表（每个定义一次），这是可选文件缺失提示，不改变技能状态。
 

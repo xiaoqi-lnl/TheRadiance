@@ -134,6 +134,30 @@ internal static class Program
             False(Dispatch(SkillSoundEvent.SwordVolley, unsafeRoot, unsafeFixture.Loader, (_, _, _, _) => throw new Exception("non-owned mapping dispatched"), _ => { }, _ => AudioDataLoadState.Loaded));
         });
 
+        Test("Native variant-suffixed mapping is rejected", () => {
+            var variantRoot = Path.Combine(root, "variant-mapping");
+            WriteMapping(variantRoot, Cases[0].Id, "theradiance-custom_1");
+            WriteFile(variantRoot, "theradiance-custom_1.wav", MakePcmWave());
+            var fixture = CreateLoaderFixture(variantRoot, SkillSoundEvent.SwordVolley);
+            int dispatches = 0;
+            False(Dispatch(SkillSoundEvent.SwordVolley, variantRoot, fixture.Loader,
+                (_, _, _, _) => dispatches++, _ => { }, _ => AudioDataLoadState.Loaded));
+            Equal(0, dispatches);
+        });
+
+        Test("Startup filter blocks unsupported private variants but leaves other MOD variants alone", () => {
+            int originalCalls = 0, warnings = 0;
+            var noMappedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            False(SkillAudio.FilterNativeExternalFile(_ => { originalCalls++; return true; },
+                "theradiance-custom_1", validRoot, noMappedNames, _ => warnings++));
+            Equal(0, originalCalls);
+            Equal(1, warnings);
+            True(SkillAudio.FilterNativeExternalFile(_ => { originalCalls++; return true; },
+                "other_mod_1", validRoot, noMappedNames, _ => warnings++));
+            Equal(1, originalCalls);
+            Equal(1, warnings);
+        });
+
         Test("Partial multi-microphone dispatch failure is consumed, diagnosed once, and never retried", () => {
             var fixture = CreateLoaderFixture(validRoot, SkillSoundEvent.SwordVolley);
             int roomCalls = 0, microphoneRoutes = 0, warnings = 0;

@@ -11,6 +11,6 @@ theradiance-orbburst.wav
 theradiance-spike.wav
 theradiance-rain.wav
 
-Edit the corresponding [ADD] row in modify/soundeffects/sounds.txt to change a mapped basename. Keep the unique theradiance- prefix and use matching WAV names. See docs/feedback-E-custom-sounds.zh-CN.md for installation paths, format limits, volume controls, and behavior.
+Edit the corresponding [ADD] row in modify/soundeffects/sounds.txt to change a mapped basename. Keep the unique theradiance- prefix, do not use underscores (including _1 variant suffixes), and use matching WAV names. See docs/feedback-E-custom-sounds.zh-CN.md for installation paths, format limits, volume controls, and behavior.
 
 No WAV files are included in this package; the skills keep their existing sound or silence until users provide audio.

@@ -178,8 +178,14 @@ public static class SkillAudio
     internal static bool FilterNativeExternalFile(Func<string, bool> original, string fileName, string root, ISet<string> ownedNames, Action<string> warn)
     {
         if (original == null) return false;
-        if (ownedNames == null || !ownedNames.Contains(fileName)) return original(fileName);
         if (!IsOwnedBasename(fileName)) return original(fileName);
+        if (fileName.IndexOf('_') >= 0)
+        {
+            WarnOnce("unsupported-variant:" + fileName, warn,
+                "Unsupported owned skill sound variant name rejected before native import: " + fileName);
+            return false;
+        }
+        if (ownedNames == null || !ownedNames.Contains(fileName)) return original(fileName);
         if (IsWaveReady(root, fileName)) return original(fileName);
         WarnOnce("startup-wav:" + Path.Combine(root ?? string.Empty, "soundeffects", fileName + ".wav"), warn,
             "Owned skill WAV rejected before native import; using existing sound behavior: " + fileName + ".wav");
@@ -418,7 +424,7 @@ public static class SkillAudio
 
     private static bool IsSafeSoundBasename(string name) => !string.IsNullOrWhiteSpace(name) &&
         string.Equals(Path.GetFileName(name), name, StringComparison.Ordinal) &&
-        name.IndexOf('.') < 0 && name.IndexOf('/') < 0 && name.IndexOf('\\') < 0 && name.IndexOf(':') < 0;
+        name.IndexOf('.') < 0 && name.IndexOf('_') < 0 && name.IndexOf('/') < 0 && name.IndexOf('\\') < 0 && name.IndexOf(':') < 0;
 
     private static bool IsWaveReady(string root, string basename)
     {
