@@ -279,6 +279,7 @@ internal static class FaceLaserPluginTests
             roomAbs.size = new RWCustom.IntVector2(30,30);
             roomAbs.creatures.Add(abstractCreature); Set(room, "abstractRoom", roomAbs);
             Set(room, "updateList", new List<UpdatableAndDeletable>()); Set(room, "drawableObjects", new List<IDrawable>());
+            SetPhysicalObjects(room);
             var game = Program.Bare<RainWorldGame>(); game.session = Program.Bare<StoryGameSession>();
             Set(game.session,"Players",new List<AbstractCreature>{abstractCreature});
             Set(game, "cameras", new RoomCamera[0]); game.rainWorld = Program.Bare<RainWorld>();
@@ -378,8 +379,14 @@ internal static class FaceLaserPluginTests
         internal void ChangeRoom()
         {
             var next=Program.Bare<Room>(); var abs=Program.Bare<AbstractRoom>(); abs.creatures=new List<AbstractCreature>(); abs.size=new RWCustom.IntVector2(30,30);
-            Set(next,"abstractRoom",abs); Set(next,"updateList",new List<UpdatableAndDeletable>()); Set(next,"drawableObjects",new List<IDrawable>());
+            Set(next,"abstractRoom",abs); Set(next,"updateList",new List<UpdatableAndDeletable>()); Set(next,"drawableObjects",new List<IDrawable>()); SetPhysicalObjects(next);
             Set(next,"game",GetGame()); Set(next,"Width",30); Set(next,"Height",30); Set(player,"room",next);
+        }
+        private static void SetPhysicalObjects(Room value)
+        {
+            var layers = new List<PhysicalObject>[8];
+            for (int i = 0; i < layers.Length; i++) layers[i] = new List<PhysicalObject>();
+            Set(value, "physicalObjects", layers);
         }
         private RainWorldGame GetGame() {
             var field=typeof(Room).GetField("game",All); return (RainWorldGame)(field!=null?field.GetValue(room):typeof(Room).GetProperty("game",All).GetValue(room));
