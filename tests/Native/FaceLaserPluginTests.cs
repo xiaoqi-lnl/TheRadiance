@@ -36,7 +36,266 @@ internal static class FaceLaserPluginTests
             ThrowBindingConflictPreservesTheOriginalThrow();
             RoomChangeCancelsTheOwnedWarning();
             ExactCostDeathRunsThroughPlayerUpdate();
+            OrbHoldWaitsForTargetsAndFiresAcrossThreeCooldowns();
+            SkillRejectionsAreVisibleThroughTheExistingFoodMeterState();
+            DirectionalLaserFiresAfterDirectionFirstAndOnAllEightDirections();
+            LaserPressDuringCooldownIsVisibleAndNeverQueued();
+            NewDirectionalLWorksAfterGroundSpikesWhileOldIStaysHeld();
+            OrbWaitingDoesNotAutoResumeInAnotherRoom();
+            OrbInitialChargeIInputShowsBusyWithoutQueuing();
+            HeldOrbLowFaithPauseStunAndIInterruptAreNative();
         } finally { physical.SetValue(null,old); conflict.SetValue(null,oldConflict); }
+    }
+
+    private static void HeldOrbLowFaithPauseStunAndIInterruptAreNative()
+    {
+        var inputType=Plugin.Assembly.GetType("TheRadiance.FaceLaserInput",true);
+        var low=new Fixture(12);low.AddTarget();var lr=inputType.GetField("Reader",All);var old=(Func<KeyCode,bool>)lr.GetValue(null);bool down=true;
+        lr.SetValue(null,new Func<KeyCode,bool>(key=>key==KeyCode.L&&down));
+        try {
+            for(int i=0;i<14;i++)low.Update(false,0);
+            Check(low.OrbCount==1,"low-faith precondition did not launch the first Orb");Near(6,low.Faith);
+            Check(low.SpendFaith(5.5d),"fixture could not reduce the held stream below Orb cost");
+            for(int i=0;i<61;i++)low.Update(false,0);
+            low.CaptureTrace("low-faith-repeat-stopped");
+            Check(low.SkillFeedback=="SKILL: LOW FAITH","actual repeat refusal did not report LOW FAITH");
+            Check(low.OrbGesture=="Consumed"&&low.OrbCount==1,"insufficient-faith repeat did not stop the stream");Near(.5,low.Faith);
+            low.RecoverFaith(10d);for(int i=0;i<20;i++)low.Update(false,0);
+            low.CaptureTrace("faith-recovered-but-held-stream-consumed");
+            Check(low.OrbCount==1,"faith recovery auto-restarted the held rejected stream");Near(10.5,low.Faith);
+            down=false;low.Update(false,0);down=true;for(int i=0;i<14;i++)low.Update(false,0);
+            Check(low.OrbCount==2,"true L release/repress did not restart after faith recovery");Near(4.5,low.Faith);
+        } finally { lr.SetValue(null,old); }
+
+        var pause=new Fixture(12);pause.AddTarget();var pr=inputType.GetField("Reader",All);var pauseOld=(Func<KeyCode,bool>)pr.GetValue(null);bool held=true;
+        pr.SetValue(null,new Func<KeyCode,bool>(key=>key==KeyCode.L&&held));
+        try {
+            for(int i=0;i<4;i++)pause.Update(false,0);
+            pause.SetGamePaused(true);pause.RunPausedGameUpdate(keyDown:true);pause.SetGamePaused(false);
+            for(int i=0;i<11;i++)pause.Update(false,0);
+            Check(pause.OrbCount==1,"pause consumed Orb hold time instead of freezing then resuming it");Near(6,pause.Faith);
+        } finally { pr.SetValue(null,pauseOld); }
+
+        var stun=new Fixture(30);stun.AddTarget();var sr=inputType.GetField("Reader",All);var stunOld=(Func<KeyCode,bool>)sr.GetValue(null);bool stunL=true;
+        sr.SetValue(null,new Func<KeyCode,bool>(key=>key==KeyCode.L&&stunL));
+        try {
+            for(int i=0;i<4;i++)stun.Update(false,0);
+            stun.SetStunned(true);stun.Update(false,0);stun.SetStunned(false);
+            stun.CaptureTrace("orb-cancelled-by-stun");
+            for(int i=0;i<20;i++)stun.Update(false,0);
+            Check(stun.OrbCount==0&&stun.OrbGesture=="Consumed","stun did not cancel the held Orb without delayed launch");Near(30,stun.Faith);
+            stunL=false;stun.Update(false,0);stunL=true;for(int i=0;i<14;i++)stun.Update(false,0);
+            Check(stun.OrbCount==1,"fresh Orb press after stun did not work");Near(24,stun.Faith);
+        } finally { sr.SetValue(null,stunOld); }
+
+        var interrupt=new Fixture(30);interrupt.AddTarget();var ir=inputType.GetField("Reader",All);var interruptOld=(Func<KeyCode,bool>)ir.GetValue(null);bool orbL=true,spikeI=false;
+        ir.SetValue(null,new Func<KeyCode,bool>(key=>(key==KeyCode.L&&orbL)||(key==KeyCode.I&&spikeI)));
+        try {
+            for(int i=0;i<14;i++)interrupt.Update(false,0);
+            Check(interrupt.OrbCount==1,"I interruption precondition did not launch Orb");
+            spikeI=true;interrupt.Update(false,0,directionY:1);
+            interrupt.CaptureTrace("fresh-up-I-interrupts-Orb");
+            Check(interrupt.GroundSpikesCasting,"fresh up+I did not interrupt Orb repeat with GroundSpikes");
+            for(int i=0;i<15;i++)interrupt.Update(false,0,directionY:1);
+            interrupt.CaptureTrace("GroundSpikes-finished-with-I-held");
+            Check(!interrupt.GroundSpikesCasting,"GroundSpikes did not complete");
+            for(int i=0;i<70;i++)interrupt.Update(false,0,directionY:1);
+            interrupt.CaptureTrace("held-L-after-I-interruption");
+            Check(interrupt.OrbCount==1,"held L auto-resumed after I interrupted the Orb stream");Near(16,interrupt.Faith);
+        } finally { ir.SetValue(null,interruptOld); }
+    }
+
+    private static void OrbInitialChargeIInputShowsBusyWithoutQueuing()
+    {
+        var f=new Fixture(30);f.AddTarget();var boundary=Plugin.Assembly.GetType("TheRadiance.FaceLaserInput",true);
+        var reader=boundary.GetField("Reader",All);var old=(Func<KeyCode,bool>)reader.GetValue(null);bool lDown=true,iDown=false;
+        reader.SetValue(null,new Func<KeyCode,bool>(key=>(key==KeyCode.L&&lDown)||(key==KeyCode.I&&iDown)));
+        try {
+            f.Update(false,0);
+            Check(f.OrbGesture=="Orb"&&!f.OrbPrimed,"test did not enter the initial Orb charge phase");
+            iDown=true;f.Update(false,0,directionY:1);
+            Check(f.SkillFeedback=="SKILL: BUSY","I rejected by the Orb charge had no visible BUSY feedback");
+            f.CaptureTrace("fresh-I-during-initial-Orb-charge");
+            Check(f.OrbGesture=="Orb"&&!f.GroundSpikesCasting,"I incorrectly interrupted the initial Orb charge");
+            Near(30,f.Faith);
+            for(int tick=0;tick<13;tick++)f.Update(false,0,directionY:1);
+            Check(f.OrbCount==1,"held I was queued and fired GroundSpikes after the Orb charge");
+            Check(!f.GroundSpikesCasting,"held I queued a spike cast after Orb launch");Near(24,f.Faith);
+        } finally { reader.SetValue(null,old); }
+    }
+
+    private static void OrbWaitingDoesNotAutoResumeInAnotherRoom()
+    {
+        var f=new Fixture(30);var boundary=Plugin.Assembly.GetType("TheRadiance.FaceLaserInput",true);
+        var reader=boundary.GetField("Reader",All);var old=(Func<KeyCode,bool>)reader.GetValue(null);bool down=true;
+        reader.SetValue(null,new Func<KeyCode,bool>(key=>key==KeyCode.L&&down));
+        try {
+            Creature target=f.AddTarget();f.RemoveTarget(target);
+            for(int i=0;i<20;i++)f.Update(false,0);
+            f.CaptureTrace("orb-held-no-target");
+            Check(f.OrbGesture=="Orb","precondition failed: no-target Orb stream did not remain pending");
+            f.CaptureTrace("orb-wait-before-room-change");
+            Near(30,f.Faith);Check(f.OrbCount==0,"precondition failed: no-target wait spawned an Orb");
+
+            f.ChangeRoom();f.AddTarget();f.Update(false,0);
+            f.CaptureTrace("orb-held-after-room-change");
+            Check(f.OrbCount==0,"held Orb resumed and spawned in a new room without a new L edge");
+            Check(f.OrbGesture=="Consumed","room change did not cancel the pending Orb gesture");Near(30,f.Faith);
+
+            down=false;f.Update(false,0);down=true;f.Update(false,0);
+            for(int i=0;i<13;i++)f.Update(false,0);
+            Check(f.OrbCount==1,"a fresh L press after room change did not start a new Orb in the new room");Near(24,f.Faith);
+        } finally { reader.SetValue(null,old); }
+    }
+
+    private static void NewDirectionalLWorksAfterGroundSpikesWhileOldIStaysHeld()
+    {
+        var f=new Fixture(30);var input=Plugin.Assembly.GetType("TheRadiance.FaceLaserInput",true);
+        var reader=input.GetField("Reader",All);var old=(Func<KeyCode,bool>)reader.GetValue(null);bool iDown=true,lDown=false;
+        reader.SetValue(null,new Func<KeyCode,bool>(key=>(key==KeyCode.I&&iDown)||(key==KeyCode.L&&lDown)));
+        try {
+            f.Update(false,0,directionY:1);
+            Check(f.GroundSpikesCasting,"held I did not start the real GroundSpikes cast");
+            for(int tick=0;tick<15;tick++)f.Update(false,0,directionY:1);
+            Check(!f.GroundSpikesCasting,"GroundSpikes cast did not finish");
+            Near(22,f.Faith);
+            lDown=true;f.Update(false,1,directionY:1);
+            Check(f.LaserPhase=="Telegraph","fresh directional L after GroundSpikes was blocked by the held old I gesture");
+            lDown=false;for(int tick=0;tick<8;tick++)f.Update(false,1,directionY:1);
+            Check(f.LaserPhase=="Flash","post-GroundSpikes directional laser did not Fire");Near(16,f.Faith);
+        } finally { reader.SetValue(null,old); }
+    }
+
+    private static void LaserPressDuringCooldownIsVisibleAndNeverQueued()
+    {
+        var f=new Fixture(30);var input=Plugin.Assembly.GetType("TheRadiance.FaceLaserInput",true);
+        var reader=input.GetField("Reader",All);var old=(Func<KeyCode,bool>)reader.GetValue(null);bool down=true;
+        reader.SetValue(null,new Func<KeyCode,bool>(key=>key==KeyCode.L&&down));
+        try {
+            f.Update(false,1);
+            down=false;for(int i=0;i<8;i++)f.Update(false,1);
+            Check(f.LaserPhase=="Flash","initial directional L did not fire");Near(24,f.Faith);
+            // Re-press on the laser's final flash tick is a visible BUSY refusal.
+            for(int i=0;i<4;i++)f.Update(false,1);
+            down=true;f.Update(false,1);
+            f.CaptureTrace("directional-L-busy-on-active-flash-edge");
+            Check(f.SkillFeedback=="SKILL: BUSY","press during the active flash was not shown as busy");Near(24,f.Faith);
+            down=false;f.Update(false,1);
+            // A fresh press while the 1s cooldown is active is a normal rejection,
+            // not a queued cast; holding across expiry must not silently fire later.
+            for(int i=0;i<7;i++)f.Update(false,1);
+            down=true;f.Update(false,1);
+            f.CaptureTrace("directional-L-cooldown-edge");
+            Check(f.LaserPhase=="Cooldown","cooldown press incorrectly opened a second cast");
+            Check(f.SkillFeedback=="SKILL: COOLDOWN","laser cooldown refusal was not visible: "+f.SkillFeedback);Near(24,f.Faith);
+            for(int i=0;i<45;i++)f.Update(false,1);
+            Check(f.LaserPhase=="Ready","laser cooldown did not finish");Near(24,f.Faith);
+            down=false;f.Update(false,1);down=true;f.Update(false,1);
+            Check(f.LaserPhase=="Telegraph","fresh post-cooldown press failed after a real release");
+        } finally { reader.SetValue(null,old); }
+    }
+
+    private static void SkillRejectionsAreVisibleThroughTheExistingFoodMeterState()
+    {
+        var f=new Fixture(4); var input=Plugin.Assembly.GetType("TheRadiance.FaceLaserInput",true);
+        var reader=input.GetField("Reader",All);var oldReader=(Func<KeyCode,bool>)reader.GetValue(null);
+        var conflict=input.GetField("ThrowConflictReader",All);var oldConflict=(Func<Player,KeyCode,bool>)conflict.GetValue(null);
+        bool down=true;reader.SetValue(null,new Func<KeyCode,bool>(key=>key==KeyCode.L&&down));
+        try {
+            f.Update(false,1);
+            Check(f.SkillFeedback=="SKILL: LOW FAITH","low-faith L press had no user-visible refusal status");
+            Near(4,f.Faith);Check(f.LaserPhase=="Ready","low-faith L started a laser");
+            down=false;f.Update(false,0,physicalThrowReleased:true);down=true;
+            conflict.SetValue(null,new Func<Player,KeyCode,bool>((_,__)=>true));
+            f.Update(false,1);
+            Check(f.SkillFeedback=="SKILL: CONFLICT","conflicting L press had no user-visible refusal status");
+            Near(4,f.Faith);
+        } finally { reader.SetValue(null,oldReader);conflict.SetValue(null,oldConflict); }
+    }
+
+    private static void DirectionalLaserFiresAfterDirectionFirstAndOnAllEightDirections()
+    {
+        int[,] directions={{1,0},{1,1},{0,1},{-1,1},{-1,0},{-1,-1},{0,-1},{1,-1}};
+        for(int i=0;i<directions.GetLength(0);i++)
+        {
+            var f=new Fixture(20);var input=Plugin.Assembly.GetType("TheRadiance.FaceLaserInput",true);
+            var reader=input.GetField("Reader",All);var old=(Func<KeyCode,bool>)reader.GetValue(null);bool down=false;
+            reader.SetValue(null,new Func<KeyCode,bool>(key=>key==KeyCode.L&&down));
+            try {
+                if(i==0) { down=true;f.Update(false,directions[i,0],directionY:directions[i,1]); }
+                else { f.Update(false,directions[i,0],directionY:directions[i,1]);down=true;f.Update(false,directions[i,0],directionY:directions[i,1]); }
+                Check(f.LaserPhase=="Telegraph",$"direction-first L was swallowed for vector {directions[i,0]},{directions[i,1]}");
+                down=false;
+                for(int tick=0;tick<8;tick++)f.Update(false,directions[i,0],directionY:directions[i,1]);
+                Check(f.LaserPhase=="Flash",$"directional L did not Fire for vector {directions[i,0]},{directions[i,1]}");
+                Near(14,f.Faith);
+            } finally { reader.SetValue(null,old); }
+        }
+
+        var repeat=new Fixture(30);var boundary=Plugin.Assembly.GetType("TheRadiance.FaceLaserInput",true);
+        var r=boundary.GetField("Reader",All);var original=(Func<KeyCode,bool>)r.GetValue(null);bool keyDown=true;
+        r.SetValue(null,new Func<KeyCode,bool>(key=>key==KeyCode.L&&keyDown));
+        try {
+            repeat.Update(false,1);
+            keyDown=false;for(int tick=0;tick<52;tick++)repeat.Update(false,1);
+            Check(repeat.LaserPhase=="Ready","first directional cast did not finish its cooldown");
+            keyDown=true;repeat.Update(false,0,directionY:1);
+            Check(repeat.LaserPhase=="Telegraph","fresh post-cooldown L edge was blocked by the previous gesture");
+            keyDown=false;for(int tick=0;tick<8;tick++)repeat.Update(false,0,directionY:1);
+            Check(repeat.LaserPhase=="Flash","fresh post-cooldown laser did not Fire");Near(18,repeat.Faith);
+        } finally { r.SetValue(null,original); }
+    }
+
+    private static void OrbHoldWaitsForTargetsAndFiresAcrossThreeCooldowns()
+    {
+        var f=new Fixture(30); var input=Plugin.Assembly.GetType("TheRadiance.FaceLaserInput",true);
+        var reader=input.GetField("Reader",All); var old=(Func<KeyCode,bool>)reader.GetValue(null);
+        var target=f.AddTarget();
+        reader.SetValue(null,new Func<KeyCode,bool>(key=>key==KeyCode.L));
+        try {
+            // L begins while no target exists. It must remain a held Orb gesture,
+            // with no charge spent or cooldown started, then fire when a target arrives.
+            f.RemoveTarget(target);
+            for(int i=0;i<20;i++)f.Update(false,0);
+            Check(f.OrbGesture=="Orb","directionless L with no target consumed the gesture");
+            Near(30,f.Faith);Near(0,f.OrbCooldown);Check(f.OrbCount==0,"no-target wait spawned an Orb");
+            target=f.AddTarget();
+            f.Update(false,1); // direction arrives after L; gesture stays Orb
+            for(int i=0;i<13;i++)f.Update(false,1);
+            Check(f.OrbCount==1,"target restoration did not produce exactly one Orb"); Near(24,f.Faith);
+            Check(ReferenceEquals(target,f.LatestOrbTarget()),"first Orb did not bind its eligible target");
+            f.UpdateLatestOrb(10);
+            f.CaptureTrace("first-actual-Orb-hit");
+            Check(target.AcceptedHits==1&&target.dead,"actual spawned first Orb did not reach and kill its accepted target");
+
+            // The first target has now died. A different eligible target must be
+            // acquired by the next actual Plugin spawn and receive real Violence.
+            var second=f.AddTarget(250);f.RemoveTarget(target);
+            for(int i=0;i<61;i++)f.Update(false,0);
+            Check(f.OrbCount==2,"replacement target did not produce exactly one Orb");Near(18,f.Faith);
+            Check(ReferenceEquals(second,f.LatestOrbTarget()),"repeat Orb did not acquire the second target");
+            f.UpdateLatestOrb(16);
+            f.CaptureTrace("second-actual-Orb-hit");
+            Check(second.AcceptedHits==1&&second.dead,"actual repeat Orb did not hit the second target after the first died");
+
+            // Losing every target after that shot waits through the cooldown, then
+            // one returning target produces exactly one shot without catch-up.
+            f.RemoveTarget(second);
+            for(int i=0;i<61;i++)f.Update(false,0);
+            f.CaptureTrace("orb-held-no-target-after-cooldown");
+            Check(f.OrbGesture=="Orb","temporary no-target stopped the held stream");
+            Near(18,f.Faith);Near(0,f.OrbCooldown);Check(f.OrbCount==2,"no-target wait spawned an extra Orb");
+            Creature third=f.AddTarget(); f.Update(false,0);
+            f.CaptureTrace("target-return-after-cooldown");
+            Check(f.OrbCount==3,"target return did not produce exactly one Orb"); Near(12,f.Faith);
+
+            // Keep the same physical L hold through >=3 full cooldowns; one real
+            // HomingOrb and one six-faith charge per opportunity, never catch-up bursts.
+            for(int i=0;i<61;i++)f.Update(false,0);
+            f.CaptureTrace("fourth-Orb-after-third-cooldown");
+            Check(f.OrbCount==4,"third cooldown did not produce exactly one Orb"); Near(6,f.Faith);
+            Check(f.OrbGesture=="Orb","held Orb did not remain active after the fourth real spawn");
+        } finally { reader.SetValue(null,old); }
     }
 
     private static void ThrowPressedDuringCastRequiresASecondRelease()
@@ -259,7 +518,7 @@ internal static class FaceLaserPluginTests
     {
         private readonly object plugin = Program.Bare<TheRadiance.Plugin>();
         private readonly Player player;
-        private readonly Room room = Program.Bare<Room>();
+        private Room room = Program.Bare<Room>();
         private readonly object faith, laser, sword;
         private static readonly ConstructorInfo FaithCtor = Plugin.Assembly.GetType("TheRadiance.FaithState", true)
             .GetConstructor(All, null, new[] { typeof(double), typeof(double) }, null);
@@ -277,6 +536,8 @@ internal static class FaceLaserPluginTests
             player.room = room; Set(player, "stun", 0); Set(player, "dead", false);
             var roomAbs = Program.Bare<AbstractRoom>(); roomAbs.creatures = new List<AbstractCreature>();
             roomAbs.size = new RWCustom.IntVector2(30,30);
+            room.Tiles = new Room.Tile[30,30];
+            for(int x=0;x<30;x++)for(int y=0;y<30;y++)room.Tiles[x,y]=new Room.Tile(x,y,y==0?Room.Tile.TerrainType.Solid:Room.Tile.TerrainType.Air,false,false,false,0,0);
             roomAbs.creatures.Add(abstractCreature); Set(room, "abstractRoom", roomAbs);
             Set(room, "updateList", new List<UpdatableAndDeletable>()); Set(room, "drawableObjects", new List<IDrawable>());
             SetPhysicalObjects(room);
@@ -314,6 +575,27 @@ internal static class FaceLaserPluginTests
             Set(plugin, "orbHoldSeconds", config.Bind("HomingOrb", "HoldSeconds", 0.35d));
             Set(plugin, "orbCost", config.Bind("HomingOrb", "FaithCost", 6d));
             Set(plugin, "orbCooldown", config.Bind("HomingOrb", "CooldownSeconds", 1.5d));
+            Set(plugin, "orbDamage", config.Bind("HomingOrb", "Damage", 10f));
+            Set(plugin, "orbRadius", config.Bind("HomingOrb", "ExplosionRadius", 100f));
+            Set(plugin, "orbSpeed", config.Bind("HomingOrb", "SpeedPerTick", 12f));
+            Set(plugin, "orbLifetime", config.Bind("HomingOrb", "LifetimeSeconds", 4d));
+            Set(plugin, "spikesCost", config.Bind("GroundSpikes", "FaithCost", 8d));
+            Set(plugin, "spikesDamage", config.Bind("GroundSpikes", "Damage", 10f));
+            Set(plugin, "spikesTelegraph", config.Bind("GroundSpikes", "TelegraphSeconds", 0.3d));
+            Set(plugin, "spikesCooldown", config.Bind("GroundSpikes", "CooldownSeconds", 2d));
+            Set(plugin, "maxSpikeAnchors", config.Bind("GroundSpikes", "MaxAnchors", 256));
+            Set(plugin, "spikeSpacing", config.Bind("GroundSpikes", "MinSpacing", 20f));
+            Set(plugin, "spikeHeight", config.Bind("GroundSpikes", "Height", 100f));
+            Set(plugin, "spikeActiveTicks", config.Bind("GroundSpikes", "ActiveTicks", 8));
+            Set(plugin, "rainCost", config.Bind("SwordRain", "FaithCost", 10d));
+            Set(plugin, "rainDamage", config.Bind("SwordRain", "Damage", 10f));
+            Set(plugin, "rainTelegraph", config.Bind("SwordRain", "TelegraphSeconds", 0.4d));
+            Set(plugin, "rainCooldown", config.Bind("SwordRain", "CooldownSeconds", 3d));
+            Set(plugin, "rainLanes", config.Bind("SwordRain", "Lanes", 20));
+            Set(plugin, "rainLaneSpacing", config.Bind("SwordRain", "LaneSpacing", 20f));
+            Set(plugin, "maxRainLanes", config.Bind("SwordRain", "MaxLanes", 256));
+            Set(plugin, "rainWidth", config.Bind("SwordRain", "LaneWidth", 8f));
+            Set(plugin, "rainTravel", config.Bind("SwordRain", "TravelSeconds", 0.6d));
             Set(plugin, "skillObjects", Activator.CreateInstance(Plugin.GetField("skillObjects", All).FieldType));
             Set(plugin, "plague", Activator.CreateInstance(Plugin.Assembly.GetType("TheRadiance.PlagueSystem", true), All, null,
                 new object[] { new Func<Player, bool>(_ => true), new Func<Player, double, double>((_, n) => n), 0.25f, 1d, 5d, 120f, null }, null));
@@ -336,6 +618,28 @@ internal static class FaceLaserPluginTests
         internal bool IsDead => (bool)(typeof(Player).GetField("dead",All)?.GetValue(player) ?? typeof(Player).GetProperty("dead",All).GetValue(player));
         internal int ActiveLaserCount => (int)Plugin.GetField("activeFaceLasers",All).GetValue(plugin).GetType().GetProperty("Count").GetValue(Plugin.GetField("activeFaceLasers",All).GetValue(plugin));
         internal string LaserPhase => laser.GetType().GetProperty("Phase", All).GetValue(laser).ToString();
+        internal string SkillFeedback { get { object table=Plugin.GetField("skillStates",All).GetValue(plugin);object state=table.GetType().GetProperty("Item").GetValue(table,new object[]{player.abstractCreature});return (string)state.GetType().GetField("Feedback",All).GetValue(state); } }
+        internal string OrbGesture { get { object table=Plugin.GetField("skillStates",All).GetValue(plugin); object state=table.GetType().GetProperty("Item").GetValue(table,new object[]{player.abstractCreature}); object input=state.GetType().GetField("Input",All).GetValue(state); return input.GetType().GetProperty("Gesture",All).GetValue(input).ToString(); } }
+        internal bool OrbPrimed { get { object table=Plugin.GetField("skillStates",All).GetValue(plugin);object state=table.GetType().GetProperty("Item").GetValue(table,new object[]{player.abstractCreature});object input=state.GetType().GetField("Input",All).GetValue(state);return (bool)input.GetType().GetProperty("OrbPrimed",All).GetValue(input); } }
+        internal bool GroundSpikesCasting {
+            get { object table=Plugin.GetField("skillStates",All).GetValue(plugin);object state=table.GetType().GetProperty("Item").GetValue(table,new object[]{player.abstractCreature});return state.GetType().GetField("Cast",All).GetValue(state).ToString()=="GroundSpikes"; }
+        }
+        private int observedOrbSpawns;
+        private int ActiveOrbCount { get { object values=Plugin.GetField("skillObjects",All).GetValue(plugin); int n=0; foreach(object item in (IEnumerable)values) if(item?.GetType().Name=="HomingOrb") n++; return n; } }
+        internal int OrbCount => observedOrbSpawns;
+        internal double OrbCooldown { get { object table=Plugin.GetField("skillStates",All).GetValue(plugin);object state=table.GetType().GetProperty("Item").GetValue(table,new object[]{player.abstractCreature});return (double)state.GetType().GetField("OrbCooldown",All).GetValue(state); } }
+        private int simulationFrame;
+        internal void CaptureTrace(string label)
+        {
+            object table=Plugin.GetField("skillStates",All).GetValue(plugin);
+            object state=table.GetType().GetProperty("Item").GetValue(table,new object[]{player.abstractCreature});
+            object input=state.GetType().GetField("Input",All).GetValue(state);Type inputType=input.GetType();
+            var playerInputField=typeof(Player).GetField("input",All);var playerInputProperty=typeof(Player).GetProperty("input",All);
+            var packages=(Array)(playerInputField!=null?playerInputField.GetValue(player):playerInputProperty.GetValue(player));object package=packages.GetValue(0);
+            var selected=(Creature)Plugin.GetMethod("NearestSkillTarget",BindingFlags.Static|BindingFlags.NonPublic).Invoke(null,new object[]{player,player.mainBodyChunk.pos});
+            int accepted=0;foreach(AbstractCreature abs in room.abstractRoom.creatures)if(abs.realizedCreature is FeedbackProbeCreature probe)accepted+=probe.AcceptedHits;
+            Console.WriteLine($"TRACE frame={simulationFrame} event={label} L={(bool)inputType.GetField("previousL",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(input)} I={(bool)inputType.GetField("previousI",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(input)} dir={package.GetType().GetField("x",All).GetValue(package)},{package.GetType().GetField("y",All).GetValue(package)} gesture={inputType.GetProperty("Gesture",All).GetValue(input)} held={inputType.GetField("heldSeconds",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(input):0.000} primed={inputType.GetProperty("OrbPrimed",All).GetValue(input)} waiting={inputType.GetProperty("OrbWaitingForTarget",All).GetValue(input)} casting={inputType.GetProperty("IsCasting",All).GetValue(input)} cast={state.GetType().GetField("Cast",All).GetValue(state)} intent={state.GetType().GetField("LastIntent",All).GetValue(state)} cooldown={state.GetType().GetField("OrbCooldown",All).GetValue(state):0.000} faith={Faith:0.0} eligibleTarget={(selected==null?"none":selected.mainBodyChunk.pos.x.ToString("0"))} targets={room.abstractRoom.creatures.Count-1} orbSpawns={OrbCount} acceptedHits={accepted} feedback={SkillFeedback??"-"}");
+        }
         internal string SwordFeedback => sword.GetType().GetProperty("Feedback", All).GetValue(sword).ToString();
         internal bool ThrowLocked {
             get { object table=Plugin.GetField("skillStates",All).GetValue(plugin);object state=table.GetType().GetProperty("Item").GetValue(table,new object[]{player.abstractCreature});object input=state.GetType().GetField("Input",All).GetValue(state);return (bool)input.GetType().GetProperty("ThrowSuppressed",All).GetValue(input); }
@@ -375,12 +679,18 @@ internal static class FaceLaserPluginTests
             Plugin.GetMethod("RecoverFaith",All).Invoke(plugin,new object[]{player,amount});
         }
         internal bool SpendFaith(double amount) => (bool)faith.GetType().GetMethod("TrySpend",All).Invoke(faith,new object[]{amount});
+        internal FeedbackProbeCreature AddTarget(float x=200) { var c=(FeedbackProbeCreature)Program.Bare<FeedbackProbeCreature>(); var abs=Program.Bare<AbstractCreature>(); abs.creatureTemplate=Program.Bare<CreatureTemplate>(); var health=new HealthState(abs);health.health=.1f;abs.state=health; abs.realizedCreature=c; Set(abs,"rippleLayer",0); Set(c,"abstractPhysicalObject",abs); Set(c,"room",room); Set(c,"bodyChunks",new[]{new BodyChunk(c,0,new Vector2(x,100),5f,1f)}); Set(c,"canBeHitByWeapons",true); room.abstractRoom.creatures.Add(abs); return c; }
+        internal void RemoveTarget(Creature target) { room.abstractRoom.creatures.Remove(target.abstractCreature); }
+        internal Creature LatestOrbTarget() { object latest=null;foreach(object item in (IEnumerable)Plugin.GetField("skillObjects",All).GetValue(plugin))if(item?.GetType().Name=="HomingOrb")latest=item;return (Creature)latest.GetType().GetField("target",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(latest); }
+        internal void UpdateLatestOrb(int ticks) { object latest=null;foreach(object item in (IEnumerable)Plugin.GetField("skillObjects",All).GetValue(plugin))if(item?.GetType().Name=="HomingOrb")latest=item;if(latest==null)throw new Exception("No current Plugin-spawned HomingOrb to update");for(int i=0;i<ticks&&!((UpdatableAndDeletable)latest).slatedForDeletetion;i++)((UpdatableAndDeletable)latest).Update(false); }
         internal void SetStunned(bool value) => Set(player,"stun",value?10:0);
         internal void ChangeRoom()
         {
             var next=Program.Bare<Room>(); var abs=Program.Bare<AbstractRoom>(); abs.creatures=new List<AbstractCreature>(); abs.size=new RWCustom.IntVector2(30,30);
             Set(next,"abstractRoom",abs); Set(next,"updateList",new List<UpdatableAndDeletable>()); Set(next,"drawableObjects",new List<IDrawable>()); SetPhysicalObjects(next);
-            Set(next,"game",GetGame()); Set(next,"Width",30); Set(next,"Height",30); Set(player,"room",next);
+            Set(next,"game",GetGame()); Set(next,"Width",30); Set(next,"Height",30);
+            next.Tiles=new Room.Tile[30,30];for(int x=0;x<30;x++)for(int y=0;y<30;y++)next.Tiles[x,y]=new Room.Tile(x,y,Room.Tile.TerrainType.Air,false,false,false,0,0);
+            Set(player,"room",next);room=next;
         }
         private static void SetPhysicalObjects(Room value)
         {
@@ -391,14 +701,16 @@ internal static class FaceLaserPluginTests
         private RainWorldGame GetGame() {
             var field=typeof(Room).GetField("game",All); return (RainWorldGame)(field!=null?field.GetValue(room):typeof(Room).GetProperty("game",All).GetValue(room));
         }
-        internal void Update(bool throwHeld, int directionX, bool physicalThrowReleased = false)
+        internal void Update(bool throwHeld, int directionX, bool physicalThrowReleased = false, int directionY = 0)
         {
+            simulationFrame++;
             Type inputBoundary=Plugin.Assembly.GetType("TheRadiance.FaceLaserInput",true);
             // Per call test signal emulates the result of the production GetActive/GetButton(4) reader.
             ReleaseReaderObserved=false;
             inputBoundary.GetField("ThrowReleaseReader",All).SetValue(null,new Func<Player,bool>(_=>{ReleaseReaderObserved=true;return physicalThrowReleased;}));
-            SetInput(throwHeld, directionX);
+            SetInput(throwHeld, directionX, directionY);
             On.Player.orig_Update orig = (_, __) => { };
+            int beforeOrbs=ActiveOrbCount;
             try { Plugin.GetMethod("PlayerUpdate", All).Invoke(plugin, new object[] { orig, player, false }); }
             catch (TargetInvocationException e) when (e.InnerException is SecurityException &&
                 e.InnerException.TargetSite?.Name == "UpdateMeditationLight")
@@ -406,14 +718,16 @@ internal static class FaceLaserPluginTests
                 // Rain World implements its LightSource/Player null checks with Unity ECalls.
                 // PlayerUpdate has already completed attack arbitration and faith updates before this unrelated render-only hook.
             }
+            int afterOrbs=ActiveOrbCount;if(afterOrbs>beforeOrbs)observedOrbSpawns+=afterOrbs-beforeOrbs;
+            if(afterOrbs>beforeOrbs)CaptureTrace("PlayerUpdate-spawn");
         }
-        private void SetInput(bool throwHeld, int directionX)
+        private void SetInput(bool throwHeld, int directionX, int directionY = 0)
         {
             var field = typeof(Player).GetField("input", All); var property = typeof(Player).GetProperty("input", All);
             Type inputType = field?.FieldType ?? property?.PropertyType ?? throw new Exception("Missing native Player.input member");
             Type packageType = inputType.GetElementType();
             Array input = Array.CreateInstance(packageType, 2); object now = Activator.CreateInstance(packageType);
-            Set(now, "thrw", throwHeld); Set(now, "x", directionX); input.SetValue(now, 0); input.SetValue(Activator.CreateInstance(packageType), 1);
+            Set(now, "thrw", throwHeld); Set(now, "x", directionX); Set(now, "y", directionY); input.SetValue(now, 0); input.SetValue(Activator.CreateInstance(packageType), 1);
             Set(player, "input", input);
         }
         private void AddToTable(string name, AbstractCreature key, object value)
@@ -451,4 +765,17 @@ internal static class FaceLaserPluginTests
     }
     private static void Check(bool condition, string message) { if (!condition) throw new Exception(message); }
     private static void Near(double expected, double actual) { if (Math.Abs(expected - actual) > 0.001) throw new Exception($"expected {expected}, got {actual}"); }
+}
+
+internal sealed class FeedbackProbeCreature : Creature
+{
+    private FeedbackProbeCreature() : base(null, null) { }
+    internal int AcceptedHits;
+    public override void Die() { dead=true; }
+    public override void Violence(BodyChunk source, Vector2? momentum, BodyChunk hitChunk,
+        PhysicalObject.Appendage.Pos appendage, DamageType type, float damage, float stun)
+    {
+        AcceptedHits++;
+        if(abstractCreature.state is HealthState health){health.health-=damage;if(health.health<=0)Die();}
+    }
 }

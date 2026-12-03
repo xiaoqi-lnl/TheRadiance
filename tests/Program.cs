@@ -1,6 +1,7 @@
 using TheRadiance;
 
 var cases = new (string, Action)[] {
+    ("Orb art fits arbitrary aspect ratios and rotates on active simulation time", OrbArtworkPresentationCases.RunAll),
     ("Face laser fires once after telegraph and spends at fire time", () => {
         var s=new FaceLaserState(); var f=new FaithState(4,0);
         Equal((int)FaceLaserAction.Started,(int)s.TryStart(true,true,0,-1,0.2));
