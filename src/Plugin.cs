@@ -22,7 +22,13 @@ public sealed class Plugin : BaseUnityPlugin
     internal static Func<Player, bool> PhysicalThrowOverride { get; set; }
     private const string CharacterId = "Radiance";
     private const double SimulationStep = 1d / 40d;
+    private sealed class AppearanceAudioState
+    {
+        internal RainWorldGame Game;
+        internal bool Played;
+    }
     private readonly ConditionalWeakTable<AbstractCreature, FaithState> states = new();
+    private readonly ConditionalWeakTable<AbstractCreature, AppearanceAudioState> appearanceAudio = new();
     private readonly Dictionary<FoodMeter, FLabel> labels = new();
     private ConfigEntry<double> initialFaith;
     private ConfigEntry<double> passiveDecay;
@@ -171,7 +177,7 @@ public sealed class Plugin : BaseUnityPlugin
         var teleportCooldown = Config.Bind("Teleport", "CooldownSeconds", 1d,
             new ConfigDescription("Active simulation seconds between successful teleports.", new AcceptableValueRange<double>(0d, 20d)));
         teleport = new TeleportSystem(teleportRange.Value, teleportCost.Value, teleportCooldown.Value,
-            featherTail.ResetAfterTeleport);
+            featherTail.ResetAfterTeleport, MarkTeleportAppearanceConsumed);
         DivineProgression.Attach();
         On.RainWorldGame.Update += TeleportGameUpdate;
         On.RainWorldGame.ShutDownProcess += TeleportShutdown;
@@ -608,6 +614,14 @@ public sealed class Plugin : BaseUnityPlugin
                     skills.Input.ObserveFrozen(l,i,throwing,release);
                 }
         orig(self);
+        if (self?.Players == null || self.cameras == null) return;
+        foreach (AbstractCreature abstractPlayer in self.Players)
+        {
+            if (abstractPlayer?.realizedCreature is not Player player || !IsRadiance(player)) continue;
+            foreach (RoomCamera camera in self.cameras)
+                if (camera != null && camera.room == player.room)
+                    PlayFirstVisibleAppearance(player, camera, camera.pos);
+        }
     }
 
     private void RainWorldGameShutDownProcess(On.RainWorldGame.orig_ShutDownProcess orig, RainWorldGame self)
@@ -651,6 +665,50 @@ public sealed class Plugin : BaseUnityPlugin
         player.eyesClosedTime = Math.Max(previousEyesClosedTime, 2);
         try { orig(self, sLeaser, rCam, timeStacker, camPos); }
         finally { player.eyesClosedTime = previousEyesClosedTime; }
+    }
+
+    private void PlayFirstVisibleAppearance(Player player, RoomCamera camera, Vector2 cameraPosition)
+    {
+        Room room = player?.room;
+        if (player == null || !IsRadiance(player) || player.dead || player.slatedForDeletetion ||
+            room == null || room.game == null || camera == null || camera.room != room ||
+            player.inShortcut || player.enteringShortCut.HasValue || player.abstractCreature == null ||
+            player.bodyChunks == null)
+            return;
+
+        Vector2 viewSize = camera.sSize;
+        bool visible = false;
+        foreach (BodyChunk chunk in player.bodyChunks)
+        {
+            if (chunk == null) continue;
+            Vector2 screen = chunk.pos - cameraPosition;
+            float radius = Mathf.Max(0f, chunk.rad);
+            if (screen.x + radius >= 0f && screen.y + radius >= 0f &&
+                screen.x - radius <= viewSize.x && screen.y - radius <= viewSize.y)
+            {
+                visible = true;
+                break;
+            }
+        }
+        if (!visible) return;
+
+        AppearanceAudioState state = appearanceAudio.GetValue(player.abstractCreature, _ => new AppearanceAudioState());
+        if (!ReferenceEquals(state.Game, room.game))
+        {
+            state.Game = room.game;
+            state.Played = false;
+        }
+        if (state.Played) return;
+        state.Played = true;
+        SkillAudio.Play(SkillSoundEvent.PlayerAppear, room, player.mainBodyChunk.pos);
+    }
+
+    private void MarkTeleportAppearanceConsumed(Player player)
+    {
+        if (player?.abstractCreature == null || player.room?.game == null) return;
+        AppearanceAudioState state = appearanceAudio.GetValue(player.abstractCreature, _ => new AppearanceAudioState());
+        state.Game = player.room.game;
+        state.Played = true;
     }
     private void CreatureViolence(On.Creature.orig_Violence orig, Creature self, BodyChunk source,
         Vector2? directionAndMomentum, BodyChunk hitChunk, PhysicalObject.Appendage.Pos hitAppendage,

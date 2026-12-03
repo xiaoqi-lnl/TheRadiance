@@ -10,6 +10,13 @@ theradiance-orb.wav
 theradiance-orbburst.wav
 theradiance-spike.wav
 theradiance-rain.wav
+theradiance-teleport.wav
+theradiance-appear.wav
+
+The teleport aliases are copied from the user-provided originals by the local install step:
+radiance_teleport.wav -> theradiance-teleport.wav (one sound on the first valid preview of a gesture)
+mage_lord_onscreen_appear.wav -> theradiance-appear.wav (successful teleport and first visible opening appearance)
+The originals keep their names and remain in place. The aliases are local-only and are not included in public packages.
 
 Edit the corresponding [ADD] row in modify/soundeffects/sounds.txt to change a mapped basename. Keep the unique theradiance- prefix, do not use underscores (including _1 variant suffixes), and use matching WAV names. See docs/feedback-E-custom-sounds.zh-CN.md for installation paths, format limits, volume controls, and behavior.
 

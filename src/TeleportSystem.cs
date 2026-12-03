@@ -17,15 +17,19 @@ internal sealed class TeleportSystem
         internal TeleportPreview Preview;
         internal Vector2 Shown, Drawn;
         internal bool ShownValid, DrawnValid, HasDrawn;
+        internal bool WindupSoundPlayed;
     }
     private readonly Dictionary<Player, Session> sessions = new();
     private readonly float range;
     private readonly double cost, cooldown;
     private readonly Action<PlayerGraphics> resetFeathers;
+    private readonly Action<Player> appearanceConsumed;
 
-    internal TeleportSystem(float range, double cost, double cooldown, Action<PlayerGraphics> resetFeathers)
+    internal TeleportSystem(float range, double cost, double cooldown, Action<PlayerGraphics> resetFeathers,
+        Action<Player> appearanceConsumed)
     {
         this.range=range; this.cost=cost; this.cooldown=cooldown; this.resetFeathers=resetFeathers;
+        this.appearanceConsumed=appearanceConsumed;
     }
 
     internal bool Tick(Player player, FaithState faith, bool active, bool eligible,
@@ -55,10 +59,20 @@ internal sealed class TeleportSystem
             session.Shown = found ?? player.mainBodyChunk.pos + direction * range;
             session.ShownValid = found.HasValue && session.State.Ready && faith.Remaining > 0 && faith.Remaining >= cost;
             session.Preview.SetTarget(session.Shown, direction, session.ShownValid);
+            if (session.ShownValid && !session.WindupSoundPlayed)
+            {
+                session.WindupSoundPlayed = true;
+                SkillAudio.Play(SkillSoundEvent.TeleportWindup, room, player.mainBodyChunk.pos);
+            }
             return false;
         }
         bool cast = input == TeleportInput.Cast && session.Room == room && session.HasDrawn && session.DrawnValid &&
             TryCast(player, faith, session.State, session.Drawn, range, cost, cooldown, resetFeathers);
+        if (cast)
+        {
+            SkillAudio.Play(SkillSoundEvent.PlayerAppear, room, player.mainBodyChunk.pos);
+            appearanceConsumed?.Invoke(player);
+        }
         Hide(session);
         return cast;
     }
@@ -67,7 +81,7 @@ internal sealed class TeleportSystem
     {
         session.Preview?.Destroy();
         session.Preview=null; session.Room=null; session.ShownValid=false;
-        session.HasDrawn=false; session.DrawnValid=false;
+        session.HasDrawn=false; session.DrawnValid=false; session.WindupSoundPlayed=false;
     }
 
     internal void CancelGame(RainWorldGame game)

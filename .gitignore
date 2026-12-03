@@ -15,3 +15,5 @@ mod/illustrations/radiance_rain_sword.png
 # User-provided SFX are local only; never include private audio in source packages.
 mod/soundeffects/*.wav
 mod/soundeffects/*.ogg
+mod/soundeffects/theradiance-teleport.wav
+mod/soundeffects/theradiance-appear.wav

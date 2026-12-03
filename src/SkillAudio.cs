@@ -19,7 +19,9 @@ public enum SkillSoundEvent
     OrbLaunch,
     OrbExplosion,
     SpikesRelease,
-    SwordRainRelease
+    SwordRainRelease,
+    TeleportWindup,
+    PlayerAppear
 }
 
 /// <summary>Optional one-shot custom sounds for successful Radiance skill events.</summary>
@@ -84,7 +86,9 @@ public static class SkillAudio
         [SkillSoundEvent.OrbLaunch] = new("theradiance_orb"),
         [SkillSoundEvent.OrbExplosion] = new("theradiance_orbburst"),
         [SkillSoundEvent.SpikesRelease] = new("theradiance_spike"),
-        [SkillSoundEvent.SwordRainRelease] = new("theradiance_rain")
+        [SkillSoundEvent.SwordRainRelease] = new("theradiance_rain"),
+        [SkillSoundEvent.TeleportWindup] = new("theradiance_teleport"),
+        [SkillSoundEvent.PlayerAppear] = new("theradiance_appear")
     };
 
     private static readonly object Gate = new();

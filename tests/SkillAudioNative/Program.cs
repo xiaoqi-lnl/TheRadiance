@@ -15,7 +15,9 @@ internal static class Program
         (SkillSoundEvent.OrbLaunch, "theradiance_orb", "theradiance-orb.wav"),
         (SkillSoundEvent.OrbExplosion, "theradiance_orbburst", "theradiance-orbburst.wav"),
         (SkillSoundEvent.SpikesRelease, "theradiance_spike", "theradiance-spike.wav"),
-        (SkillSoundEvent.SwordRainRelease, "theradiance_rain", "theradiance-rain.wav")
+        (SkillSoundEvent.SwordRainRelease, "theradiance_rain", "theradiance-rain.wav"),
+        (SkillSoundEvent.TeleportWindup, "theradiance_teleport", "theradiance-teleport.wav"),
+        (SkillSoundEvent.PlayerAppear, "theradiance_appear", "theradiance-appear.wav")
     };
     private static int passed;
     private static int failed;
@@ -38,9 +40,29 @@ internal static class Program
         CopyDefinitions(repo, validRoot);
         CopyDefinitions(repo, missingRoot);
         CopyDefinitions(repo, brokenRoot);
-        foreach (var item in Cases) WriteFile(validRoot, item.File, MakePcmWave());
+        foreach (var item in Cases)
+            if (item.Event != SkillSoundEvent.TeleportWindup && item.Event != SkillSoundEvent.PlayerAppear)
+                WriteFile(validRoot, item.File, MakePcmWave());
+
+        Test("User-provided teleport and appearance WAVs validate and copy to ignored aliases", () => {
+            CopyUserSoundAlias(validRoot, "radiance_teleport.wav", "theradiance-teleport.wav");
+            CopyUserSoundAlias(validRoot, "mage_lord_onscreen_appear.wav", "theradiance-appear.wav");
+            True(SkillAudio.IsValidPcmWave(Path.Combine(validRoot, "soundeffects", "theradiance-teleport.wav")));
+            True(SkillAudio.IsValidPcmWave(Path.Combine(validRoot, "soundeffects", "theradiance-appear.wav")));
+        });
 
         SkillAudio.AttachForTests(validRoot);
+        Test("Teleport windup and player-appearance SoundIDs use private alias mappings", () => {
+            var windup = (SkillSoundEvent)Enum.Parse(typeof(SkillSoundEvent), "TeleportWindup");
+            var appear = (SkillSoundEvent)Enum.Parse(typeof(SkillSoundEvent), "PlayerAppear");
+            Equal("theradiance_teleport", SkillAudio.SoundIdFor(windup).value);
+            Equal("theradiance_appear", SkillAudio.SoundIdFor(appear).value);
+            string definition = File.ReadAllText(Path.Combine(repo, "mod", "modify", "soundeffects", "sounds.txt"));
+            True(definition.Contains("[ADD]theradiance_teleport/vol=0.25 : theradiance-teleport"));
+            True(definition.Contains("[ADD]theradiance_appear/vol=0.25 : theradiance-appear"));
+            True(SkillAudio.IsValidPcmWave(Path.Combine(validRoot, "soundeffects", "theradiance-teleport.wav")));
+            True(SkillAudio.IsValidPcmWave(Path.Combine(validRoot, "soundeffects", "theradiance-appear.wav")));
+        });
         Test("Repeated Attach does not register duplicate SoundIDs", () => {
             int afterFirst = ExtEnum<SoundID>.values.Count;
             SkillAudio.AttachForTests(Path.Combine(root, "ignored-second-attach"));
@@ -195,7 +217,7 @@ internal static class Program
             False(SkillAudio.EnsureNativeHookInstalledForTests(() => installs++));
             Equal(1, installs);
         });
-        Test("Six native SoundIDs and default file mappings match the event contract", () => {
+        Test("Eight native SoundIDs and default file mappings match the event contract", () => {
             string definition = File.ReadAllText(Path.Combine(repo, "mod", "modify", "soundeffects", "sounds.txt"));
             foreach (var item in Cases)
             {
@@ -319,6 +341,16 @@ internal static class Program
         var directory = Path.Combine(root, "modify", "soundeffects");
         Directory.CreateDirectory(directory);
         File.Copy(Path.Combine(repo, "mod", "modify", "soundeffects", "sounds.txt"), Path.Combine(directory, "sounds.txt"), overwrite: true);
+    }
+
+    private static void CopyUserSoundAlias(string testRoot, string originalName, string aliasName)
+    {
+        string source = Path.Combine("D:\\SteamLibrary\\steamapps\\common\\Rain World\\RainWorld_Data\\StreamingAssets\\mods\\the-radiance\\soundeffects", originalName);
+        if (!File.Exists(source)) throw new FileNotFoundException("User-provided source WAV is not available for the local native test.", source);
+        if (!SkillAudio.IsValidPcmWave(source)) throw new InvalidDataException("User-provided source WAV failed the module PCM preflight: " + originalName);
+        var directory = Path.Combine(testRoot, "soundeffects");
+        Directory.CreateDirectory(directory);
+        File.Copy(source, Path.Combine(directory, aliasName), overwrite: true);
     }
 
     private static void WriteMapping(string root, string id, string basenames)

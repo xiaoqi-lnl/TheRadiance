@@ -25,6 +25,9 @@ internal static class Program
             ("Actual ResolveSkill emits only paid Orb, spike and 256-lane rain success events", SkillResolveAudioEventNative),
             ("Actual HomingOrb explosion is one-shot; death and room-change teardown stay silent", OrbExplosionAudioEventNative),
             ("One multi-projectile volley makes one sound and preserves the fallback exactly once", SwordVolleyAudioEventNative),
+            ("Teleport first valid preview emits one windup across frames and camera draws", TeleportWindupAudioNative),
+            ("Teleport success emits one appear sound after movement; failed release stays silent", TeleportSuccessAudioNative),
+            ("First in-room visibility emits one appearance sound per player and game", PlayerAppearAudioNative),
             ("Native laser effect pierces terrain, locks beam extent to room, infects before fatal native hit and deduplicates body chunks", SkillLaserNative),
             ("Native spike anchors include solid floors and one-way floor tiles with room-wide cap and spacing", SkillSpikeAnchorsNative),
             ("Native homing orb retarget/explosion hits each eligible creature once with plague first", OrbNative),
@@ -598,7 +601,7 @@ internal static class Program
             ?? throw new Exception("Missing production behavior: "+method);
         return methodInfo.Invoke(target is Type ? null : target,args);
     }
-    private static object NewTeleportSystem() => Activator.CreateInstance(TeleportType,Hidden,null,new object[]{120f,5d,1d,null},null);
+    private static object NewTeleportSystem(Action<Player> appearanceConsumed = null) => Activator.CreateInstance(TeleportType,Hidden,null,new object[]{120f,5d,1d,null,appearanceConsumed},null);
     private static void TeleportTick(object system,Player player,object faith,bool eligible,bool controls,bool down,Vector2 direction) =>
         system.GetType().GetMethod("Tick",Hidden).Invoke(system,new object[]{player,faith,true,eligible,controls,down,direction});
     private static CosmeticSprite TeleportMarker(Room room) => (CosmeticSprite)room.updateList.Find(x=>x.GetType().Name=="TeleportPreview" && !x.slatedForDeletetion);
@@ -1167,6 +1170,143 @@ internal static class Program
         args[2] = null; args[5] = Activator.CreateInstance(Plugin.GetType("TheRadiance.SwordAttackState", true), true); args[6] = Activator.CreateInstance(Plugin.GetType("TheRadiance.FaithState", true), Hidden, null, new object[] { 20d, 0d }, null);
         False((bool)fire.Invoke(null, args)); Equal(0, SkillAudioCallProbe.Events.Count); Equal(0, RoomSoundCallProbe.Count);
     }
+
+    private static void TeleportWindupAudioNative()
+    {
+        SkillAudioCallProbe.Reset(true);
+        var f = new Fixture(); OpenRoom(f.Room); Pair(f.Owner);
+        object system = NewTeleportSystem(), faith = NewFaith(20);
+        TeleportTick(system, f.Owner, faith, true, true, true, new Vector2(1, 0));
+        Equal(1, CountSkillAudioName("TeleportWindup"));
+        var marker = TeleportMarker(f.Room); True(marker != null);
+        var cameraA = View(marker, f.Room); var cameraB = View(marker, f.Room);
+        for (int i = 0; i < 5; i++) { DrawMarker(marker, f.Room); marker.DrawSprites(cameraA.Item1, cameraA.Item2, .2f, Vector2.zero); marker.DrawSprites(cameraB.Item1, cameraB.Item2, .8f, Vector2.zero); }
+        TeleportTick(system, f.Owner, faith, true, true, true, new Vector2(0, 1));
+        Equal(1, CountSkillAudioName("TeleportWindup"));
+
+        for (int x = 0; x < f.Room.TileWidth; x++) for (int y = 0; y < f.Room.TileHeight; y++) f.Room.Tiles[x, y].Terrain = Room.Tile.TerrainType.Solid;
+        TeleportTick(system, f.Owner, faith, true, true, true, new Vector2(1, 0));
+        DrawMarker(marker, f.Room);
+        OpenRoom(f.Room);
+        TeleportTick(system, f.Owner, faith, true, true, true, new Vector2(1, 0));
+        Equal(1, CountSkillAudioName("TeleportWindup")); // valid -> invalid -> valid is still one gesture
+
+        TeleportTick(system, f.Owner, faith, true, false, false, new Vector2(1, 0)); // cancel ends gesture
+        TeleportTick(system, f.Owner, faith, true, true, false, new Vector2(1, 0)); // release before fresh press
+        TeleportTick(system, f.Owner, faith, true, true, true, new Vector2(1, 0));
+        Equal(2, CountSkillAudioName("TeleportWindup"));
+
+        SkillAudioCallProbe.Reset(true);
+        var blocked = new Fixture(); Pair(blocked.Owner);
+        TeleportTick(NewTeleportSystem(), blocked.Owner, NewFaith(20), true, true, true, new Vector2(1, 0));
+        Equal(0, SkillAudioCallProbe.Events.Count);
+        var poor = new Fixture(); OpenRoom(poor.Room); Pair(poor.Owner);
+        TeleportTick(NewTeleportSystem(), poor.Owner, NewFaith(1), true, true, true, new Vector2(1, 0));
+        Equal(0, SkillAudioCallProbe.Events.Count);
+        var cooling = new Fixture(); OpenRoom(cooling.Room); Pair(cooling.Owner);
+        object coolingSystem = NewTeleportSystem(); TeleportTick(coolingSystem, cooling.Owner, NewFaith(20), true, false, false, Vector2.zero);
+        var sessions = (IDictionary)Plugin.GetType("TheRadiance.TeleportSystem", true).GetField("sessions", Hidden).GetValue(coolingSystem);
+        object session = sessions[cooling.Owner]; session.GetType().GetField("State", Hidden).FieldType.GetMethod("Commit", Hidden).Invoke(session.GetType().GetField("State", Hidden).GetValue(session), new object[] { 1d });
+        TeleportTick(coolingSystem, cooling.Owner, NewFaith(20), true, true, true, new Vector2(1, 0));
+        Equal(0, SkillAudioCallProbe.Events.Count);
+    }
+
+    private static void TeleportSuccessAudioNative()
+    {
+        SkillAudioCallProbe.Reset(true);
+        var f = new Fixture(); OpenRoom(f.Room); Pair(f.Owner);
+        object system = NewTeleportSystem(), faith = NewFaith(20);
+        TeleportTick(system, f.Owner, faith, true, true, true, new Vector2(1, 0));
+        var marker = TeleportMarker(f.Room); DrawMarker(marker, f.Room);
+        TeleportTick(system, f.Owner, faith, true, true, false, new Vector2(1, 0));
+        Near(220, f.Owner.bodyChunks[0].pos.x); Near(15, FaithLeft(faith));
+        Equal(1, CountSkillAudioName("PlayerAppear"));
+        TeleportTick(system, f.Owner, faith, true, true, false, new Vector2(1, 0));
+        Equal(1, CountSkillAudioName("PlayerAppear"));
+
+        // A successful teleport on the player's first visible frame consumes the opening appearance cue.
+        SkillAudioCallProbe.Reset(true);
+        var opening = new Fixture(); OpenRoom(opening.Room); Pair(opening.Owner); opening.Owner.SlugCatClass = new SlugcatStats.Name("Radiance");
+        var openingPlugin = NewAppearancePlugin();
+        Action<Player> consumed = p => typeof(TheRadiance.Plugin).GetMethod("MarkTeleportAppearanceConsumed", Hidden).Invoke(openingPlugin, new object[] { p });
+        object openingSystem = NewTeleportSystem(consumed), openingFaith = NewFaith(20);
+        TeleportTick(openingSystem, opening.Owner, openingFaith, true, true, true, new Vector2(1, 0));
+        DrawMarker(TeleportMarker(opening.Room), opening.Room);
+        TeleportTick(openingSystem, opening.Owner, openingFaith, true, true, false, new Vector2(1, 0));
+        Equal(1, CountSkillAudioName("PlayerAppear"));
+        UpdateAppearance(openingPlugin, opening.Owner, opening.Room);
+        Equal(1, CountSkillAudioName("PlayerAppear"));
+
+        SkillAudioCallProbe.Reset(true);
+        var blocked = new Fixture(); OpenRoom(blocked.Room); Pair(blocked.Owner); object blockedSystem = NewTeleportSystem(), blockedFaith = NewFaith(20);
+        TeleportTick(blockedSystem, blocked.Owner, blockedFaith, true, true, true, new Vector2(1, 0));
+        var blockedMarker = TeleportMarker(blocked.Room); DrawMarker(blockedMarker, blocked.Room);
+        for (int x = 0; x < blocked.Room.TileWidth; x++) for (int y = 0; y < blocked.Room.TileHeight; y++) blocked.Room.Tiles[x, y].Terrain = Room.Tile.TerrainType.Solid;
+        DrawMarker(blockedMarker, blocked.Room);
+        TeleportTick(blockedSystem, blocked.Owner, blockedFaith, true, true, false, new Vector2(1, 0));
+        Near(100, blocked.Owner.bodyChunks[0].pos.x); Near(20, FaithLeft(blockedFaith)); Equal(0, CountSkillAudioName("PlayerAppear"));
+
+        var dead = new Fixture(); OpenRoom(dead.Room); Pair(dead.Owner); object deadSystem = NewTeleportSystem();
+        TeleportTick(deadSystem, dead.Owner, NewFaith(20), true, true, true, new Vector2(1, 0));
+        Set(dead.Owner, "dead", true); TeleportTick(deadSystem, dead.Owner, NewFaith(20), false, true, false, new Vector2(1, 0));
+        Equal(0, CountSkillAudioName("PlayerAppear"));
+        var movedRoom = new Fixture(); OpenRoom(movedRoom.Room); Pair(movedRoom.Owner); object movedSystem = NewTeleportSystem();
+        TeleportTick(movedSystem, movedRoom.Owner, NewFaith(20), true, true, true, new Vector2(1, 0));
+        movedRoom.Owner.room = NewRoom(); TeleportTick(movedSystem, movedRoom.Owner, NewFaith(20), false, true, false, new Vector2(1, 0));
+        Equal(0, CountSkillAudioName("PlayerAppear"));
+    }
+
+    private static void PlayerAppearAudioNative()
+    {
+        SkillAudioCallProbe.Reset(true);
+        var f = new Fixture(); f.Owner.SlugCatClass = new SlugcatStats.Name("Radiance");
+        var plugin = NewAppearancePlugin();
+        UpdateAppearance(plugin, f.Owner, f.Room);
+        UpdateAppearance(plugin, f.Owner, f.Room); // another simulation update
+        UpdateAppearance(plugin, f.Owner, f.Room); // another camera
+        Equal(1, CountSkillAudioName("PlayerAppear"));
+
+        var sameGameRoom = NewRoom(); sameGameRoom.game = f.Room.game; f.Owner.room = sameGameRoom;
+        UpdateAppearance(plugin, f.Owner, sameGameRoom);
+        var replacement = new Fixture(); replacement.Owner.SlugCatClass = new SlugcatStats.Name("Radiance");
+        Set(replacement.Owner, "abstractPhysicalObject", f.Owner.abstractPhysicalObject); replacement.Owner.room = sameGameRoom;
+        UpdateAppearance(plugin, replacement.Owner, sameGameRoom); // re-realized in same session
+        Equal(1, CountSkillAudioName("PlayerAppear"));
+
+        var newGameRoom = NewRoom(); f.Owner.room = newGameRoom;
+        UpdateAppearance(plugin, f.Owner, newGameRoom);
+        Equal(2, CountSkillAudioName("PlayerAppear")); // same abstract player in a new session
+
+        var offscreen = new Fixture(); offscreen.Owner.SlugCatClass = new SlugcatStats.Name("Radiance");
+        UpdateAppearance(plugin, offscreen.Owner, offscreen.Room, new Vector2(5000, 5000));
+        Equal(2, CountSkillAudioName("PlayerAppear"));
+        UpdateAppearance(plugin, offscreen.Owner, offscreen.Room);
+        Equal(3, CountSkillAudioName("PlayerAppear"));
+    }
+
+    private static TheRadiance.Plugin NewAppearancePlugin()
+    {
+        var plugin = Bare<TheRadiance.Plugin>();
+        foreach (string fieldName in new[] { "appearanceAudio", "states" })
+        {
+            FieldInfo field = typeof(TheRadiance.Plugin).GetField(fieldName, Hidden);
+            field.SetValue(plugin, Activator.CreateInstance(field.FieldType));
+        }
+        return plugin;
+    }
+
+    private static void UpdateAppearance(TheRadiance.Plugin plugin, Player player, Room room, Vector2 cameraPosition = default)
+    {
+        var camera = Bare<RoomCamera>(); Set(camera, "room", room); camera.game = room.game; camera.pos = cameraPosition;
+        var secondCamera = Bare<RoomCamera>(); Set(secondCamera, "room", room); secondCamera.game = room.game; secondCamera.pos = cameraPosition;
+        Set(room.game, "cameras", new[] { camera, secondCamera });
+        Set(room.game.session, "Players", new List<AbstractCreature> { player.abstractCreature });
+        On.RainWorldGame.orig_Update orig = _ => { };
+        typeof(TheRadiance.Plugin).GetMethod("RainWorldGameUpdate", Hidden).Invoke(plugin, new object[] { orig, room.game });
+    }
+
+    private static int CountSkillAudioName(string eventName)
+    { int count = 0; foreach (var item in SkillAudioCallProbe.Events) if (item.ToString() == eventName) count++; return count; }
 
     private static void InitSkillDispatchPlugin(TheRadiance.Plugin plugin, Fixture f)
     {

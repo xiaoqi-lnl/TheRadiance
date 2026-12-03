@@ -4,3 +4,5 @@
 [ADD]theradiance_orbburst/vol=0.25 : theradiance-orbburst
 [ADD]theradiance_spike/vol=0.25 : theradiance-spike
 [ADD]theradiance_rain/vol=0.25 : theradiance-rain
+[ADD]theradiance_teleport/vol=0.25 : theradiance-teleport
+[ADD]theradiance_appear/vol=0.25 : theradiance-appear
