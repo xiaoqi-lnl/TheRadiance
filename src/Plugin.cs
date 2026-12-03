@@ -26,6 +26,7 @@ public sealed class Plugin : BaseUnityPlugin
     {
         internal RainWorldGame Game;
         internal bool Played;
+        internal bool TeleportAppearThisUpdate;
     }
     private readonly ConditionalWeakTable<AbstractCreature, FaithState> states = new();
     private readonly ConditionalWeakTable<AbstractCreature, AppearanceAudioState> appearanceAudio = new();
@@ -177,7 +178,7 @@ public sealed class Plugin : BaseUnityPlugin
         var teleportCooldown = Config.Bind("Teleport", "CooldownSeconds", 1d,
             new ConfigDescription("Active simulation seconds between successful teleports.", new AcceptableValueRange<double>(0d, 20d)));
         teleport = new TeleportSystem(teleportRange.Value, teleportCost.Value, teleportCooldown.Value,
-            featherTail.ResetAfterTeleport, MarkTeleportAppearanceConsumed);
+            featherTail.ResetAfterTeleport, RecordTeleportAppearanceForUpdate);
         DivineProgression.Attach();
         On.RainWorldGame.Update += TeleportGameUpdate;
         On.RainWorldGame.ShutDownProcess += TeleportShutdown;
@@ -601,9 +602,10 @@ public sealed class Plugin : BaseUnityPlugin
 
     private void RainWorldGameUpdate(On.RainWorldGame.orig_Update orig, RainWorldGame self)
     {
+        bool pausedAtEntry = SwordMath.IsSimulationPaused(self.pauseMenu != null, self.pauseUpdate, self.GamePaused);
         // The native paused branch skips Player.Update entirely. Observe physical L
         // here so a press made while paused cannot become a fresh cast on resume.
-        if (self.IsStorySession && SwordMath.IsSimulationPaused(self.pauseMenu != null,self.pauseUpdate,self.GamePaused))
+        if (self.IsStorySession && pausedAtEntry)
             foreach (AbstractCreature abstractPlayer in self.Players)
                 if (abstractPlayer?.realizedCreature is Player player && IsRadiance(player))
                 {
@@ -614,13 +616,13 @@ public sealed class Plugin : BaseUnityPlugin
                     skills.Input.ObserveFrozen(l,i,throwing,release);
                 }
         orig(self);
+        bool pausedAfterOriginal = SwordMath.IsSimulationPaused(self.pauseMenu != null, self.pauseUpdate, self.GamePaused);
+        if (pausedAtEntry || pausedAfterOriginal) return;
         if (self?.Players == null || self.cameras == null) return;
         foreach (AbstractCreature abstractPlayer in self.Players)
         {
             if (abstractPlayer?.realizedCreature is not Player player || !IsRadiance(player)) continue;
-            foreach (RoomCamera camera in self.cameras)
-                if (camera != null && camera.room == player.room)
-                    PlayFirstVisibleAppearance(player, camera, camera.pos);
+            UpdateFirstVisibleAppearance(player, self);
         }
     }
 
@@ -667,48 +669,64 @@ public sealed class Plugin : BaseUnityPlugin
         finally { player.eyesClosedTime = previousEyesClosedTime; }
     }
 
-    private void PlayFirstVisibleAppearance(Player player, RoomCamera camera, Vector2 cameraPosition)
+    private void UpdateFirstVisibleAppearance(Player player, RainWorldGame game)
     {
         Room room = player?.room;
-        if (player == null || !IsRadiance(player) || player.dead || player.slatedForDeletetion ||
-            room == null || room.game == null || camera == null || camera.room != room ||
-            player.inShortcut || player.enteringShortCut.HasValue || player.abstractCreature == null ||
-            player.bodyChunks == null)
+        if (player?.abstractCreature == null || game == null) return;
+        AppearanceAudioState state = AppearanceStateFor(player.abstractCreature, game);
+        if (player.dead || player.slatedForDeletetion || room == null || room.game != game ||
+            player.inShortcut || player.enteringShortCut.HasValue || player.bodyChunks == null)
+        {
+            state.TeleportAppearThisUpdate = false;
             return;
+        }
 
-        Vector2 viewSize = camera.sSize;
         bool visible = false;
-        foreach (BodyChunk chunk in player.bodyChunks)
+        foreach (RoomCamera camera in game.cameras)
         {
-            if (chunk == null) continue;
-            Vector2 screen = chunk.pos - cameraPosition;
-            float radius = Mathf.Max(0f, chunk.rad);
-            if (screen.x + radius >= 0f && screen.y + radius >= 0f &&
-                screen.x - radius <= viewSize.x && screen.y - radius <= viewSize.y)
+            if (camera == null || camera.room != room) continue;
+            Vector2 viewSize = camera.sSize;
+            foreach (BodyChunk chunk in player.bodyChunks)
             {
-                visible = true;
-                break;
+                if (chunk == null) continue;
+                Vector2 screen = chunk.pos - camera.pos;
+                float radius = Mathf.Max(0f, chunk.rad);
+                if (screen.x + radius >= 0f && screen.y + radius >= 0f &&
+                    screen.x - radius <= viewSize.x && screen.y - radius <= viewSize.y)
+                {
+                    visible = true;
+                    break;
+                }
             }
+            if (visible) break;
         }
-        if (!visible) return;
 
-        AppearanceAudioState state = appearanceAudio.GetValue(player.abstractCreature, _ => new AppearanceAudioState());
-        if (!ReferenceEquals(state.Game, room.game))
+        if (visible && !state.Played)
         {
-            state.Game = room.game;
-            state.Played = false;
+            if (!state.TeleportAppearThisUpdate)
+                SkillAudio.Play(SkillSoundEvent.PlayerAppear, room, player.mainBodyChunk.pos);
+            state.Played = true;
         }
-        if (state.Played) return;
-        state.Played = true;
-        SkillAudio.Play(SkillSoundEvent.PlayerAppear, room, player.mainBodyChunk.pos);
+        state.TeleportAppearThisUpdate = false;
     }
 
-    private void MarkTeleportAppearanceConsumed(Player player)
+    private void RecordTeleportAppearanceForUpdate(Player player)
     {
         if (player?.abstractCreature == null || player.room?.game == null) return;
-        AppearanceAudioState state = appearanceAudio.GetValue(player.abstractCreature, _ => new AppearanceAudioState());
-        state.Game = player.room.game;
-        state.Played = true;
+        AppearanceAudioState state = AppearanceStateFor(player.abstractCreature, player.room.game);
+        state.TeleportAppearThisUpdate = true;
+    }
+
+    private AppearanceAudioState AppearanceStateFor(AbstractCreature creature, RainWorldGame game)
+    {
+        AppearanceAudioState state = appearanceAudio.GetValue(creature, _ => new AppearanceAudioState());
+        if (!ReferenceEquals(state.Game, game))
+        {
+            state.Game = game;
+            state.Played = false;
+            state.TeleportAppearThisUpdate = false;
+        }
+        return state;
     }
     private void CreatureViolence(On.Creature.orig_Violence orig, Creature self, BodyChunk source,
         Vector2? directionAndMomentum, BodyChunk hitChunk, PhysicalObject.Appendage.Pos hitAppendage,

@@ -28,6 +28,9 @@ internal static class Program
             ("Teleport first valid preview emits one windup across frames and camera draws", TeleportWindupAudioNative),
             ("Teleport success emits one appear sound after movement; failed release stays silent", TeleportSuccessAudioNative),
             ("First in-room visibility emits one appearance sound per player and game", PlayerAppearAudioNative),
+            ("TeleportSystem preserves the four-argument constructor", TeleportConstructorCompatibilityNative),
+            ("Paused updates neither dispatch nor consume first appearance", PausedAppearanceAudioNative),
+            ("Offscreen teleport preserves future appearance while camera-follow teleport deduplicates", TeleportAppearanceVisibilityNative),
             ("Native laser effect pierces terrain, locks beam extent to room, infects before fatal native hit and deduplicates body chunks", SkillLaserNative),
             ("Native spike anchors include solid floors and one-way floor tiles with room-wide cap and spacing", SkillSpikeAnchorsNative),
             ("Native homing orb retarget/explosion hits each eligible creature once with plague first", OrbNative),
@@ -601,7 +604,9 @@ internal static class Program
             ?? throw new Exception("Missing production behavior: "+method);
         return methodInfo.Invoke(target is Type ? null : target,args);
     }
-    private static object NewTeleportSystem(Action<Player> appearanceConsumed = null) => Activator.CreateInstance(TeleportType,Hidden,null,new object[]{120f,5d,1d,null,appearanceConsumed},null);
+    private static object NewTeleportSystem(Action<Player> appearanceConsumed = null) => appearanceConsumed == null
+        ? Activator.CreateInstance(TeleportType, Hidden, null, new object[] { 120f, 5d, 1d, null }, null)
+        : Activator.CreateInstance(TeleportType, Hidden, null, new object[] { 120f, 5d, 1d, null, appearanceConsumed }, null);
     private static void TeleportTick(object system,Player player,object faith,bool eligible,bool controls,bool down,Vector2 direction) =>
         system.GetType().GetMethod("Tick",Hidden).Invoke(system,new object[]{player,faith,true,eligible,controls,down,direction});
     private static CosmeticSprite TeleportMarker(Room room) => (CosmeticSprite)room.updateList.Find(x=>x.GetType().Name=="TeleportPreview" && !x.slatedForDeletetion);
@@ -1228,7 +1233,7 @@ internal static class Program
         SkillAudioCallProbe.Reset(true);
         var opening = new Fixture(); OpenRoom(opening.Room); Pair(opening.Owner); opening.Owner.SlugCatClass = new SlugcatStats.Name("Radiance");
         var openingPlugin = NewAppearancePlugin();
-        Action<Player> consumed = p => typeof(TheRadiance.Plugin).GetMethod("MarkTeleportAppearanceConsumed", Hidden).Invoke(openingPlugin, new object[] { p });
+        Action<Player> consumed = p => typeof(TheRadiance.Plugin).GetMethod("RecordTeleportAppearanceForUpdate", Hidden).Invoke(openingPlugin, new object[] { p });
         object openingSystem = NewTeleportSystem(consumed), openingFaith = NewFaith(20);
         TeleportTick(openingSystem, opening.Owner, openingFaith, true, true, true, new Vector2(1, 0));
         DrawMarker(TeleportMarker(opening.Room), opening.Room);
@@ -1284,6 +1289,65 @@ internal static class Program
         Equal(3, CountSkillAudioName("PlayerAppear"));
     }
 
+    private static void TeleportConstructorCompatibilityNative()
+    {
+        object legacy = Activator.CreateInstance(TeleportType, Hidden, null, new object[] { 120f, 5d, 1d, null }, null);
+        True(legacy != null);
+    }
+
+    private static void PausedAppearanceAudioNative()
+    {
+        SkillAudioCallProbe.Reset(true);
+        var f = new Fixture(); f.Owner.SlugCatClass = new SlugcatStats.Name("Radiance");
+        var plugin = NewAppearancePlugin();
+        Set(f.Room.game, "pauseUpdate", true);
+        UpdateAppearance(plugin, f.Owner, f.Room,
+            origUpdate: game => Set(game.session, "Players", new List<AbstractCreature> { f.Owner.abstractCreature }),
+            setupBeforeOrig: game => Set(game.session, "Players", new List<AbstractCreature>()));
+        Equal(0, CountSkillAudioName("PlayerAppear")); False(AppearancePlayed(plugin, f.Owner.abstractCreature));
+
+        Set(f.Room.game, "pauseUpdate", false);
+        UpdateAppearance(plugin, f.Owner, f.Room, origUpdate: game => game.pauseUpdate = true);
+        Equal(0, CountSkillAudioName("PlayerAppear")); False(AppearancePlayed(plugin, f.Owner.abstractCreature));
+
+        Set(f.Room.game, "pauseUpdate", false);
+        UpdateAppearance(plugin, f.Owner, f.Room);
+        Equal(1, CountSkillAudioName("PlayerAppear")); True(AppearancePlayed(plugin, f.Owner.abstractCreature));
+    }
+
+    private static void TeleportAppearanceVisibilityNative()
+    {
+        SkillAudioCallProbe.Reset(true);
+        var offscreen = new Fixture(); OpenRoom(offscreen.Room); Pair(offscreen.Owner); offscreen.Owner.SlugCatClass = new SlugcatStats.Name("Radiance");
+        var offscreenPlugin = NewAppearancePlugin();
+        Action<Player> mark = player => typeof(TheRadiance.Plugin).GetMethod("RecordTeleportAppearanceForUpdate", Hidden).Invoke(offscreenPlugin, new object[] { player });
+        object system = NewTeleportSystem(mark), faith = NewFaith(20);
+        TeleportTick(system, offscreen.Owner, faith, true, true, true, new Vector2(1, 0));
+        DrawMarker(TeleportMarker(offscreen.Room), offscreen.Room);
+        TeleportTick(system, offscreen.Owner, faith, true, true, false, new Vector2(1, 0));
+        Equal(1, CountSkillAudioName("PlayerAppear"));
+        UpdateAppearance(offscreenPlugin, offscreen.Owner, offscreen.Room, new Vector2(5000, 5000));
+        False(AppearancePlayed(offscreenPlugin, offscreen.Owner.abstractCreature));
+        Equal(1, CountSkillAudioName("PlayerAppear"));
+        UpdateAppearance(offscreenPlugin, offscreen.Owner, offscreen.Room);
+        True(AppearancePlayed(offscreenPlugin, offscreen.Owner.abstractCreature));
+        Equal(2, CountSkillAudioName("PlayerAppear"));
+
+        SkillAudioCallProbe.Reset(true);
+        var cameraFollow = new Fixture(); OpenRoom(cameraFollow.Room); Pair(cameraFollow.Owner); cameraFollow.Owner.SlugCatClass = new SlugcatStats.Name("Radiance");
+        var followPlugin = NewAppearancePlugin();
+        Action<Player> followMark = player => typeof(TheRadiance.Plugin).GetMethod("RecordTeleportAppearanceForUpdate", Hidden).Invoke(followPlugin, new object[] { player });
+        object followSystem = NewTeleportSystem(followMark);
+        TeleportTick(followSystem, cameraFollow.Owner, NewFaith(20), true, true, true, new Vector2(1, 0));
+        DrawMarker(TeleportMarker(cameraFollow.Room), cameraFollow.Room);
+        TeleportTick(followSystem, cameraFollow.Owner, NewFaith(20), true, true, false, new Vector2(1, 0));
+        Equal(1, CountSkillAudioName("PlayerAppear"));
+        UpdateAppearance(followPlugin, cameraFollow.Owner, cameraFollow.Room, new Vector2(5000, 5000),
+            game => { foreach (RoomCamera camera in game.cameras) camera.pos = Vector2.zero; });
+        True(AppearancePlayed(followPlugin, cameraFollow.Owner.abstractCreature));
+        Equal(1, CountSkillAudioName("PlayerAppear"));
+    }
+
     private static TheRadiance.Plugin NewAppearancePlugin()
     {
         var plugin = Bare<TheRadiance.Plugin>();
@@ -1295,14 +1359,25 @@ internal static class Program
         return plugin;
     }
 
-    private static void UpdateAppearance(TheRadiance.Plugin plugin, Player player, Room room, Vector2 cameraPosition = default)
+    private static void UpdateAppearance(TheRadiance.Plugin plugin, Player player, Room room, Vector2 cameraPosition = default,
+        Action<RainWorldGame> origUpdate = null, Action<RainWorldGame> setupBeforeOrig = null)
     {
         var camera = Bare<RoomCamera>(); Set(camera, "room", room); camera.game = room.game; camera.pos = cameraPosition;
         var secondCamera = Bare<RoomCamera>(); Set(secondCamera, "room", room); secondCamera.game = room.game; secondCamera.pos = cameraPosition;
         Set(room.game, "cameras", new[] { camera, secondCamera });
         Set(room.game.session, "Players", new List<AbstractCreature> { player.abstractCreature });
-        On.RainWorldGame.orig_Update orig = _ => { };
+        setupBeforeOrig?.Invoke(room.game);
+        On.RainWorldGame.orig_Update orig = game => origUpdate?.Invoke(game);
         typeof(TheRadiance.Plugin).GetMethod("RainWorldGameUpdate", Hidden).Invoke(plugin, new object[] { orig, room.game });
+    }
+
+    private static bool AppearancePlayed(TheRadiance.Plugin plugin, AbstractCreature creature)
+    {
+        object table = typeof(TheRadiance.Plugin).GetField("appearanceAudio", Hidden).GetValue(plugin);
+        MethodInfo tryGet = table.GetType().GetMethod("TryGetValue", Hidden);
+        object[] args = { creature, null };
+        if (!(bool)tryGet.Invoke(table, args)) return false;
+        return (bool)args[1].GetType().GetField("Played", Hidden).GetValue(args[1]);
     }
 
     private static int CountSkillAudioName(string eventName)

@@ -23,13 +23,18 @@ internal sealed class TeleportSystem
     private readonly float range;
     private readonly double cost, cooldown;
     private readonly Action<PlayerGraphics> resetFeathers;
-    private readonly Action<Player> appearanceConsumed;
+    private readonly Action<Player> recordTeleportAppearance;
+
+    internal TeleportSystem(float range, double cost, double cooldown, Action<PlayerGraphics> resetFeathers)
+        : this(range, cost, cooldown, resetFeathers, null)
+    {
+    }
 
     internal TeleportSystem(float range, double cost, double cooldown, Action<PlayerGraphics> resetFeathers,
-        Action<Player> appearanceConsumed)
+        Action<Player> recordTeleportAppearance)
     {
         this.range=range; this.cost=cost; this.cooldown=cooldown; this.resetFeathers=resetFeathers;
-        this.appearanceConsumed=appearanceConsumed;
+        this.recordTeleportAppearance=recordTeleportAppearance;
     }
 
     internal bool Tick(Player player, FaithState faith, bool active, bool eligible,
@@ -71,7 +76,7 @@ internal sealed class TeleportSystem
         if (cast)
         {
             SkillAudio.Play(SkillSoundEvent.PlayerAppear, room, player.mainBodyChunk.pos);
-            appearanceConsumed?.Invoke(player);
+            recordTeleportAppearance?.Invoke(player);
         }
         Hide(session);
         return cast;
