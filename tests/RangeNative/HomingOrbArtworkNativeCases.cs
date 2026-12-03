@@ -42,7 +42,7 @@ internal static class HomingOrbArtworkNativeCases
             var lease = view.Item1; var camera = view.Item2;
 
             Draw(orb, lease, camera, .5f);
-            Check(lease.sprites.Length == 2, "Orb must keep the halo and main artwork sprites");
+            Check(lease.sprites.Length == 1, "custom-art Orb must not add a circular FlatLight backing layer");
             FSprite halo = null, main = null;
             foreach (var sprite in lease.sprites)
             {
@@ -50,14 +50,12 @@ internal static class HomingOrbArtworkNativeCases
                 if (sprite.shader == camera.game.rainWorld.Shaders["FlatLight"]) halo = sprite;
             }
             Check(main != null, "SpriteLeaser must contain the supplied artwork atlas element");
-            Check(halo != null, "SpriteLeaser must contain a FlatLight halo");
+            Check(halo == null, "custom-art Orb must not contain a FlatLight backing layer");
             Near(0, main.element.uvRect.x, "whole-image UV x"); Near(0, main.element.uvRect.y, "whole-image UV y");
             Near(1, main.element.uvRect.width, "whole-image UV width"); Near(1, main.element.uvRect.height, "whole-image UV height");
             Near(32, main.width, "custom art effective FSprite width"); Near(32, main.height, "custom art effective FSprite height");
-            Check(ReferenceEquals(lease.sprites[1], main), "custom art must draw after (above) the halo");
-            Check(halo.shader == camera.game.rainWorld.Shaders["FlatLight"], "halo keeps FlatLight shader");
+            Check(ReferenceEquals(lease.sprites[0], main), "custom art is the only custom-path sprite");
             Check(main.shader != camera.game.rainWorld.Shaders["FlatLight"], "main artwork must not use the halo shader");
-            Near(42, halo.width, "custom art halo width"); Near(42, halo.height, "custom art halo height"); Near(.28f, halo.alpha, "custom art halo alpha");
             Near(.5f, main.anchorX, "center rotation anchor x"); Near(.5f, main.anchorY, "center rotation anchor y");
             Near(1, main.color.r, "art red tint"); Near(1, main.color.g, "art green tint"); Near(1, main.color.b, "art blue tint"); Near(1, main.alpha, "art sprite alpha");
             Near(13.5f, main.rotation, "half-tick production draw angle");
@@ -67,7 +65,7 @@ internal static class HomingOrbArtworkNativeCases
             int hitCountBeforeDraw = (int)Get(orb, "hit").GetType().GetProperty("Count").GetValue(Get(orb, "hit"));
             var secondCameraView = makeView(orb, room);
             Draw(orb, secondCameraView.Item1, secondCameraView.Item2, .5f);
-            Near(main.rotation, secondCameraView.Item1.sprites[1].rotation, "same-tick multiple-camera angle");
+            Near(main.rotation, secondCameraView.Item1.sprites[0].rotation, "same-tick multiple-camera angle");
             Check((int)Get(orb, "age") == ageBeforeDraw, "sprite draws must not advance orb age");
             Check(((Vector2)Get(orb, "vel")).x == velocityBeforeDraw.x && ((Vector2)Get(orb, "vel")).y == velocityBeforeDraw.y, "sprite draws must not change projectile velocity");
             object currentHits = Get(orb, "hit");
@@ -78,7 +76,7 @@ internal static class HomingOrbArtworkNativeCases
             Draw(orb, lease, camera, .9f);
             Near(13.5f, main.rotation, "paused production draw holds the last presented fractional angle");
             Draw(orb, secondCameraView.Item1, secondCameraView.Item2, .1f);
-            Near(13.5f, secondCameraView.Item1.sprites[1].rotation, "paused second camera ignores interpolation");
+            Near(13.5f, secondCameraView.Item1.sprites[0].rotation, "paused second camera ignores interpolation");
             room.game.pauseUpdate = false;
             Draw(orb, lease, camera, .1f);
             Near(13.5f, main.rotation, "same-age resume with lower interpolation cannot snap backwards");
@@ -90,7 +88,7 @@ internal static class HomingOrbArtworkNativeCases
             Set(orb, "age", 10);
             Draw(orb, lease, camera, 0f);
             Near(270f, main.rotation, "production art turns 270 degrees after a quarter active second");
-            WriteProductionPreview(pixels, lease.sprites[1], 3f, "artifacts/feedback-C/orb-native-production-draw.png");
+            WriteProductionPreview(pixels, lease.sprites[0], 3f, "artifacts/feedback-C/orb-native-production-draw.png");
             Set(orb, "age", 40);
             Draw(orb, lease, camera, 0f);
             Near(1080f, main.rotation, "production art turns three revolutions after one active second");
@@ -98,8 +96,8 @@ internal static class HomingOrbArtworkNativeCases
             var landscape = RegisterElement("CNativeLandscapeOrbFixture", 128, 64);
             var rectangular = makeOrb(landscape); var rectangularView = makeView(rectangular, room);
             Draw(rectangular, rectangularView.Item1, rectangularView.Item2, 0f);
-            Near(32, rectangularView.Item1.sprites[1].width, "landscape art fitted width");
-            Near(16, rectangularView.Item1.sprites[1].height, "landscape art aspect-preserving height");
+            Near(32, rectangularView.Item1.sprites[0].width, "landscape art fitted width");
+            Near(16, rectangularView.Item1.sprites[0].height, "landscape art aspect-preserving height");
 
             var fallback = makeOrb(null); var fallbackView = makeView(fallback, room);
             Draw(fallback, fallbackView.Item1, fallbackView.Item2, 0f);
@@ -225,12 +223,11 @@ internal static class HomingOrbArtworkNativeCases
         using (var text = new SolidBrush(System.Drawing.Color.Gainsboro))
         using (var background = new SolidBrush(System.Drawing.Color.FromArgb(31, 34, 42)))
         using (var oldHalo = new SolidBrush(System.Drawing.Color.FromArgb(128, 255, 170, 30)))
-        using (var newHalo = new SolidBrush(System.Drawing.Color.FromArgb(72, 255, 170, 30)))
         using (var marker = new SolidBrush(System.Drawing.Color.Cyan))
         using (var centerFormat = new StringFormat { Alignment = StringAlignment.Center })
         {
             graphics.SmoothingMode = SmoothingMode.AntiAlias;
-            string[] labels = { "Before 12px / glow on", "Production 32px / 0 deg", "Active .25s / 270 deg", "Paused / same angle" };
+            string[] labels = { "Before 12px / glow", "New 32px / 0 deg", "Active .25s / 270 deg", "Paused / same angle" };
             for (int i = 0; i < 4; i++)
             {
                 int x = i * panelW; float cx = x + panelW * .5f, cy = 82f;
@@ -244,7 +241,6 @@ internal static class HomingOrbArtworkNativeCases
                 else
                 {
                     float angle = i >= 2 ? productionSprite.rotation : 0f;
-                    DrawHalo(graphics, cx, cy, 42f, scale, newHalo);
                     DrawArtwork(source, graphics, cx, cy, productionSprite.width, productionSprite.height, angle, scale);
                     if (i >= 2)
                     {
