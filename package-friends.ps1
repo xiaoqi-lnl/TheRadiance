@@ -15,7 +15,7 @@ if (!$SkipBuild) {
 }
 $metadataPath = Join-Path $mod 'modinfo.json'
 $dllPath = Join-Path $mod 'newest\plugins\TheRadiance.dll'
-$paths = @($metadataPath,$dllPath,(Join-Path $mod 'slugbase\radiance.json'),(Join-Path $mod 'modify\soundeffects\sounds.txt'),(Join-Path $mod 'illustrations\radiance_feather.png'))
+$paths = @($metadataPath,$dllPath,(Join-Path $mod 'slugbase\radiance.json'),(Join-Path $mod 'modify\soundeffects\sounds.txt'),(Join-Path $mod 'soundeffects\README.txt'),(Join-Path $mod 'illustrations\radiance_feather.png'))
 foreach ($path in $paths) { if (!(Test-Path -LiteralPath $path -PathType Leaf)) { throw "Required package input missing: $path" } }
 $metadata = Get-Content -LiteralPath $metadataPath -Raw | ConvertFrom-Json
 if ($metadata.version -ne '0.6.5') { throw "modinfo version must be 0.6.5; found '$($metadata.version)'" }
@@ -33,13 +33,14 @@ if ($skinMeta.id -ne 'local.theradiance.skin' -or $skinMeta.name -ne 'The Radian
 New-Item -ItemType Directory -Path $artifactDir -Force | Out-Null
 $stage = Join-Path $artifactDir ('friends-stage-' + [guid]::NewGuid().ToString('N'))
 $packageRoot = Join-Path $stage 'the-radiance'
-New-Item -ItemType Directory -Path (Join-Path $packageRoot 'newest\plugins'),(Join-Path $packageRoot 'slugbase'),(Join-Path $packageRoot 'illustrations'),(Join-Path $packageRoot 'dressmyslugcat\radiance'),(Join-Path $packageRoot 'modify\soundeffects') -Force | Out-Null
+New-Item -ItemType Directory -Path (Join-Path $packageRoot 'newest\plugins'),(Join-Path $packageRoot 'slugbase'),(Join-Path $packageRoot 'illustrations'),(Join-Path $packageRoot 'dressmyslugcat\radiance'),(Join-Path $packageRoot 'modify\soundeffects'),(Join-Path $packageRoot 'soundeffects') -Force | Out-Null
 Copy-Item -LiteralPath $instructions -Destination (Join-Path $stage '安装说明.txt')
 Copy-Item -LiteralPath $audioInstructions -Destination (Join-Path $stage '自定义技能音效说明.md')
 Copy-Item -LiteralPath $metadataPath -Destination $packageRoot
 Copy-Item -LiteralPath $dllPath -Destination (Join-Path $packageRoot 'newest\plugins')
 Copy-Item -LiteralPath (Join-Path $mod 'slugbase\radiance.json') -Destination (Join-Path $packageRoot 'slugbase')
 Copy-Item -LiteralPath (Join-Path $mod 'modify\soundeffects\sounds.txt') -Destination (Join-Path $packageRoot 'modify\soundeffects')
+Copy-Item -LiteralPath (Join-Path $mod 'soundeffects\README.txt') -Destination (Join-Path $packageRoot 'soundeffects')
 Copy-Item -LiteralPath (Join-Path $mod 'illustrations\radiance_feather.png') -Destination (Join-Path $packageRoot 'illustrations')
 foreach ($skinName in $skinManifest) { Copy-Item -LiteralPath (Join-Path $skinDir $skinName) -Destination (Join-Path $packageRoot 'dressmyslugcat\radiance') }
 if (Test-Path -LiteralPath $zipPath) { Remove-Item -LiteralPath $zipPath -Force }

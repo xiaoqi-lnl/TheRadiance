@@ -35,6 +35,7 @@ $packageFiles = @(
     @{ Source = 'modinfo.json'; Relative = 'modinfo.json' },
     @{ Source = 'slugbase\radiance.json'; Relative = 'slugbase\radiance.json' },
     @{ Source = 'modify\soundeffects\sounds.txt'; Relative = 'modify\soundeffects\sounds.txt' },
+    @{ Source = 'soundeffects\README.txt'; Relative = 'soundeffects\README.txt' },
     @{ Source = 'illustrations\README.txt'; Relative = 'illustrations\README.txt' }
 )
 foreach ($file in $packageFiles) {
@@ -42,6 +43,10 @@ foreach ($file in $packageFiles) {
     New-Item -ItemType Directory -Path (Split-Path -Parent $destination) -Force | Out-Null
     Copy-Item -LiteralPath (Join-Path $mod $file.Source) -Destination $destination
 }
+$audioDoc = Join-Path $root 'docs\feedback-E-custom-sounds.zh-CN.md'
+$docsDir = Join-Path $packageRoot 'docs'
+New-Item -ItemType Directory -Path $docsDir -Force | Out-Null
+Copy-Item -LiteralPath $audioDoc -Destination $docsDir
 Compress-Archive -Path (Join-Path $packageRoot '*') -DestinationPath $zip -Force
 Write-Output "Package: $zip"
 if ($Deploy) {

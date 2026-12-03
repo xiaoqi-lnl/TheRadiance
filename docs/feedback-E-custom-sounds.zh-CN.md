@@ -4,9 +4,9 @@
 
 完整目录是：
 
-`Rain World\RainWorld_Data\StreamingAssets\mods\the-radiance\soundeffects\`
+`D:\SteamLibrary\steamapps\common\Rain World\RainWorld_Data\StreamingAssets\mods\the-radiance\soundeffects\`（其他安装位置请替换 Steam 游戏根目录）
 
-把短的一次性 WAV 放在这个目录，文件名严格使用以下名称（不要加编号或下划线）：
+把短的一次性 WAV 放在这个目录，默认文件名如下；改名时只用 `theradiance-` 前缀，修改 `modify\soundeffects\sounds.txt` 对应行冒号右侧的基名，并放入同名 `.wav`：
 
 | 成功事件 | 文件名 | 原来没有自定义音时 |
 |---|---|---|
@@ -17,9 +17,9 @@
 | 地刺实际释放 | `theradiance-spike.wav` | 静音 |
 | 剑雨实际释放 | `theradiance-rain.wav` | 静音 |
 
-推荐 PCM 16-bit、22.05 或 44.1 kHz、单声道/立体声、约 0.1–2 秒的 WAV。文件应是完整音效，不需要带淡出循环；不要把占位或空文件放进去。首次放入或更换后，重启游戏让 Remix 重合并声音定义并重新加载 SoundLoader。此 mod 的 `checksum_override_version` 为 false，不需要额外切换禁用/启用。
+推荐 PCM 16-bit、22.05 或 44.1 kHz、单声道/立体声、约 0.1–2 秒的 WAV。文件应是完整音效，不需要带淡出循环；不要把占位或空文件放进去。`sounds.txt` 是映射唯一权威，且只能映射到 `theradiance-` 私有前缀，以免拦截其他模组音效。首次放入或更换后，重启游戏让 Remix 重合并声音定义并重新加载 SoundLoader。此 mod 的 `checksum_override_version` 为 false，不需要额外切换禁用/启用。
 
-没有 WAV 时技能仍按原有逻辑施放：飞剑回到当前投掷声，原本无声的技能保持无声。无效 WAV 会在第一次相关技能成功事件检查时诊断一次并回退；重启后换成有效文件即可。SoundLoader 在启动合并阶段也会把缺少的文件记录到自己的错误列表（每个定义一次），这是可选文件缺失提示，不改变技能状态。
+没有 WAV 时技能仍按原有逻辑施放：飞剑回到当前投掷声，原本无声的技能保持无声。映射 WAV 缺失或 PCM16 结构无效时，早期原生文件资格 hook 会仅拒绝本模块 `theradiance-` 文件名，避免无效文件进入原生 SoundImporter；技能检查也会诊断并回退。结构有效不等于 Unity 解码成功；原生加载状态若为 Failed，技能保持原声/静音回退。SoundLoader 在启动合并阶段也会把缺少的文件记录到自己的错误列表（每个定义一次），这是可选文件缺失提示，不改变技能状态。
 
 ## 音量与映射
 
@@ -41,5 +41,3 @@ if (!SkillAudio.Play(SkillSoundEvent.SwordVolley, room, self.mainBodyChunk.pos))
 `SkillSoundEvent` 的六项为 `SwordVolley`、`LaserFire`、`OrbLaunch`、`OrbExplosion`、`SpikesRelease`、`SwordRainRelease`。只在技能真实成功边界调用一次，不在 Draw、相机回调、雨 lane 或每个飞剑重复调用。`Room.PlaySound(id, position, volume, pitch)` 是 Rain World 的原生定位音效入口；它会按游戏的虚拟麦克风/相机混音契约路由，本模块只调用该入口一次。真实成功事件接线留给最终整合者，不属于此独立模块。
 
 本模块只接受位置和事件，不加载常驻 AudioSource、不做循环或热重载。合成测试 WAV 放在忽略的 `artifacts/feedback-E-native-tests`，不是用户素材或定稿。
-
-

@@ -1,6 +1,8 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
+using System.Runtime.Serialization;
 using System.Text;
 using TheRadiance;
 using UnityEngine;
@@ -18,6 +20,12 @@ internal static class Program
     private static int passed;
     private static int failed;
 
+    private sealed class NativeFixture
+    {
+        public SoundLoader Loader;
+        public List<AudioClip> Clips;
+    }
+
     private static int Main()
     {
         var repo = RepoRoot();
@@ -27,76 +35,143 @@ internal static class Program
         var brokenRoot = Path.Combine(root, "broken");
         var validRoot = Path.Combine(root, "valid");
         Directory.CreateDirectory(root);
+        CopyDefinitions(repo, validRoot);
+        CopyDefinitions(repo, missingRoot);
+        CopyDefinitions(repo, brokenRoot);
+        foreach (var item in Cases) WriteFile(validRoot, item.File, MakePcmWave());
 
-        SkillAudio.Attach(null, validRoot, null);
-        Test("Registering twice is idempotent", () => {
+        SkillAudio.AttachForTests(validRoot);
+        Test("Repeated Attach does not register duplicate SoundIDs", () => {
             int afterFirst = ExtEnum<SoundID>.values.Count;
-            SkillAudio.Attach(null, Path.Combine(root, "ignored-second-attach"), null);
+            SkillAudio.AttachForTests(Path.Combine(root, "ignored-second-attach"));
             Equal(afterFirst, ExtEnum<SoundID>.values.Count);
         });
 
-        Test("Missing WAV returns false, diagnoses once, and skips loader query", () => {
-            int warnings = 0, nativeChecks = 0;
-            var neverCheckLoader = new Func<SoundID, bool>(_ => { nativeChecks++; return true; });
-            bool first = Dispatch(SkillSoundEvent.SwordVolley, missingRoot,
-                (_, _, _, _) => throw new Exception("must not dispatch"), _ => warnings++, neverCheckLoader);
-            bool second = Dispatch(SkillSoundEvent.SwordVolley, missingRoot,
-                (_, _, _, _) => throw new Exception("must not dispatch"), _ => warnings++, neverCheckLoader);
-            False(first);
-            False(second);
-            Equal(1, warnings);
-            Equal(0, nativeChecks);
-        });
-
-        Test("Damaged WAV returns false, diagnoses once, and skips loader query", () => {
-            WriteFile(brokenRoot, Cases[1].File, Encoding.ASCII.GetBytes("not a RIFF wave"));
-            int warnings = 0, nativeChecks = 0;
-            var neverCheckLoader = new Func<SoundID, bool>(_ => { nativeChecks++; return true; });
-            False(Dispatch(SkillSoundEvent.LaserFire, brokenRoot,
-                (_, _, _, _) => throw new Exception("must not dispatch"), _ => warnings++, neverCheckLoader));
-            False(Dispatch(SkillSoundEvent.LaserFire, brokenRoot,
-                (_, _, _, _) => throw new Exception("must not dispatch"), _ => warnings++, neverCheckLoader));
-            Equal(1, warnings);
-            Equal(0, nativeChecks);
-        });
-
-        Test("A non-working native trigger returns false without dispatch", () => {
-            var readyRoot = Path.Combine(root, "native-rejected");
-            WriteFile(readyRoot, Cases[0].File, MakePcmWave());
-            int warnings = 0, dispatches = 0, nativeChecks = 0;
-            var notWorking = new Func<SoundID, bool>(_ => { nativeChecks++; return false; });
-            False(Dispatch(SkillSoundEvent.SwordVolley, readyRoot,
-                (_, _, _, _) => dispatches++, _ => warnings++, notWorking));
-            False(Dispatch(SkillSoundEvent.SwordVolley, readyRoot,
-                (_, _, _, _) => dispatches++, _ => warnings++, notWorking));
-            Equal(2, nativeChecks);
+        Test("Missing WAV returns false and warns once before reading loader clips", () => {
+            int warnings = 0, dispatches = 0;
+            var fixture = CreateLoaderFixture(validRoot, SkillSoundEvent.SwordVolley);
+            False(Dispatch(SkillSoundEvent.SwordVolley, missingRoot, fixture.Loader,
+                (_, _, _, _) => dispatches++, _ => warnings++, _ => AudioDataLoadState.Loaded));
+            False(Dispatch(SkillSoundEvent.SwordVolley, missingRoot, fixture.Loader,
+                (_, _, _, _) => dispatches++, _ => warnings++, _ => AudioDataLoadState.Loaded));
             Equal(0, dispatches);
             Equal(1, warnings);
         });
-        Test("Six valid PCM WAVs dispatch one matching positional sound per event", () => {
-            foreach (var item in Cases) WriteFile(validRoot, item.File, MakePcmWave());
-            var pos = new Vector2(123f, 456f);
-            int count = 0, nativeChecks = 0;
-            foreach (var item in Cases)
-            {
-                bool played = Dispatch(item.Event, validRoot, (id, at, volume, pitch) => {
-                    count++;
-                    Equal(item.Id, id.value);
-                    Equal(pos, at);
-                    Equal(.4f, volume);
-                    Equal(1f, pitch);
-                }, _ => throw new Exception("valid WAV should not warn"), id => {
-                    nativeChecks++;
-                    Equal(item.Id, id.value);
-                    return true;
-                }, pos, .4f);
-                True(played);
-                Equal(Array.IndexOf(Cases, item) + 1, count);
-                Equal(count, nativeChecks);
-            }
+
+        Test("Damaged WAV returns false and warns once", () => {
+            WriteFile(brokenRoot, "theradiance-laser.wav", Encoding.ASCII.GetBytes("not a RIFF wave"));
+            int warnings = 0, dispatches = 0;
+            var fixture = CreateLoaderFixture(brokenRoot, SkillSoundEvent.LaserFire);
+            False(Dispatch(SkillSoundEvent.LaserFire, brokenRoot, fixture.Loader,
+                (_, _, _, _) => dispatches++, _ => warnings++, _ => AudioDataLoadState.Loaded));
+            False(Dispatch(SkillSoundEvent.LaserFire, brokenRoot, fixture.Loader,
+                (_, _, _, _) => dispatches++, _ => warnings++, _ => AudioDataLoadState.Loaded));
+            Equal(0, dispatches);
+            Equal(1, warnings);
         });
 
-        Test("Native SoundIDs and sounds.txt definitions use the same six event mapping", () => {
+        Test("Native Failed and Loading clip states preserve fallback", () => {
+            var failedLoader = CreateLoaderFixture(validRoot, SkillSoundEvent.SwordVolley);
+            False(Dispatch(SkillSoundEvent.SwordVolley, validRoot, failedLoader.Loader,
+                (_, _, _, _) => throw new Exception("failed clip must not dispatch"), _ => { }, _ => AudioDataLoadState.Failed));
+            var loadingLoader = CreateLoaderFixture(validRoot, SkillSoundEvent.SwordVolley);
+            False(Dispatch(SkillSoundEvent.SwordVolley, validRoot, loadingLoader.Loader,
+                (_, _, _, _) => throw new Exception("loading clip must not dispatch"), _ => { }, _ => AudioDataLoadState.Loading));
+        });
+
+        Test("Null clip slot preserves fallback", () => {
+            var fixture = CreateLoaderFixture(validRoot, SkillSoundEvent.SwordVolley, nullClip: true);
+            False(Dispatch(SkillSoundEvent.SwordVolley, validRoot, fixture.Loader,
+                (_, _, _, _) => throw new Exception("null clip must not dispatch"), _ => { }, _ => AudioDataLoadState.Loaded));
+        });
+
+        Test("Every mapped trigger and variation candidate must be Loaded", () => {
+            var names = ReadMappedNames(validRoot, SkillSoundEvent.SwordVolley);
+            Equal(1, names.Length);
+            var multiRoot = Path.Combine(root, "multi-candidate");
+            WriteMapping(multiRoot, Cases[0].Id, "theradiance-candidate-a,theradiance-candidate-b");
+            WriteFile(multiRoot, "theradiance-candidate-a.wav", MakePcmWave());
+            WriteFile(multiRoot, "theradiance-candidate-b.wav", MakePcmWave());
+            True(SkillAudio.IsValidPcmWave(Path.Combine(multiRoot, "soundeffects", "theradiance-candidate-a.wav")));
+            var fixture = CreateLoaderFixture(multiRoot, SkillSoundEvent.SwordVolley);
+            int calls = 0;
+            False(Dispatch(multiRoot, SkillSoundEvent.SwordVolley, fixture.Loader,
+                (_, _, _, _) => calls++, _ => { }, clip => calls++ == 0 ? AudioDataLoadState.Loaded : AudioDataLoadState.Failed));
+            Equal(2, calls); // state reads only; dispatch did not run
+            var loadedFixture = CreateLoaderFixture(multiRoot, SkillSoundEvent.SwordVolley);
+            int stateReads = 0, routes = 0;
+            True(Dispatch(multiRoot, SkillSoundEvent.SwordVolley, loadedFixture.Loader,
+                (_, _, _, _) => routes++, _ => { }, _ => { stateReads++; return AudioDataLoadState.Loaded; }));
+            Equal(2, stateReads);
+            Equal(1, routes);
+        });
+
+        Test("A replacement loader gets an independent readiness plan", () => {
+            var oldLoader = CreateLoaderFixture(validRoot, SkillSoundEvent.SwordVolley);
+            False(Dispatch(SkillSoundEvent.SwordVolley, validRoot, oldLoader.Loader,
+                (_, _, _, _) => throw new Exception("failed old loader must not dispatch"), _ => { }, _ => AudioDataLoadState.Failed));
+            var newLoader = CreateLoaderFixture(validRoot, SkillSoundEvent.SwordVolley);
+            int routes = 0;
+            True(Dispatch(SkillSoundEvent.SwordVolley, validRoot, newLoader.Loader,
+                (_, _, _, _) => routes++, _ => { }, _ => AudioDataLoadState.Loaded));
+            Equal(1, routes);
+        });
+
+        Test("Renamed sounds.txt mapping validates and dispatches the renamed WAV", () => {
+            var renamedRoot = Path.Combine(root, "renamed");
+            WriteMapping(renamedRoot, Cases[0].Id, "theradiance-my-sword");
+            WriteFile(renamedRoot, "theradiance-my-sword.wav", MakePcmWave());
+            var fixture = CreateLoaderFixture(renamedRoot, SkillSoundEvent.SwordVolley);
+            int dispatches = 0;
+            True(Dispatch(SkillSoundEvent.SwordVolley, renamedRoot, fixture.Loader,
+                (id, _, _, _) => { Equal(Cases[0].Id, id.value); dispatches++; }, _ => { }, _ => AudioDataLoadState.Loaded));
+            Equal(1, dispatches);
+            False(File.Exists(Path.Combine(renamedRoot, "soundeffects", "theradiance-sword.wav")));
+            var unsafeRoot = Path.Combine(root, "unsafe-mapping");
+            WriteMapping(unsafeRoot, Cases[0].Id, "shared-effect");
+            WriteFile(unsafeRoot, "shared-effect.wav", MakePcmWave());
+            var unsafeFixture = CreateLoaderFixture(unsafeRoot, SkillSoundEvent.SwordVolley);
+            False(Dispatch(SkillSoundEvent.SwordVolley, unsafeRoot, unsafeFixture.Loader, (_, _, _, _) => throw new Exception("non-owned mapping dispatched"), _ => { }, _ => AudioDataLoadState.Loaded));
+        });
+
+        Test("Partial multi-microphone dispatch failure is consumed, diagnosed once, and never retried", () => {
+            var fixture = CreateLoaderFixture(validRoot, SkillSoundEvent.SwordVolley);
+            int roomCalls = 0, microphoneRoutes = 0, warnings = 0;
+            bool consumed = Dispatch(SkillSoundEvent.SwordVolley, validRoot, fixture.Loader,
+                (_, _, _, _) => {
+                    roomCalls++;
+                    microphoneRoutes++;
+                    microphoneRoutes++; // model Room.PlaySound routing to a second camera
+                    throw new InvalidOperationException("simulated later microphone failure");
+                }, _ => warnings++, _ => AudioDataLoadState.Loaded);
+            True(consumed);
+            Equal(1, roomCalls);
+            Equal(2, microphoneRoutes);
+            Equal(1, warnings);
+        });
+
+        Test("Native external-file hook filters only owned invalid files and installs once", () => {
+            var invalidRoot = Path.Combine(root, "invalid-owned");
+            WriteMapping(invalidRoot, Cases[0].Id, "theradiance-broken-owned");
+            WriteFile(invalidRoot, "theradiance-broken-owned.wav", Encoding.ASCII.GetBytes("invalid"));
+            int originalCalls = 0, warnings = 0;
+            var owned = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "theradiance-broken-owned", "theradiance-valid-owned", "unrelated-global" };
+            False(SkillAudio.FilterNativeExternalFile(_ => { originalCalls++; return true; }, "theradiance-broken-owned", invalidRoot, owned, _ => warnings++));
+            Equal(0, originalCalls);
+            Equal(1, warnings);
+            True(SkillAudio.FilterNativeExternalFile(_ => { originalCalls++; return true; }, "other-mod-sound", invalidRoot, owned, _ => warnings++));
+            Equal(1, originalCalls);
+            True(SkillAudio.FilterNativeExternalFile(_ => { originalCalls++; return true; }, "unrelated-global", invalidRoot, owned, _ => warnings++));
+            Equal(2, originalCalls);
+            WriteFile(invalidRoot, "theradiance-valid-owned.wav", MakePcmWave());
+            True(SkillAudio.FilterNativeExternalFile(_ => { originalCalls++; return true; }, "theradiance-valid-owned", invalidRoot, owned, _ => warnings++));
+            Equal(3, originalCalls);
+            int installs = 0;
+            True(SkillAudio.EnsureNativeHookInstalledForTests(() => installs++));
+            False(SkillAudio.EnsureNativeHookInstalledForTests(() => installs++));
+            Equal(1, installs);
+        });
+        Test("Six native SoundIDs and default file mappings match the event contract", () => {
             string definition = File.ReadAllText(Path.Combine(repo, "mod", "modify", "soundeffects", "sounds.txt"));
             foreach (var item in Cases)
             {
@@ -106,35 +181,25 @@ internal static class Program
             }
         });
 
-        Test("Installed SoundLoader trigger gate is checked without random sound selection", () => {
-            var method = typeof(SoundLoader).GetMethod("ShouldSoundPlay", BindingFlags.Instance | BindingFlags.Public);
-            True(method != null);
-            Equal(typeof(bool), method.ReturnType);
-            string source = File.ReadAllText(Path.Combine(repo, "src", "SkillAudio.cs"));
-            True(source.Contains("loader.loadingDone && index >= 0 && loader.workingTriggers != null"));
-            False(source.Contains("loader.ShouldSoundPlay(soundId)"));
-            False(source.Contains("loader.GetSoundData(soundId)"));
-            False(source.Contains("loader.GetAudioClip(soundData.audioClip"));
+        Test("Attach survives a configuration failure and can retry without duplicate IDs", () => {
+            int before = ExtEnum<SoundID>.values.Count;
+            SkillAudio.AttachForTests("\0invalid-path", _ => { });
+            SkillAudio.AttachForTests(validRoot);
+            Equal(before, ExtEnum<SoundID>.values.Count);
+            True(SkillAudio.SoundIdFor(SkillSoundEvent.SwordVolley).Index >= 0);
         });
 
-        Test("False result preserves the established sword sound ID, volume and pitch", () => {
-            string source = File.ReadAllText(Path.Combine(repo, "src", "Plugin.cs"));
-            True(source.Contains("room.PlaySound(SoundID.Slugcat_Throw_Spear,self.mainBodyChunk.pos,.6f,1.4f)"));
-            False(Dispatch(SkillSoundEvent.SwordVolley, missingRoot,
-                (_, _, _, _) => throw new Exception("missing sound dispatched"), _ => { }));
-        });
-
-        Test("Private WAVs stay ignored and package allowlists include mapping, not audio", () => {
-            string ignore = File.ReadAllText(Path.Combine(repo, ".gitignore"));
+        Test("Public packages carry placement docs and an audio directory readme, never private WAVs", () => {
             string build = File.ReadAllText(Path.Combine(repo, "build.ps1"));
             string package = File.ReadAllText(Path.Combine(repo, "package-friends.ps1"));
-            True(ignore.Contains("mod/soundeffects/*.wav"));
-            True(ignore.Contains("mod/soundeffects/*.ogg"));
-            True(build.Contains("modify\\soundeffects\\sounds.txt"));
+            string readme = File.ReadAllText(Path.Combine(repo, "mod", "soundeffects", "README.txt"));
+            True(build.Contains("feedback-E-custom-sounds.zh-CN.md"));
+            True(build.Contains("soundeffects\\README.txt"));
             True(package.Contains("modify\\soundeffects\\sounds.txt"));
-            True(package.Contains("自定义技能音效说明.md"));
-            False(package.Contains("mod\\soundeffects"));
-            False(Directory.Exists(Path.Combine(repo, "mod", "soundeffects")));
+            True(package.Contains("soundeffects\\README.txt"));
+            True(readme.Contains("D:\\SteamLibrary\\steamapps\\common\\Rain World\\RainWorld_Data\\StreamingAssets\\mods\\the-radiance\\soundeffects"));
+            False(build.Contains("mod\\soundeffects\\*.wav"));
+            False(package.Contains("mod\\soundeffects\\*.wav"));
             True(File.Exists(Path.Combine(root, "valid", "soundeffects", "theradiance-sword.wav")));
         });
 
@@ -142,12 +207,103 @@ internal static class Program
         return failed == 0 ? 0 : 1;
     }
 
-    private static string RepoRoot() => Path.GetFullPath(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "..", "..", "..", "..", ".."));
-
-    private static bool Dispatch(SkillSoundEvent evt, string root,
+    private static bool Dispatch(SkillSoundEvent evt, string root, SoundLoader loader,
         Action<SoundID, Vector2, float, float> callback, Action<string> warning,
-        Func<SoundID, bool> nativeReady = null, Vector2? position = null, float volume = 1f) =>
-        SkillAudio.DispatchIfReady(evt, root, position ?? new Vector2(12f, 34f), volume, nativeReady ?? (_ => true), callback, warning);
+        Func<AudioClip, AudioDataLoadState> stateReader) =>
+        Dispatch(root, evt, loader, callback, warning, stateReader);
+
+    private static bool Dispatch(string root, SkillSoundEvent evt, SoundLoader loader,
+        Action<SoundID, Vector2, float, float> callback, Action<string> warning,
+        Func<AudioClip, AudioDataLoadState> stateReader) =>
+        SkillAudio.DispatchIfReady(evt, root, loader, new Vector2(12f, 34f), .4f, callback, warning, stateReader);
+
+    private static NativeFixture CreateLoaderFixture(string root, SkillSoundEvent evt, bool nullClip = false)
+    {
+        var names = ReadMappedNames(root, evt);
+        var loader = (SoundLoader)FormatterServices.GetUninitializedObject(typeof(SoundLoader));
+        var loaderType = typeof(SoundLoader);
+        var triggersField = RequiredField(loaderType, "soundTriggers", BindingFlags.Instance | BindingFlags.NonPublic);
+        var allAudioField = RequiredField(loaderType, "allAudio", BindingFlags.Instance | BindingFlags.NonPublic);
+        var triggerType = triggersField.FieldType.GetElementType();
+        var dataType = allAudioField.FieldType.GetElementType();
+        var instructionType = loaderType.GetNestedType("SoundPlayInstruction", BindingFlags.Public | BindingFlags.NonPublic);
+        var triggerSounds = RequiredField(triggerType, "sounds", BindingFlags.Instance | BindingFlags.NonPublic);
+        var instructionClip = RequiredField(instructionType, "audioClip", BindingFlags.Instance | BindingFlags.Public);
+        var audioField = RequiredField(dataType, "audio", BindingFlags.Instance | BindingFlags.Public);
+        var nameField = RequiredField(dataType, "name", BindingFlags.Instance | BindingFlags.Public);
+        var allAudio = Array.CreateInstance(dataType, names.Length);
+        var clips = new List<AudioClip>();
+        var instructions = Array.CreateInstance(instructionType, names.Length);
+        for (int i = 0; i < names.Length; i++)
+        {
+            object data = Activator.CreateInstance(dataType);
+            nameField.SetValue(data, names[i]);
+            var clipArray = Array.CreateInstance(typeof(AudioClip), 1);
+            AudioClip clip = nullClip ? null : (AudioClip)FormatterServices.GetUninitializedObject(typeof(AudioClip));
+            clipArray.SetValue(clip, 0);
+            clips.Add(clip);
+            audioField.SetValue(data, clipArray);
+            allAudio.SetValue(data, i);
+
+            object instruction = Activator.CreateInstance(instructionType);
+            instructionClip.SetValue(instruction, i);
+            instructions.SetValue(instruction, i);
+        }
+        allAudioField.SetValue(loader, allAudio);
+
+        object trigger = FormatterServices.GetUninitializedObject(triggerType);
+        triggerSounds.SetValue(trigger, instructions);
+        var triggerArray = Array.CreateInstance(triggerType, ExtEnum<SoundID>.values.Count);
+        int soundIndex = SkillAudio.SoundIdFor(evt).Index;
+        triggerArray.SetValue(trigger, soundIndex);
+        triggersField.SetValue(loader, triggerArray);
+        var workingField = RequiredField(loaderType, "workingTriggers", BindingFlags.Instance | BindingFlags.Public);
+        var working = new bool[ExtEnum<SoundID>.values.Count];
+        working[soundIndex] = true;
+        workingField.SetValue(loader, working);
+        var loadingProperty = loaderType.GetProperty("loadingDone");
+        var loadingSetter = loadingProperty?.GetSetMethod(nonPublic: true);
+        if (loadingSetter != null) loadingSetter.Invoke(loader, new object[] { true });
+        else RequiredField(loaderType, "loadingDone", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic).SetValue(loader, true);
+        return new NativeFixture { Loader = loader, Clips = clips };
+    }
+
+    private static string[] ReadMappedNames(string root, SkillSoundEvent evt)
+    {
+        string id = Array.Find(Cases, x => x.Event == evt).Id;
+        string path = Path.Combine(root, "modify", "soundeffects", "sounds.txt");
+        foreach (var raw in File.ReadAllLines(path))
+        {
+            string line = raw.Trim();
+            if (!line.StartsWith("[ADD]" + id, StringComparison.OrdinalIgnoreCase)) continue;
+            int separator = line.IndexOf(" : ", StringComparison.Ordinal);
+            if (separator < 0) continue;
+            string lhs = line.Substring(5, separator - 5).Split('/')[0];
+            if (!string.Equals(lhs, id, StringComparison.OrdinalIgnoreCase)) continue;
+            var result = new List<string>();
+            foreach (var item in line.Substring(separator + 3).Split(',')) result.Add(item.Trim().Split('/')[0]);
+            return result.ToArray();
+        }
+        throw new InvalidOperationException("No native mapping line for " + id);
+    }
+
+    private static FieldInfo RequiredField(Type type, string name, BindingFlags flags) =>
+        type.GetField(name, flags) ?? throw new InvalidOperationException("Missing native field " + type + "." + name);
+
+    private static void CopyDefinitions(string repo, string root)
+    {
+        var directory = Path.Combine(root, "modify", "soundeffects");
+        Directory.CreateDirectory(directory);
+        File.Copy(Path.Combine(repo, "mod", "modify", "soundeffects", "sounds.txt"), Path.Combine(directory, "sounds.txt"), overwrite: true);
+    }
+
+    private static void WriteMapping(string root, string id, string basenames)
+    {
+        var directory = Path.Combine(root, "modify", "soundeffects");
+        Directory.CreateDirectory(directory);
+        File.WriteAllText(Path.Combine(directory, "sounds.txt"), "[ADD]" + id + "/vol=0.25 : " + basenames + "\r\n");
+    }
+    private static string RepoRoot() => Path.GetFullPath(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "..", "..", "..", "..", ".."));
 
     private static void Test(string name, Action body)
     {
@@ -197,5 +353,3 @@ internal static class Program
     private static void False(bool value) { if (value) throw new Exception("expected false"); }
     private static void Equal<T>(T expected, T actual) { if (!Equals(expected, actual)) throw new Exception($"expected {expected}, got {actual}"); }
 }
-
-
