@@ -141,18 +141,6 @@ internal sealed class HomingOrb : CosmeticSprite
     }
 }
 
-internal sealed class OrbBurstEffect : CosmeticSprite
-{
-    private const int Segments=32, Lifetime=8;
-    private readonly Player owner; private readonly float maxRadius; private int age;
-    internal OrbBurstEffect(Player owner,Vector2 origin,float maxRadius){this.owner=owner;this.maxRadius=maxRadius;pos=lastPos=origin;}
-    public override void Update(bool eu){if(owner.dead||owner.room!=room||owner.inShortcut||owner.enteringShortCut.HasValue){Destroy();return;}if(SwordMath.IsSimulationPaused(room.game.pauseMenu!=null,room.game.pauseUpdate,room.game.GamePaused))return;if(++age>=Lifetime)Destroy();}
-    public override void InitiateSprites(RoomCamera.SpriteLeaser l,RoomCamera c)
-    {var triangles=new TriangleMesh.Triangle[Segments*2];for(int i=0;i<Segments;i++){int a=i*2,b=(i+1)%Segments*2;triangles[a]=new TriangleMesh.Triangle(a,a+1,b);triangles[a+1]=new TriangleMesh.Triangle(a+1,b+1,b);}l.sprites=new FSprite[]{new PlagueRingRender.Mesh(triangles,c.game.rainWorld.Shaders["Background"]){color=new Color(1f,.72f,.2f)},new FSprite("Futile_White"){color=Color.white}};AddToContainer(l,c,null);}
-    public override void DrawSprites(RoomCamera.SpriteLeaser l,RoomCamera c,float ts,Vector2 cam)
-    {base.DrawSprites(l,c,ts,cam);if(slatedForDeletetion||room!=c.room)return;float t=Mathf.Clamp01((age+ts)/Lifetime),radius=Mathf.Lerp(8f,maxRadius,t),width=Mathf.Lerp(5f,1f,t),alpha=1f-t;Vector2 center=pos-cam;TriangleMesh mesh=(TriangleMesh)l.sprites[0];l.sprites[0].alpha=alpha;for(int i=0;i<Segments;i++){float angle=i*Mathf.PI*2f/Segments;Vector2 d=new Vector2(Mathf.Cos(angle),Mathf.Sin(angle));mesh.MoveVertice(i*2,center+d*(radius-width));mesh.MoveVertice(i*2+1,center+d*radius);}l.sprites[1].SetPosition(center);l.sprites[1].width=l.sprites[1].height=Mathf.Lerp(10f,24f,t);l.sprites[1].alpha=alpha;}
-}
-
 internal sealed class GroundSpikesEffect : CosmeticSprite
 {
     private readonly Player owner; private readonly PlagueSystem plague; private readonly FAtlasElement artwork; private readonly float damage,spikeHeight; private readonly int activeTicks; private readonly List<Vector2> anchors; private readonly HashSet<AbstractCreature> hit=new(); private int age;

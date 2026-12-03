@@ -37,7 +37,7 @@ internal static class Program
             ("Sword rain uses configured active travel ticks for collision and interpolated draw without advancing while paused", SwordRainTimingNative),
             ("Actual Plugin laser dispatch holds faith during warning, spends once at spawn, and preserves zero-faith death", PluginSkillDispatchNative),
             ("Actual Plugin Orb precheck rejects unavailable starts and a held stream repeats paid spawns on cooldown", PluginSkillPrecheckNative),
-            ("Native orb explosion mesh expands and fades on active ticks, then cleans up", OrbBurstVisualNative),
+            ("Native orb impact is a golden particle cloud with damped spread, pause-safe draw and cleanup", OrbBurstVisualNative),
             ("Custom skill atlas art preserves world geometry, tip UVs, white color, and procedural fallback", SkillArtworkNative),
             ("Provided rain art keeps its full aspect ratio and rotates down without changing procedural geometry", RainArtworkAspectNative),
             ("Native HomingOrb leaser displays installed PNG, fits geometry, rotates, and holds the paused pose", HomingOrbArtworkDrawNative),
@@ -1490,13 +1490,9 @@ internal static class Program
         return paths;
     }    private static void OrbBurstVisualNative()
     {
-        var f=new Fixture();var burstType=Plugin.GetType("TheRadiance.OrbBurstEffect",true);
-        var burst=(CosmeticSprite)Activator.CreateInstance(burstType,Hidden,null,new object[]{f.Owner,new Vector2(100,100),100f},null);
-        var view=View(burst,f.Room);burst.Update(false);burst.Update(false);Set(f.Room.game,"pauseUpdate",true);burst.Update(false);
-        Equal(2,(int)burstType.GetField("age",Hidden).GetValue(burst));Set(f.Room.game,"pauseUpdate",false);
-        burst.DrawSprites(view.Item1,view.Item2,1,Vector2.zero);var mesh=(TriangleMesh)view.Item1.sprites[0];Near(.625,mesh.alpha);
-        Near(42.5,(mesh.vertices[1]-new Vector2(100,100)).magnitude);Preview(view.Item1,"orb-explosion.png",new Vector2(100,100));
-        for(int i=0;i<6;i++)burst.Update(false);True(burst.slatedForDeletetion);
+        var f=new Fixture();
+        OrbBurstParticleNativeCases.Run(f.Owner,f.Room,
+            radius=>(CosmeticSprite)MakeVisual("TheRadiance.OrbBurstEffect",f.Owner,new Vector2(100,100),radius),View);
     }
 
     private static void SkillVisualContactSheetNative()
