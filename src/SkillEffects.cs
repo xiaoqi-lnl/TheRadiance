@@ -111,6 +111,16 @@ internal sealed class HomingOrb : CosmeticSprite
         else l.sprites=new[]{main};
         AddToContainer(l,c,null);
     }
+    public override void AddToContainer(RoomCamera.SpriteLeaser leaser,RoomCamera camera,FContainer container)
+    {
+        // Custom PNGs use the foreground so LevelColor's shadow GrabPass cannot
+        // turn their transparent edge pixels into a dark silhouette. Keep the
+        // procedural orb on CosmeticSprite's original Midground path.
+        bool foregroundArtwork=artwork!=null&&container==null;
+        base.AddToContainer(leaser,camera,container??(foregroundArtwork?camera.ReturnFContainer("Foreground"):null));
+        if(foregroundArtwork)
+            foreach(FSprite sprite in leaser.sprites) sprite.MoveInFrontOfOtherNode(camera.levelGraphic);
+    }
     public override void DrawSprites(RoomCamera.SpriteLeaser l,RoomCamera c,float ts,Vector2 cam)
     {
         base.DrawSprites(l,c,ts,cam);if(slatedForDeletetion||room!=c.room)return;

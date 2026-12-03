@@ -41,6 +41,16 @@ internal static class HomingOrbArtworkNativeCases
             var view = makeView(orb, room);
             var lease = view.Item1; var camera = view.Item2;
 
+            FContainer foreground = camera.ReturnFContainer("Foreground");
+            FSprite level = camera.levelGraphic;
+            Check(foreground.GetChildIndex(lease.sprites[0]) > foreground.GetChildIndex(level),
+                "custom-art Orb must draw after the level graphic, outside LevelColor shadow capture");
+            var repeated = makeView(orb, room);
+            orb.AddToContainer(repeated.Item1, repeated.Item2, null);
+            Check(repeated.Item2.ReturnFContainer("Foreground").GetChildIndex(repeated.Item1.sprites[0]) >
+                repeated.Item2.ReturnFContainer("Foreground").GetChildIndex(repeated.Item2.levelGraphic),
+                "repeated AddToContainer must preserve custom Orb ordering");
+
             Draw(orb, lease, camera, .5f);
             Check(lease.sprites.Length == 1, "custom-art Orb must not add a circular FlatLight backing layer");
             FSprite halo = null, main = null;
@@ -65,6 +75,9 @@ internal static class HomingOrbArtworkNativeCases
             int hitCountBeforeDraw = (int)Get(orb, "hit").GetType().GetProperty("Count").GetValue(Get(orb, "hit"));
             var secondCameraView = makeView(orb, room);
             Draw(orb, secondCameraView.Item1, secondCameraView.Item2, .5f);
+            Check(secondCameraView.Item2.ReturnFContainer("Foreground").GetChildIndex(secondCameraView.Item1.sprites[0]) >
+                secondCameraView.Item2.ReturnFContainer("Foreground").GetChildIndex(secondCameraView.Item2.levelGraphic),
+                "each camera must place its custom Orb after that camera's level graphic");
             Near(main.rotation, secondCameraView.Item1.sprites[0].rotation, "same-tick multiple-camera angle");
             Check((int)Get(orb, "age") == ageBeforeDraw, "sprite draws must not advance orb age");
             Check(((Vector2)Get(orb, "vel")).x == velocityBeforeDraw.x && ((Vector2)Get(orb, "vel")).y == velocityBeforeDraw.y, "sprite draws must not change projectile velocity");
@@ -88,7 +101,7 @@ internal static class HomingOrbArtworkNativeCases
             Set(orb, "age", 10);
             Draw(orb, lease, camera, 0f);
             Near(270f, main.rotation, "production art turns 270 degrees after a quarter active second");
-            WriteProductionPreview(pixels, lease.sprites[0], 3f, "artifacts/feedback-C/orb-native-production-draw.png");
+            WriteAlphaBackgroundPreview(pixels, "artifacts/orb-fringe-20261203/orb-alpha-on-light-dark.png");
             Set(orb, "age", 40);
             Draw(orb, lease, camera, 0f);
             Near(1080f, main.rotation, "production art turns three revolutions after one active second");
@@ -102,10 +115,17 @@ internal static class HomingOrbArtworkNativeCases
             var fallback = makeOrb(null); var fallbackView = makeView(fallback, room);
             Draw(fallback, fallbackView.Item1, fallbackView.Item2, 0f);
             Check(fallbackView.Item1.sprites[0].element.name == "Futile_White", "missing art retains procedural main sprite");
+            Check(fallbackView.Item2.ReturnFContainer("Midground").GetChildIndex(fallbackView.Item1.sprites[0]) >= 0,
+                "missing art retains CosmeticSprite's original Midground container");
             Near(12, fallbackView.Item1.sprites[0].width, "missing art keeps original 12px fallback");
             Check(fallbackView.Item1.sprites[1].shader == fallbackView.Item2.game.rainWorld.Shaders["FlatLight"], "missing art keeps original halo layer");
             Near(26, fallbackView.Item1.sprites[1].width, "missing art keeps original 26px halo");
             Near(.5f, fallbackView.Item1.sprites[1].alpha, "missing art keeps original halo alpha");
+            var explicitOrb = makeOrb(loadedArt); var explicitView = makeView(explicitOrb, room);
+            FContainer requested = explicitView.Item2.ReturnFContainer("Midground");
+            explicitOrb.AddToContainer(explicitView.Item1, explicitView.Item2, requested);
+            Check(requested.GetChildIndex(explicitView.Item1.sprites[0]) >= 0,
+                "explicit caller container must be respected for custom artwork");
         }
     }
 
@@ -253,6 +273,26 @@ internal static class HomingOrbArtworkNativeCases
                 }
                 graphics.DrawString("SpriteLeaser geometry ×3", note, text, new RectangleF(x, panelH - 18, panelW, 14), centerFormat);
             }
+            sheet.Save(path, System.Drawing.Imaging.ImageFormat.Png);
+        }
+    }
+
+    private static void WriteAlphaBackgroundPreview(Bitmap source, string path)
+    {
+        const int panel = 160;
+        Directory.CreateDirectory(Path.GetDirectoryName(path));
+        using (var sheet = new Bitmap(panel * 2, panel))
+        using (var graphics = DrawingGraphics.FromImage(sheet))
+        using (var header = new Font("Segoe UI", 9))
+        using (var brush = new SolidBrush(System.Drawing.Color.FromArgb(35, 38, 46)))
+        using (var format = new StringFormat { Alignment = StringAlignment.Center })
+        {
+            graphics.Clear(System.Drawing.Color.White);
+            graphics.FillRectangle(brush, 0, 0, panel, panel);
+            graphics.DrawString("Actual 64px PNG / 32px sprite", header, Brushes.White, new RectangleF(0, 8, panel, 18), format);
+            graphics.DrawString("same PNG / pale background", header, Brushes.Black, new RectangleF(panel, 8, panel, 18), format);
+            DrawArtwork(source, graphics, panel / 2f, panel / 2f + 8, 32, 32, 0, 3f);
+            DrawArtwork(source, graphics, panel + panel / 2f, panel / 2f + 8, 32, 32, 0, 3f);
             sheet.Save(path, System.Drawing.Imaging.ImageFormat.Png);
         }
     }
