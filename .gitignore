@@ -11,3 +11,7 @@ mod/illustrations/radiance_feather.png
 mod/illustrations/radiance_orb.png
 mod/illustrations/radiance_spike.png
 mod/illustrations/radiance_rain_sword.png
+
+# User-provided SFX are local only; never include private audio in source packages.
+mod/soundeffects/*.wav
+mod/soundeffects/*.ogg

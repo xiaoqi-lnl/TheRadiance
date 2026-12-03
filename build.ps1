@@ -34,6 +34,7 @@ $packageFiles = @(
     @{ Source = 'newest\plugins\TheRadiance.dll'; Relative = 'newest\plugins\TheRadiance.dll' },
     @{ Source = 'modinfo.json'; Relative = 'modinfo.json' },
     @{ Source = 'slugbase\radiance.json'; Relative = 'slugbase\radiance.json' },
+    @{ Source = 'modify\soundeffects\sounds.txt'; Relative = 'modify\soundeffects\sounds.txt' },
     @{ Source = 'illustrations\README.txt'; Relative = 'illustrations\README.txt' }
 )
 foreach ($file in $packageFiles) {

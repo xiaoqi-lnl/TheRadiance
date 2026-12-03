@@ -1,0 +1,6 @@
+[ADD]theradiance_sword/vol=0.25 : theradiance-sword
+[ADD]theradiance_laser/vol=0.25 : theradiance-laser
+[ADD]theradiance_orb/vol=0.25 : theradiance-orb
+[ADD]theradiance_orbburst/vol=0.25 : theradiance-orbburst
+[ADD]theradiance_spike/vol=0.25 : theradiance-spike
+[ADD]theradiance_rain/vol=0.25 : theradiance-rain
