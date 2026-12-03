@@ -33,6 +33,37 @@ internal static class FaceLaserPluginTests
         finally{reader.SetValue(null,old);}
     }
 
+    internal static void DarknessInterruptionCancelsCastWithoutDroppingFlight()
+    {
+        var boundary=Plugin.Assembly.GetType("TheRadiance.FaceLaserInput",true);var reader=boundary.GetField("Reader",All);var old=reader.GetValue(null);
+        reader.SetValue(null,new Func<KeyCode,bool>(key=>key==KeyCode.L));
+        try
+        {
+            var f=new Fixture(20);var cfg=f.ConfigureDarkness();cfg.Bind("DarknessWeakness","TremorInterval",4.5d).Value=.5;
+            f.StartDarkFlight();f.Update(false,1);Check(f.LaserPhase=="Telegraph","precondition: no laser preparation");
+            bool interrupted=false;for(int i=0;i<29;i++){f.Update(false,1);interrupted|=f.DarkInterrupted;}
+            Check(interrupted,"tier3 did not interrupt actual PlayerUpdate");Near(20,f.Faith);
+            Check(f.LaserPhase!="Telegraph"&&f.LaserPhase!="Flash","interrupt failed to cancel pending laser");Check(f.DarkFlying,"body tremor dropped flight");
+            f.Update(false,1);Near(20,f.Faith);Check(f.LaserPhase!="Telegraph","held skill auto-rearmed after interruption");
+        }
+        finally{reader.SetValue(null,old);}
+    }
+
+    internal static void DarknessInterruptedSwordRequiresRealThrowRelease()
+    {
+        var boundary=Plugin.Assembly.GetType("TheRadiance.FaceLaserInput",true);var reader=boundary.GetField("Reader",All);var old=reader.GetValue(null);reader.SetValue(null,new Func<KeyCode,bool>(_=>false));
+        try
+        {
+            var f=new Fixture(20);var cfg=f.ConfigureDarkness();cfg.Bind("DarknessWeakness","TremorInterval",4.5d).Value=.5;
+            f.AddSwordTarget();for(int i=0;i<14;i++)f.Update(false,0);
+            for(int i=0;i<5;i++)f.Update(true,0);
+            cfg.Bind("DarknessWeakness","TremorInterval",4.5d).Value=30;
+            for(int i=0;i<20;i++)f.Update(true,0);Near(20,f.Faith);
+            f.Update(false,0,physicalThrowReleased:true);for(int i=0;i<10;i++)f.Update(true,0);Near(16.5,f.Faith);
+        }
+        finally{reader.SetValue(null,old);}
+    }
+
     internal static void ValidIntentAndLowFaithBlockSwordThroughPlayerUpdate()
     {
         var physical=Plugin.GetProperty("PhysicalThrowOverride",All);object old=physical.GetValue(null);
@@ -551,6 +582,17 @@ internal static class FaceLaserPluginTests
             return cfg;
         }
 
+        private object darkFlight;
+        internal void StartDarkFlight()
+        {
+            darkFlight=Activator.CreateInstance(Plugin.Assembly.GetType("TheRadiance.FlightState",true),true);
+            darkFlight.GetType().GetMethod("UpdateToggle",All).Invoke(darkFlight,new object[]{true,true,true,true,true});AddToTable("flightStates",player.abstractCreature,darkFlight);
+        }
+        internal bool DarkFlying=>(bool)darkFlight.GetType().GetProperty("IsFlying",All).GetValue(darkFlight);
+        internal bool DarkInterrupted
+        {
+            get{var system=Plugin.GetField("darkness",All).GetValue(plugin);return (bool)system.GetType().GetMethod("ControlsInterrupted",All).Invoke(system,new object[]{player});}
+        }
         internal Fixture(double initialFaith, bool interceptDie = false)
         {
             player = interceptDie ? (Player)Program.Bare<DeathInterceptPlayer>() : Program.Bare<Player>();
@@ -708,6 +750,7 @@ internal static class FaceLaserPluginTests
         }
         internal bool SpendFaith(double amount) => (bool)faith.GetType().GetMethod("TrySpend",All).Invoke(faith,new object[]{amount});
         internal FeedbackProbeCreature AddTarget(float x=200) { var c=(FeedbackProbeCreature)Program.Bare<FeedbackProbeCreature>(); var abs=Program.Bare<AbstractCreature>(); abs.creatureTemplate=Program.Bare<CreatureTemplate>(); var health=new HealthState(abs);health.health=.1f;abs.state=health; abs.realizedCreature=c; Set(abs,"rippleLayer",0); Set(c,"abstractPhysicalObject",abs); Set(c,"room",room); Set(c,"bodyChunks",new[]{new BodyChunk(c,0,new Vector2(x,100),5f,1f)}); Set(c,"canBeHitByWeapons",true); room.abstractRoom.creatures.Add(abs); return c; }
+        internal void AddSwordTarget(){var target=AddTarget();room.physicalObjects[0].Add(target);}
         internal void RemoveTarget(Creature target) { room.abstractRoom.creatures.Remove(target.abstractCreature); }
         internal Creature LatestOrbTarget() { object latest=null;foreach(object item in (IEnumerable)Plugin.GetField("skillObjects",All).GetValue(plugin))if(item?.GetType().Name=="HomingOrb")latest=item;return (Creature)latest.GetType().GetField("target",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(latest); }
         internal void UpdateLatestOrb(int ticks) { object latest=null;foreach(object item in (IEnumerable)Plugin.GetField("skillObjects",All).GetValue(plugin))if(item?.GetType().Name=="HomingOrb")latest=item;if(latest==null)throw new Exception("No current Plugin-spawned HomingOrb to update");for(int i=0;i<ticks&&!((UpdatableAndDeletable)latest).slatedForDeletetion;i++)((UpdatableAndDeletable)latest).Update(false); }

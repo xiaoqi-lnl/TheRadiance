@@ -18,6 +18,8 @@ internal static class Program
             ("Beam departure jump requires a fresh airborne press for flight", FlightBeamTests.JumpOffNeedsNewPress),
             ("Beam grab cancels flight and cannot immediately reopen it", FlightBeamTests.GrabCancelsFlight),
             ("Beam tile brushing without attachment preserves flight", FlightBeamTests.BrushingDoesNotCancel),
+            ("Darkness interrupted sword stays consumed until real Throw release and fresh press", FaceLaserPluginTests.DarknessInterruptedSwordRequiresRealThrowRelease),
+            ("Darkness tier3 cancels pending laser without dropping flight or queuing a held key", FaceLaserPluginTests.DarknessInterruptionCancelsCastWithoutDroppingFlight),
             ("Darkness laser keeps one captured fee and windup through PlayerUpdate", FaceLaserPluginTests.DarknessLaserUsesCapturedProfile),
             ("Face laser priority, exact spend, cooldown and true throw release run through Plugin.PlayerUpdate", FaceLaserPluginTests.ValidIntentAndLowFaithBlockSwordThroughPlayerUpdate),
             ("Curved feather mesh preserves artwork geometry", FeatherGraphicsTests.Run),

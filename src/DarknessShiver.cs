@@ -1,29 +1,26 @@
 using System;
-using System.Collections.Generic;
 using UnityEngine;
 namespace TheRadiance;
 
-// Reversible visual-only shiver. Never changes input, stun, shaders, containers or body physics.
-internal sealed class DarknessShiver
+// Local body pose, consumed by native character drawing and restored in this call.
+// No screen, sprite-set, material, container or physics-body translation.
+internal static class DarknessShiver
 {
-    private sealed class Offset{internal WeakReference<RoomCamera.SpriteLeaser> Leaser;internal float X,Y;}
-    private readonly List<Offset> offsets=new();
-    internal void Before(RoomCamera.SpriteLeaser leaser)
+    internal static void Draw(PlayerGraphics graphics,double offset,Action draw)
     {
-        for(int i=offsets.Count-1;i>=0;i--)
+        if(graphics?.drawPositions==null||graphics.drawPositions.GetLength(0)<2||graphics.drawPositions.GetLength(1)<2||Math.Abs(offset)<1e-9){draw();return;}
+        var positions=graphics.drawPositions;
+        Vector2 upperNow=positions[0,0],upperLast=positions[0,1],lowerNow=positions[1,0],lowerLast=positions[1,1];
+        var head=graphics.head;Vector2 headNow=head?.pos??Vector2.zero,headLast=head?.lastPos??Vector2.zero;
+        float x=(float)offset;
+        positions[0,0].x+=x;positions[0,1].x+=x;
+        positions[1,0].x-=x*.35f;positions[1,1].x-=x*.35f;
+        if(head!=null){head.pos.x-=x*.7f;head.lastPos.x-=x*.7f;}
+        try{draw();}
+        finally
         {
-            if(!offsets[i].Leaser.TryGetTarget(out var target)){offsets.RemoveAt(i);continue;}
-            if(target!=leaser)continue;
-            Move(leaser,-offsets[i].X,-offsets[i].Y);offsets.RemoveAt(i);
+            positions[0,0]=upperNow;positions[0,1]=upperLast;positions[1,0]=lowerNow;positions[1,1]=lowerLast;
+            if(head!=null){head.pos=headNow;head.lastPos=headLast;}
         }
     }
-    internal void After(RoomCamera.SpriteLeaser leaser,int tier,int tick)
-    {
-        if(tier<=0||tick%180>=5)return;
-        float x=(float)Math.Sin(tick*2.1)*tier*.45f,y=(float)Math.Cos(tick*1.7)*tier*.2f;
-        Move(leaser,x,y);offsets.Add(new Offset{Leaser=new WeakReference<RoomCamera.SpriteLeaser>(leaser),X=x,Y=y});
-    }
-    internal void Clear(){foreach(var o in offsets)if(o.Leaser.TryGetTarget(out var target))Move(target,-o.X,-o.Y);offsets.Clear();}
-    private static void Move(RoomCamera.SpriteLeaser leaser,float x,float y)
-    {if(leaser?.sprites==null)return;foreach(var sprite in leaser.sprites)if(sprite!=null){sprite.x+=x;sprite.y+=y;}}
 }

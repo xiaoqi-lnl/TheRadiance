@@ -23,6 +23,9 @@ internal sealed class FlightState
         return changed;
     }
 
+    internal void ObserveJumpRelease(bool released){if(released)SuppressToggleUntilJumpRelease=false;}
+    internal void SuppressUntilJumpRelease() => SuppressToggleUntilJumpRelease = true;
+
     internal bool CancelFromHit()
     {
         bool changed = IsFlying;

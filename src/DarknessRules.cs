@@ -40,6 +40,14 @@ internal sealed class DarknessFlightBudget
     private double supported;
     internal bool CanFly(double limit)=>limit<=0||Fraction>1e-8;
     internal double Remaining(double limit)=>limit<=0?double.PositiveInfinity:Fraction*limit;
+    internal double Overtime(double dt,bool support,bool flying,double limit) =>
+        support||!flying||limit<=0?0:Math.Max(0,Math.Max(0,dt)-Fraction*limit);
+    internal double TickPaid(double dt,bool active,bool support,bool flying,double limit,double rest=.4)
+    {
+        double extra=active?Overtime(dt,support,flying,limit):0;
+        Tick(dt,active,support,flying,limit,rest);
+        return extra;
+    }
     internal void Tick(double dt,bool active,bool support,bool flying,double limit,double rest=.4)
     {
         if(!active)return;
@@ -61,8 +69,39 @@ internal sealed class DarknessPreparation
     internal void Reset(){Active=false;remaining=0;}
 }
 
+internal sealed class DarknessInputLatch
+{
+    internal bool JumpBlocked {get;private set;}
+    internal bool ThrowBlocked {get;private set;}
+    internal void ObserveJump(bool interrupted,bool down,bool released)
+    {if(released)JumpBlocked=false;else if(interrupted&&down)JumpBlocked=true;}
+    internal void ObserveThrow(bool interrupted,bool down,bool released)
+    {if(released)ThrowBlocked=false;else if(interrupted&&down)ThrowBlocked=true;}
+    internal void Reset(){JumpBlocked=ThrowBlocked=false;}
+}
+
+internal sealed class DarknessTremor
+{
+    private double elapsed,shakeLeft,interruptLeft,age;
+    private int tier;
+    internal bool Shaking => shakeLeft>1e-9;
+    internal bool Interrupted => interruptLeft>1e-9;
+    internal double Offset => Shaking?Math.Sin(age*105)*tier*.65:0;
+    internal void Advance(double dt,bool active,int currentTier,double interval=4.5,double shake=.125,double interrupt=.15)
+    {
+        if(!active)return;
+        if(currentTier<=0){elapsed=shakeLeft=interruptLeft=age=0;tier=0;return;}
+        dt=Math.Max(0,dt);tier=currentTier;age+=dt;
+        shakeLeft=Math.Max(0,shakeLeft-dt);interruptLeft=currentTier>=3?Math.Max(0,interruptLeft-dt):0;
+        elapsed+=dt;
+        if(elapsed+1e-9<interval)return;
+        elapsed=Math.Max(0,elapsed-interval*Math.Floor((elapsed+1e-9)/Math.Max(.001,interval)));age=0;shakeLeft=shake;interruptLeft=currentTier>=3?interrupt:0;
+    }
+}
+
 internal static class DarknessRules
 {
+    internal static double Movement(int tier)=>tier>=3?.65:tier==2?.85:1;
     internal static double Effective(double ambient,double exposure)=>Clamp(ambient)*(1-Clamp(exposure));
     internal static double Exposure(double distance,double radius,double lightness,bool excluded)
     {

@@ -52,12 +52,11 @@ internal static partial class Program
     }
     private static void DarknessShiverNative()
     {
-        var type=Plugin.GetType("TheRadiance.DarknessShiver",true);var shake=Activator.CreateInstance(type,true);
-        var leaser=Bare<RoomCamera.SpriteLeaser>();leaser.sprites=new[]{new FSprite("Futile_White"),new FSprite("Futile_White")};
-        leaser.sprites[0].x=20;leaser.sprites[0].y=30;
-        for(int i=0;i<4;i++){type.GetMethod("Before",Hidden).Invoke(shake,new object[]{leaser});type.GetMethod("After",Hidden).Invoke(shake,new object[]{leaser,3,181});}
-        True(Math.Abs(leaser.sprites[0].x-20)<=1.35,"shiver accumulated");
-        type.GetMethod("Clear",Hidden).Invoke(shake,null);Near(20,leaser.sprites[0].x);Near(30,leaser.sprites[0].y);
+        var method=Plugin.GetType("TheRadiance.DarknessShiver",true).GetMethod("Draw",Hidden);
+        var graphics=Bare<PlayerGraphics>();graphics.drawPositions=new Vector2[2,2];graphics.drawPositions[0,0]=graphics.drawPositions[0,1]=new Vector2(20,30);
+        int draws=0;
+        Action draw=()=>{draws++;Near(21,graphics.drawPositions[0,0].x);};
+        for(int i=0;i<4;i++){method.Invoke(null,new object[]{graphics,1d,draw});Near(20,graphics.drawPositions[0,0].x);}
+        Equal(4,draws);method.Invoke(null,new object[]{null,1d,(Action)(()=>draws++)});Equal(5,draws);
     }
 }
-

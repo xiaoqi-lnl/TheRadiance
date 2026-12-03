@@ -25,7 +25,6 @@ public sealed class Plugin : BaseUnityPlugin
     private readonly ConditionalWeakTable<AbstractCreature, FaithState> states = new();
     private readonly Dictionary<FoodMeter, FLabel> labels = new();
     private DarknessSystem darkness;
-    private readonly DarknessShiver darknessShiver = new();
     private DarknessProfile WeaknessFor(Player player) => darkness?.Profile(player) ?? DarknessProfile.Normal;
     private ConfigEntry<double> initialFaith;
     private ConfigEntry<double> passiveDecay;
@@ -186,6 +185,9 @@ public sealed class Plugin : BaseUnityPlugin
         On.Player.CanIPickThisUp += CanPickUp;
         On.Player.ctor += PlayerCtor;
         On.Player.Update += PlayerUpdate;
+        DarknessMovement.Attach();
+        On.Player.MovementUpdate += PlayerMovementUpdate;
+        On.Player.UpdateBodyMode += PlayerBodyMode;
         On.RainWorldGame.Update += RainWorldGameUpdate;
         On.RainWorldGame.ShutDownProcess += RainWorldGameShutDownProcess;
         On.PlayerGraphics.DrawSprites += PlayerGraphicsDrawSprites;
@@ -204,7 +206,7 @@ public sealed class Plugin : BaseUnityPlugin
 
     private void OnDisable()
     {
-        darknessShiver?.Clear();
+        DarknessMovement.Detach();
         darkness = null;
         On.RainWorld.OnModsInit -= DmsModsInit;
         if (dmsMainMenuHooked)
@@ -230,6 +232,8 @@ public sealed class Plugin : BaseUnityPlugin
         On.Player.CanIPickThisUp -= CanPickUp;
         On.Player.ctor -= PlayerCtor;
         On.Player.Update -= PlayerUpdate;
+        On.Player.MovementUpdate -= PlayerMovementUpdate;
+        On.Player.UpdateBodyMode -= PlayerBodyMode;
         On.RainWorldGame.Update -= RainWorldGameUpdate;
         On.RainWorldGame.ShutDownProcess -= RainWorldGameShutDownProcess;
         On.PlayerGraphics.DrawSprites -= PlayerGraphicsDrawSprites;
@@ -327,19 +331,20 @@ public sealed class Plugin : BaseUnityPlugin
         bool simulationFrozen=room==null || SwordMath.IsSimulationPaused(room.game.pauseMenu!=null,room.game.pauseUpdate,room.game.GamePaused);
         bool active = room != null && room.game.IsStorySession && !simulationFrozen && !self.dead
             && (room.shelterDoor == null || (!room.shelterDoor.IsOpening && !room.shelterDoor.IsClosing));
-        darkness?.Tick(self, SimulationStep, active, supportedAfterNative, flight);
+        darkness?.TickPaid(self, SimulationStep, active, supportedAfterNative, flight, faith);
+        bool interrupted=darkness?.ControlsInterrupted(self)==true;
         UpdateTeleport(self, faith, active);
         SwordAttackState attack = swordStates.GetValue(self.abstractCreature, _ => new SwordAttackState());
         bool attackActive = active && !SwordMath.IsSimulationPaused(room.game.pauseMenu != null, room.game.pauseUpdate, room.game.GamePaused);
         attack.Advance(SimulationStep, attackActive);
-        bool canAttack = attackActive && self.Consious && !self.inShortcut && !self.enteringShortCut.HasValue && self.grabbedBy.Count == 0
+        bool canAttack = attackActive && !interrupted && self.Consious && !self.inShortcut && !self.enteringShortCut.HasValue && self.grabbedBy.Count == 0
             && SwordMath.CanUseInput(self.Sleeping, self.standStillOnMapButton && self.input[0].mp, self.controller != null);
         SkillPlayerState skills = SkillStateFor(self); skills.TickCooldowns(attackActive ? SimulationStep : 0); skills.TickFeedback(attackActive ? SimulationStep : 0);
         if(skills.Input.Gesture==SkillGesture.Orb&&skills.OrbRoom!=null&&!ReferenceEquals(skills.OrbRoom,room))
         { skills.Input.StopOrbStream(); skills.OrbRoom=null; skills.SetFeedback(null); }
         FaceLaserState laserState = faceLaserStates.GetValue(self.abstractCreature, _ => new FaceLaserState());
         bool castBusy=skills.Cast!=SkillIntent.None || laserState.IsActive;
-        bool castEligible=room!=null && room.game.IsStorySession && !self.dead && self.Consious && !self.inShortcut
+        bool castEligible=!interrupted && room!=null && room.game.IsStorySession && !self.dead && self.Consious && !self.inShortcut
             && !self.enteringShortCut.HasValue && self.grabbedBy.Count==0
             && SwordMath.CanUseInput(self.Sleeping,self.standStillOnMapButton && self.input[0].mp,self.controller!=null)
             && (room.shelterDoor==null || (!room.shelterDoor.IsOpening && !room.shelterDoor.IsClosing));
@@ -359,6 +364,8 @@ public sealed class Plugin : BaseUnityPlugin
         bool physicalL=SkillKeyDown(self,faceLaserKey.Value), physicalI=SkillKeyDown(self,groundSkillsKey.Value);
         bool physicalThrow=PhysicalThrowOverride?.Invoke(self) ?? (controls != null ? controls.GetButton(4) : self.input[0].thrw);
         bool throwReleaseObserved=FaceLaserInput.IsThrowReleased(self);
+        darkness?.ObserveThrow(self,physicalThrow,throwReleaseObserved);
+        if(interrupted)skills.Input.Cancel();
         // Reject locked/cost/cooldown gestures on their physical edge. Orb target
         // absence is different: the held stream waits without charging or cooling down.
         bool lPress=skills.Input.IsNewLPress(physicalL),iPress=skills.Input.IsNewIPress(physicalI);
@@ -446,7 +453,7 @@ public sealed class Plugin : BaseUnityPlugin
             (shotTarget,damage,speed,offset)=>room.AddObject(new FlyingSword(self,shotTarget,damage,speed,offset,message=>Logger.LogInfo(message))));
         bool moving=self.input[0].x!=0 || self.input[0].y!=0 || self.input[0].jmp || self.input[0].analogueDir.sqrMagnitude>.01f
             || (self.mainBodyChunk.pos-self.mainBodyChunk.lastPos).sqrMagnitude>1f || (self.bodyChunks[1].pos-self.bodyChunks[1].lastPos).sqrMagnitude>1f;
-        bool meditate=active && !flight.IsFlying && !attacking && !input.BlockMeditation && !laserState.IsActive
+        bool meditate=active && !interrupted && !flight.IsFlying && !attacking && !input.BlockMeditation && !laserState.IsActive
             && input.Intent!=SkillIntent.FaceLaser && FaceLaserInput.IsDown(meditationKey.Value) && self.Consious && !moving
             && !self.inShortcut && !self.enteringShortCut.HasValue && self.grabbedBy.Count==0;
         bool depleted=faith.Tick(SimulationStep,active,meditate,meditationRecovery.Value);
@@ -475,7 +482,7 @@ public sealed class Plugin : BaseUnityPlugin
         Room room = player.room;
         bool simulation = active && room != null && !SwordMath.IsSimulationPaused(
             room.game.pauseMenu != null, room.game.pauseUpdate, room.game.GamePaused);
-        bool eligible = simulation && player.Consious && !player.Sleeping && !player.inShortcut
+        bool eligible = simulation && darkness?.ControlsInterrupted(player)!=true && player.Consious && !player.Sleeping && !player.inShortcut
             && !player.enteringShortCut.HasValue && player.grabbedBy.Count == 0
             && player.controller == null && !player.input[0].mp;
         bool controlsActive = false, grabDown = false;
@@ -665,10 +672,8 @@ public sealed class Plugin : BaseUnityPlugin
     private void PlayerGraphicsDrawSprites(On.PlayerGraphics.orig_DrawSprites orig, PlayerGraphics self,
         RoomCamera.SpriteLeaser sLeaser, RoomCamera rCam, float timeStacker, Vector2 camPos)
     {
-        darknessShiver?.Before(sLeaser);
-        PlayerGraphicsDrawBase(orig,self,sLeaser,rCam,timeStacker,camPos);
-        if(self?.owner is Player owner && IsRadiance(owner) && !owner.dead && darkness!=null)
-            darknessShiver?.After(sLeaser,darkness.Profile(owner).Tier,darkness.VisualTick(owner));
+        double offset=self?.owner is Player owner && IsRadiance(owner) && !owner.dead && darkness!=null?darkness.TremorOffset(owner):0;
+        DarknessShiver.Draw(self,offset,()=>PlayerGraphicsDrawBase(orig,self,sLeaser,rCam,timeStacker,camPos));
     }
 
     private void PlayerGraphicsDrawBase(On.PlayerGraphics.orig_DrawSprites orig, PlayerGraphics self,
@@ -726,7 +731,12 @@ public sealed class Plugin : BaseUnityPlugin
         bool jumpReleased = controls.GetActive() && !controls.GetButton(0);
         // checkInput precedes physics and pole-jump handling. An attached Jump must
         // remain a native departure jump, not toggle flight before leaving the beam.
-        if (darkness != null && !darkness.CanFly(self)) flight.Cancel();
+        bool interrupted=darkness?.ControlsInterrupted(self)==true;
+        darkness?.FilterInput(self,controls.GetActive()&&!jumpReleased,jumpReleased);
+        flight.ObserveJumpRelease(jumpReleased);
+        if(darkness?.JumpBlocked(self)==true)flight.SuppressUntilJumpRelease();
+        if(interrupted)return;
+        if (darkness != null && !darkness.CanFlyPaid(self,StateFor(self),SimulationStep)) flight.Cancel();
         else if (UpdateFlightToggle(self, flight, jumpPressed, jumpReleased))
             Logger.LogInfo($"Flight mode {(flight.IsFlying ? "enabled" : "disabled")}.");
     }
@@ -740,15 +750,24 @@ public sealed class Plugin : BaseUnityPlugin
             return;
         }
 
-        Vector2 input = player.input[0].analogueDir;
-        if (input.sqrMagnitude < 0.01f) input = new Vector2(player.input[0].x, player.input[0].y);
+        if(darkness!=null&&!darkness.CanFlyPaid(player,StateFor(player),SimulationStep)){flight.Cancel();orig(self);return;}
+        Vector2 input = darkness?.ControlsInterrupted(player)==true?Vector2.zero:player.input[0].analogueDir;
+        if (input.sqrMagnitude < 0.01f && darkness?.ControlsInterrupted(player)!=true) input = new Vector2(player.input[0].x, player.input[0].y);
         if (input.sqrMagnitude > 1f) input.Normalize();
 
         FlightMath.Apply(player.gravity, flightGravityScale.Value, input.x, input.y,
-            flightMaxSpeed.Value, flightSteering.Value, flightIdleDrag.Value, ref self.vel.x, ref self.vel.y);
+            flightMaxSpeed.Value*(float)(darkness?.MovementMultiplier(player)??1), flightSteering.Value, flightIdleDrag.Value, ref self.vel.x, ref self.vel.y);
         // Native gravity, friction, position integration and collision all use the corrected velocity.
         orig(self);
     }
+
+    private void PlayerMovementUpdate(On.Player.orig_MovementUpdate orig,Player self,bool eu)
+    {
+        bool affects=IsRadiance(self)&&self.room?.game?.IsStorySession==true&&!self.dead;
+        DarknessMovement.Run(self,affects?(float)(darkness?.MovementMultiplier(self)??1):1,()=>orig(self,eu));
+    }
+    private void PlayerBodyMode(On.Player.orig_UpdateBodyMode orig,Player self)
+    { orig(self);DarknessMovement.ScaleBodyMode(self); }
 
     private void PlayerJump(On.Player.orig_Jump orig, Player self)
     {

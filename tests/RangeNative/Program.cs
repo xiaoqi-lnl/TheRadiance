@@ -20,6 +20,16 @@ internal static partial class Program
     {
         InitAtlas();
         var cases = new (string, Action)[] {
+            ("Darkness real release latches guard native Jump cache and native Throw beyond the interruption", DarknessJumpAndThrowLatchNative),
+            ("Darkness actual flight hook scales target speed not gravity and tremor preserves flight", DarknessActualFlightControlNative),
+            ("Darkness actual native stats getter hook scales only inside player locomotion and detaches", DarknessNativeStatsHook),
+            ("Darkness disabled returns original movement even with customized tier zero", DarknessDisabledMovementNative),
+            ("Darkness input interruption preserves pole pickup and flying state until real jump release", DarknessInputNoDropNative),
+            ("Darkness paid flight preserves control bills once and cancels only on insufficient faith", DarknessPaidFlightNative),
+            ("Darkness only tier three interrupts and movement slows tier two and three", DarknessTierControlNative),
+            ("Darkness scoped native locomotion leaves shared stats intact and restores on exception", DarknessMovementScopeNative),
+            ("Darkness local body pose restores even when native drawing throws", DarknessBodyPoseNative),
+
             ("Darkness actual paid Orb uses its captured cost and damage", DarknessPaidOrbNative),
             ("Darkness queued Orb keeps its snapshot when environment changes", DarknessQueuedOrbNative),
             ("Darkness paid spikes and 256 lane rain each scale one cost and damage", DarknessAreaSkillsNative),
@@ -31,7 +41,7 @@ internal static partial class Program
             ("Darkness infection scales actual damage and zero scale does no hit", DarknessPlagueNative),
             ("Darkness actual sword respects preparation and one multiplied payment", DarknessSwordNative),
             ("Darkness native sensor excludes self light and preserves base faith drain", DarknessSensorNative),
-            ("Darkness native shiver is reversible and does not accumulate", DarknessShiverNative),
+            ("Darkness body pose does not accumulate across repeated views and missing graphics", DarknessShiverNative),
             ("SkillAudio derives the active mod root from the actual plugin DLL layout", SkillAudioModRootNative),
             ("Actual FaceLaser Fire emits one success sound and a rejected fire emits none", LaserAudioEventNative),
             ("Actual ResolveSkill emits only paid Orb, spike and 256-lane rain success events", SkillResolveAudioEventNative),

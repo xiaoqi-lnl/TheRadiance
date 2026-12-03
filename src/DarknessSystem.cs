@@ -13,6 +13,8 @@ internal sealed class DarknessSystem
         internal readonly DarknessTierState Band=new();
         internal readonly DarknessFlightBudget Flight=new();
         internal readonly DarknessPreparation Sword=new();
+        internal readonly DarknessTremor Tremor=new();
+        internal readonly DarknessInputLatch Controls=new();
         internal double Sample;
         internal int Ticks;
         internal Room SwordRoom;
@@ -20,7 +22,8 @@ internal sealed class DarknessSystem
     private readonly ConditionalWeakTable<AbstractCreature,State> states=new();
     private readonly Func<Player,bool> isRadiance;
     private readonly ConfigEntry<bool> enabled,showStatus;
-    private readonly ConfigEntry<double> diagnostic,hysteresis,dwell,rest;
+    private readonly ConfigEntry<double> diagnostic,hysteresis,dwell,rest,overtimeRate,tremorInterval,tremorSeconds,interruptSeconds;
+    private readonly ConfigEntry<double>[] movement=new ConfigEntry<double>[4];
     private readonly ConfigEntry<double>[] thresholds=new ConfigEntry<double>[3];
     private readonly ConfigEntry<double>[] costs=new ConfigEntry<double>[4],damage=new ConfigEntry<double>[4],windup=new ConfigEntry<double>[4],flight=new ConfigEntry<double>[4];
     private readonly ConfigEntry<string> gradientRoom;
@@ -34,6 +37,11 @@ internal sealed class DarknessSystem
         hysteresis=Bind(config,"Hysteresis",.04,0,.1,"Margin around each darkness boundary.");
         dwell=Bind(config,"StableSeconds",.25,0,3,"Active simulation seconds before a different darkness tier takes effect.");
         rest=Bind(config,"FlightRestSeconds",.4,.1,5,"Stable ground or pole support required to restore flight budget.");
+        overtimeRate=Bind(config,"OvertimeFaithPerSecond",2,0,20,"Additional faith per second of flight after the free budget; independent of skill cost multiplier.");
+        tremorInterval=Bind(config,"TremorInterval",4.5,.5,30,"Active simulation seconds between body tremors.");
+        tremorSeconds=Bind(config,"TremorSeconds",.125,0,1,"Body-local animation duration; never translates the entire sprite set.");
+        interruptSeconds=Bind(config,"Tier3InterruptSeconds",.15,0,1,"Tier 3 voluntary control interruption, without stun or releasing flight/poles.");
+        for(int i=0;i<4;i++)movement[i]=Bind(config,"Tier"+i+"Movement",DarknessRules.Movement(i),.1,1,"Voluntary movement speed multiplier, including flight. Does not scale gravity/knockback.");
         for(int i=0;i<3;i++)thresholds[i]=Bind(config,"Threshold"+(i+1),new[]{.25,.55,.8}[i],0,1,"Ordered darkness tier boundaries.");
         for(int i=0;i<4;i++)
         {
@@ -59,6 +67,10 @@ internal sealed class DarknessSystem
         return new DarknessProfile(tier,costs[tier].Value,damage[tier].Value,windup[tier].Value,flight[tier].Value);
     }
     internal void Tick(Player player,double dt,bool active,bool supported,FlightState flying)
+        => TickCore(player,dt,active,supported,flying,null);
+    internal void TickPaid(Player player,double dt,bool active,bool supported,FlightState flying,FaithState faith)
+        => TickCore(player,dt,active,supported,flying,faith);
+    private void TickCore(Player player,double dt,bool active,bool supported,FlightState flying,FaithState faith)
     {
         if(player?.abstractCreature==null||!active)return;
         var s=For(player);
@@ -71,10 +83,44 @@ internal sealed class DarknessSystem
         }
         s.Ticks++;
         var p=Profile(player);
-        s.Flight.Tick(dt,true,supported,flying.IsFlying,p.FlightSeconds,rest.Value);
-        if(!s.Flight.CanFly(p.FlightSeconds))flying.Cancel();
+        s.Tremor.Advance(dt,true,p.Tier,tremorInterval.Value,tremorSeconds.Value,interruptSeconds.Value);
+        if(faith==null)
+        {
+            s.Flight.Tick(dt,true,supported,flying.IsFlying,p.FlightSeconds,rest.Value);
+            if(!s.Flight.CanFly(p.FlightSeconds))flying.Cancel();
+        }
+        else
+        {
+            double extra=s.Flight.TickPaid(dt,true,supported,flying.IsFlying,p.FlightSeconds,rest.Value);
+            if(extra>1e-9&&!faith.TrySpend(extra*overtimeRate.Value))flying.Cancel();
+        }
     }
     internal bool CanFly(Player player)=>player?.abstractCreature==null||For(player).Flight.CanFly(Profile(player).FlightSeconds);
+    internal bool CanFlyPaid(Player player,FaithState faith,double dt)
+    {
+        if(player?.abstractCreature==null)return true;
+        double fee=For(player).Flight.Overtime(dt,false,true,Profile(player).FlightSeconds)*overtimeRate.Value;
+        return fee<=1e-9 || (faith!=null&&faith.Remaining>0&&faith.Remaining+1e-9>=fee);
+    }
+    internal double MovementMultiplier(Player player)=>enabled.Value?movement[Profile(player).Tier].Value:1;
+    internal bool ControlsInterrupted(Player player)=>Profile(player).Tier>=3&&For(player).Tremor.Interrupted;
+    internal bool JumpBlocked(Player player)=>enabled.Value&&For(player).Controls.JumpBlocked;
+    internal void ObserveThrow(Player player,bool held,bool released)
+    {
+        var controls=For(player).Controls;
+        if(!enabled.Value){controls.Reset();return;}
+        controls.ObserveThrow(ControlsInterrupted(player),held,released);
+    }
+    internal void FilterInput(Player player,bool jumpHeld,bool jumpReleased)
+    {
+        var controls=For(player).Controls;
+        if(!enabled.Value){controls.Reset();return;}
+        bool interrupted=ControlsInterrupted(player);controls.ObserveJump(interrupted,jumpHeld,jumpReleased);
+        if(interrupted)DarknessMovement.StopInput(player);
+        if(controls.JumpBlocked)DarknessMovement.StopJump(player);
+        if(controls.ThrowBlocked){var input=player.input[0];input.thrw=false;player.input[0]=input;}
+    }
+    internal double TremorOffset(Player player)=>Profile(player).Tier>0?For(player).Tremor.Offset:0;
     internal DarknessProfile SwordProfile(Player player) { var s=For(player);return s.Sword.Active&&s.SwordRoom==player.room?s.Sword.Profile:Profile(player); }
     internal bool PrepareSword(Player player,double dt,bool eligible,out DarknessProfile profile)
     {
@@ -90,7 +136,7 @@ internal sealed class DarknessSystem
     {
         if(!enabled.Value||!showStatus.Value||player?.abstractCreature==null)return "";
         var p=Profile(player);double remaining=For(player).Flight.Remaining(p.FlightSeconds);
-        return "  DARK "+p.Tier+"  FLIGHT "+(double.IsPositiveInfinity(remaining)?"INF":remaining.ToString("F1",System.Globalization.CultureInfo.InvariantCulture)+"s");
+        return "  DARK "+p.Tier+"  FLIGHT "+(double.IsPositiveInfinity(remaining)?"INF":remaining<=1e-8?"FAITH "+overtimeRate.Value.ToString("F1",System.Globalization.CultureInfo.InvariantCulture)+"/s":remaining.ToString("F1",System.Globalization.CultureInfo.InvariantCulture)+"s");
     }
     internal int VisualTick(Player player)=>player?.abstractCreature==null?0:For(player).Ticks;
     private double Sample(Player player,double previous)
