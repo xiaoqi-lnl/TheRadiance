@@ -27,3 +27,12 @@ The full screenshot excludes water at the orb position. Vanilla LightSource/Fog 
 - Final review: independent read-only Sol 6.1 review; no P1/P2. Exact active covering pass and GPU appearance remain unverified.
 - Integration ruling: retain the isolated local branch/worktree for deployment source and recovery. No merge, push or PR operation is part of this follow-up.
 
+
+## Integrated candidate and deployment gate
+
+- First deployment attempt stopped before writing: installed DLL changed after backup. The completed teleport/appearance-audio deployment receipt identifies its clean source as 7a22252. Installed DLL matched that source's build byte-for-byte (162,816 bytes).
+- Rebased the unchanged reviewed Orb patch onto 7a22252. Candidate product commit: 2cf35c2; only the same rendering method and tests change relative to that baseline. The other owner's worktree was not modified.
+- Integrated full build: artifacts/orb-fringe-20261203/orb-dark-integrated-full-build.log. 170/170 pure, 66/66 native-boundary, 83/83 range/render and 17/17 audio passed; integration contracts and zero-warning/error builds passed. This includes the newly deployed teleport/appearance lifecycle regressions.
+- Candidate: mod/newest/plugins/TheRadiance.dll, 162,816 bytes, assembly 0.6.5.0. No product changes after this build.
+- Current status: NOT DEPLOYED. A second deployment attempt stopped at its initial game-running guard, before creating a new backup or writing any game file. User has been asked to close the game. Resume: recheck installed DLL still matches 7a22252, take fresh actual-current scoped DLL backup plus guarded Restore.ps1, deploy candidate only, then user checks the same dark scene after restart.
+
