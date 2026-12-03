@@ -80,6 +80,10 @@ internal static class HomingOrbArtworkNativeCases
             Draw(orb, secondCameraView.Item1, secondCameraView.Item2, .1f);
             Near(13.5f, secondCameraView.Item1.sprites[1].rotation, "paused second camera ignores interpolation");
             room.game.pauseUpdate = false;
+            Draw(orb, lease, camera, .1f);
+            Near(13.5f, main.rotation, "same-age resume with lower interpolation cannot snap backwards");
+            Draw(orb, lease, camera, .9f);
+            Near(24.3f, main.rotation, "active pose advances after interpolated time catches up");
             Set(orb, "age", 1);
             Draw(orb, lease, camera, 0f);
             Near(27f, main.rotation, "production art advances 27 degrees after one active tick");

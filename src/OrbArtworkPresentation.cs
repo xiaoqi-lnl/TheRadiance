@@ -47,7 +47,12 @@ internal sealed class OrbArtworkClock
             return lastPresentedDegrees;
         }
 
-        lastPresentedDegrees = OrbArtworkPresentation.RotationDegrees(ageTicks, timeStacker, false);
+        float nextDegrees = OrbArtworkPresentation.RotationDegrees(ageTicks, timeStacker, false);
+        // A pause can resume within the same tick at a lower timeStacker; keep the rendered phase monotonic.
+        if (hasPresented && nextDegrees < lastPresentedDegrees)
+            return lastPresentedDegrees;
+
+        lastPresentedDegrees = nextDegrees;
         hasPresented = true;
         return lastPresentedDegrees;
     }

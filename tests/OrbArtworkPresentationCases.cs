@@ -26,6 +26,12 @@ internal static class OrbArtworkPresentationCases
         Near(13.5f, clock.DrawDegrees(0, .1f, true), "paused redraw with different interpolation remains fixed");
         Near(13.5f, clock.DrawDegrees(0, .5f, false), "same active frame across cameras does not advance");
         Near(27f, clock.DrawDegrees(1, 0f, false), "resume continues from next simulation tick");
+
+        var resumeClock = new OrbArtworkClock();
+        Near(51.3f, resumeClock.DrawDegrees(1, .9f, false), "last active fractional pose before pause");
+        Near(51.3f, resumeClock.DrawDegrees(1, .1f, true), "pause retains the actual last presented pose");
+        Near(51.3f, resumeClock.DrawDegrees(1, .1f, false), "same-age resume cannot snap backwards");
+        Near(53.73f, resumeClock.DrawDegrees(1, .99f, false), "active interpolation resumes after catching up to the held pose");
     }
 
     private static void Near(float expected, float actual, string label)
