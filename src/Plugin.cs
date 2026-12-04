@@ -22,7 +22,6 @@ public sealed class Plugin : BaseUnityPlugin
     internal static Func<Player, bool> PhysicalThrowOverride { get; set; }
     private const string CharacterId = "Radiance";
     private const double SimulationStep = 1d / 40d;
-    private const float ActiveSkillBaseDamage = 10_000_000f;
     private readonly ConditionalWeakTable<AbstractCreature, FaithState> states = new();
     private readonly Dictionary<FoodMeter, FLabel> labels = new();
     private DarknessSystem darkness;
@@ -86,13 +85,13 @@ public sealed class Plugin : BaseUnityPlugin
         swordCooldown = Config.Bind("FlyingSword", "CooldownSeconds", 0.4d,
             new ConfigDescription("Simulation seconds between swords while held.", new AcceptableValueRange<double>(0.1, 5)));
         swordDamage = Config.Bind("FlyingSword", "Damage", SwordAttackState.DefaultDamage,
-            new ConfigDescription("Deprecated and ignored. Active attack damage is fixed at 10,000,000 before existing environmental modifiers; this key is retained for config compatibility.", new AcceptableValueRange<float>(0.1f, 20f)));
+            new ConfigDescription("Configured stab damage at current tiers 1–9; tier 10 uses a fixed 10,000,000 base before environmental modifiers. Tier 1–9 retains current-tier sword damage growth.", new AcceptableValueRange<float>(0.1f, 20f)));
         faceLaserKey = Config.Bind("FaceLaser", "Key", KeyCode.L,
             "Tap with a direction to fire the face laser. Its physical key is independent of the remapped throw action.");
         faceLaserCost = Config.Bind("FaceLaser", "FaithCost", DefaultFaceLaserFaithCost,
             new ConfigDescription("Faith spent when the beam fires, after its warning.", new AcceptableValueRange<double>(0, 100)));
         faceLaserDamage = Config.Bind("FaceLaser", "Damage", 10f,
-            new ConfigDescription("Deprecated and ignored. Active attack damage is fixed at 10,000,000 before existing environmental modifiers; this key is retained for config compatibility.", new AcceptableValueRange<float>(0.1f, 100f)));
+            new ConfigDescription("Configured blunt damage at current tiers 1–9; current tier 10 uses a fixed 10,000,000 base before environmental modifiers.", new AcceptableValueRange<float>(0.1f, 100f)));
         faceLaserTelegraph = Config.Bind("FaceLaser", "TelegraphSeconds", 0.2d,
             new ConfigDescription("Warning time before the beam fires.", new AcceptableValueRange<double>(0, 3)));
         faceLaserCooldown = Config.Bind("FaceLaser", "CooldownSeconds", 1d,
@@ -104,13 +103,13 @@ public sealed class Plugin : BaseUnityPlugin
         groundSkillsKey = Config.Bind("GroundSkills", "Key", KeyCode.I, "Up+I launches floor spikes; down+I launches sword rain.");
         orbHoldSeconds = Config.Bind("HomingOrb", "HoldSeconds", .35d, new ConfigDescription("Hold L without a direction this long to launch the first homing orb; continue holding to repeat on cooldown.", new AcceptableValueRange<double>(.05, 2)));
         orbCost = Config.Bind("HomingOrb", "FaithCost", 6d, new ConfigDescription("Spent when a targetable orb launches.", new AcceptableValueRange<double>(0,100)));
-        orbDamage = Config.Bind("HomingOrb", "Damage", 10f, new ConfigDescription("Deprecated and ignored. Active attack damage is fixed at 10,000,000 before existing environmental modifiers; this key is retained for config compatibility.", new AcceptableValueRange<float>(0,100)));
+        orbDamage = Config.Bind("HomingOrb", "Damage", 10f, new ConfigDescription("Configured explosion damage at current tiers 1–9; current tier 10 uses a fixed 10,000,000 base before environmental modifiers.", new AcceptableValueRange<float>(0,100)));
         orbCooldown = Config.Bind("HomingOrb", "CooldownSeconds", 1.5d, new ConfigDescription("Active simulation cooldown after launch.", new AcceptableValueRange<double>(0,10)));
         orbRadius = Config.Bind("HomingOrb", "ExplosionRadius", 100f, new ConfigDescription("Explosion radius in room pixels.", new AcceptableValueRange<float>(10,400)));
         orbSpeed = Config.Bind("HomingOrb", "SpeedPerTick", 12f, new ConfigDescription("Projectile speed per 40Hz simulation tick.", new AcceptableValueRange<float>(1,40)));
         orbLifetime = Config.Bind("HomingOrb", "LifetimeSeconds", 4d, new ConfigDescription("Maximum active flight time.", new AcceptableValueRange<double>(.1,20)));
         spikesCost = Config.Bind("GroundSpikes", "FaithCost", 8d, new ConfigDescription("Spent when floor spikes appear.", new AcceptableValueRange<double>(0,100)));
-        spikesDamage = Config.Bind("GroundSpikes", "Damage", 10f, new ConfigDescription("Deprecated and ignored. Active attack damage is fixed at 10,000,000 before existing environmental modifiers; this key is retained for config compatibility.", new AcceptableValueRange<float>(0,100)));
+        spikesDamage = Config.Bind("GroundSpikes", "Damage", 10f, new ConfigDescription("Configured stab damage at current tiers 1–9; current tier 10 uses a fixed 10,000,000 base before environmental modifiers.", new AcceptableValueRange<float>(0,100)));
         spikesTelegraph = Config.Bind("GroundSpikes", "TelegraphSeconds", .3d, new ConfigDescription("Active-time warning before spikes rise.", new AcceptableValueRange<double>(0,3)));
         spikesCooldown = Config.Bind("GroundSpikes", "CooldownSeconds", 2d, new ConfigDescription("Active simulation cooldown after emergence.", new AcceptableValueRange<double>(0,10)));
         maxSpikeAnchors = Config.Bind("GroundSpikes", "MaxAnchors", 256, new ConfigDescription("Room-wide cap on spike anchors.", new AcceptableValueRange<int>(1,256)));
@@ -118,7 +117,7 @@ public sealed class Plugin : BaseUnityPlugin
         spikeHeight = Config.Bind("GroundSpikes", "Height", 100f, new ConfigDescription("Spike rise height, clipped by solid ceilings.", new AcceptableValueRange<float>(10,400)));
         spikeActiveTicks = Config.Bind("GroundSpikes", "ActiveTicks", 8, new ConfigDescription("Rise/damage lifetime in 40Hz ticks.", new AcceptableValueRange<int>(1,40)));
         rainCost = Config.Bind("SwordRain", "FaithCost", 10d, new ConfigDescription("Spent when sword rain begins.", new AcceptableValueRange<double>(0,100)));
-        rainDamage = Config.Bind("SwordRain", "Damage", 10f, new ConfigDescription("Deprecated and ignored. Active attack damage is fixed at 10,000,000 before existing environmental modifiers; this key is retained for config compatibility.", new AcceptableValueRange<float>(0,100)));
+        rainDamage = Config.Bind("SwordRain", "Damage", 10f, new ConfigDescription("Configured stab damage at current tiers 1–9; current tier 10 uses a fixed 10,000,000 base before environmental modifiers.", new AcceptableValueRange<float>(0,100)));
         rainTelegraph = Config.Bind("SwordRain", "TelegraphSeconds", .4d, new ConfigDescription("Active-time warning before rain starts.", new AcceptableValueRange<double>(0,3)));
         rainCooldown = Config.Bind("SwordRain", "CooldownSeconds", 3d, new ConfigDescription("Active simulation cooldown after rain begins.", new AcceptableValueRange<double>(0,10)));
         rainLanes = Config.Bind("SwordRain", "Lanes", 20, new ConfigDescription("Manual lane count used only when LaneSpacing is 0.", new AcceptableValueRange<int>(1,256)));
@@ -465,7 +464,7 @@ public sealed class Plugin : BaseUnityPlugin
             visualLaser.AdvanceVisual((float)SimulationStep,attackActive,FaceLaserHeadOrigin(self,laserDirection));
         if(laserProgress==FaceLaserAction.Fire && faceLaserEffects.TryGetValue(self.abstractCreature,out FaceLaser activeLaser))
         {
-            activeLaser.Fire(FaceLaserHeadOrigin(self,laserDirection),skills.LaserWeakness.Damage(ActiveSkillBaseDamage),faceLaserWidth.Value,plague);
+            activeLaser.Fire(FaceLaserHeadOrigin(self,laserDirection),skills.LaserWeakness.Damage(SkillDamageRules.ConfiguredAttackBase(self,faceLaserDamage.Value)),faceLaserWidth.Value,plague);
             if(faith.Remaining<=0)self.Die();
         }
         else if(((wasTelegraphing && !laserState.IsActive && laserState.Phase==FaceLaserPhase.Ready)
@@ -499,7 +498,7 @@ public sealed class Plugin : BaseUnityPlugin
         bool ready=darkness==null||darkness.PrepareSword(self,SimulationStep,eligible,out profile);
         if(!ready&&eligible)return false;
         bool fired=TryFireVolleyWithSound(self,room,target,attacking,canAttack,attack,faith,profile.Cost(swordCost.Value),
-            profile.Damage(ActiveSkillBaseDamage),swordCooldown.Value,launch);
+            profile.Damage(SkillDamageRules.ConfiguredAttackBase(self,swordDamage.Value)),swordCooldown.Value,launch);
         darkness?.SwordFinished(self);
         return fired;
     }
@@ -632,9 +631,9 @@ public sealed class Plugin : BaseUnityPlugin
         UpdatableAndDeletable effect;
         switch(intent)
         {
-            case SkillIntent.Orb:effect=new HomingOrb(player,orbTarget,skills.Weakness.Damage(ActiveSkillBaseDamage),orbRadius.Value,orbSpeed.Value,orbLifetime.Value,plague,item=>skillObjects.Add(item),skillArtwork?.Orb());break;
-            case SkillIntent.GroundSpikes:effect=new GroundSpikesEffect(player,skills.Weakness.Damage(ActiveSkillBaseDamage),maxSpikeAnchors.Value,spikeSpacing.Value,spikeHeight.Value,spikeActiveTicks.Value,plague,skillArtwork?.Spike());if(!((GroundSpikesEffect)effect).HasAnyAnchor){skills.ClearCast();return;}break;
-            case SkillIntent.SwordRain:effect=new SwordRainEffect(player,skills.Weakness.Damage(ActiveSkillBaseDamage),RainLaneCount(player.room),rainWidth.Value,rainTravel.Value,plague,skillArtwork?.RainSword(),rainSwordRotate180.Value);break;
+            case SkillIntent.Orb:effect=new HomingOrb(player,orbTarget,skills.Weakness.Damage(SkillDamageRules.ConfiguredAttackBase(player,orbDamage.Value)),orbRadius.Value,orbSpeed.Value,orbLifetime.Value,plague,item=>skillObjects.Add(item),skillArtwork?.Orb());break;
+            case SkillIntent.GroundSpikes:effect=new GroundSpikesEffect(player,skills.Weakness.Damage(SkillDamageRules.ConfiguredAttackBase(player,spikesDamage.Value)),maxSpikeAnchors.Value,spikeSpacing.Value,spikeHeight.Value,spikeActiveTicks.Value,plague,skillArtwork?.Spike());if(!((GroundSpikesEffect)effect).HasAnyAnchor){skills.ClearCast();return;}break;
+            case SkillIntent.SwordRain:effect=new SwordRainEffect(player,skills.Weakness.Damage(SkillDamageRules.ConfiguredAttackBase(player,rainDamage.Value)),RainLaneCount(player.room),rainWidth.Value,rainTravel.Value,plague,skillArtwork?.RainSword(),rainSwordRotate180.Value);break;
             default:skills.ClearCast();return;
         }
         if(!faith.TrySpend(cost)){skills.ClearCast();if(intent==SkillIntent.Orb)skills.Input.StopOrbStream();skills.SetFeedback("SKILL: LOW FAITH");return;}

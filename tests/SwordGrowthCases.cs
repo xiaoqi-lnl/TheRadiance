@@ -9,8 +9,9 @@ internal static class SwordGrowthCases
 
     internal static readonly (string Name, Action Test)[] Cases = {
         ("Tier one sword growth preserves configured base", () => Check(1, 12f, 20f, 0.4, 1, 12f, 20f, 0.4)),
-        ("Tier five sword growth changes count and motion without multiplying fixed damage", () => Check(5, 12f, 20f, 0.4, 2, 12f, 20f + 40f / 9f, 0.4 * 7f / 9f)),
-        ("Tier ten sword growth changes count and motion without multiplying fixed damage", () => Check(10, 12f, 20f, 0.4, 3, 12f, 30f, 0.2)),
+        ("Tier five sword growth restores configured damage growth", () => Check(5, 12f, 20f, 0.4, 2, 12f * (1f + 4f / 9f), 20f + 40f / 9f, 0.4 * 7f / 9f)),
+        ("Tier nine sword damage reaches the original pre-tier-ten growth", () => Check(9, 13f, 20f, 0.4, 2, 13f * (1f + 8f / 9f), 20f + 80f / 9f, 0.4 * 5f / 9f)),
+        ("Tier ten sword growth preserves the tier-ten damage override", () => Check(10, 12f, 20f, 0.4, 3, 12f, 30f, 0.2)),
         ("Sword growth clamps invalid tiers without overwriting user bases", () => {
             Check(0, 15f, 20f, 0.7, 1, 15f, 20f, 0.7);
             Check(99, 15f, 20f, 0.7, 3, 15f, 30f, 0.35);

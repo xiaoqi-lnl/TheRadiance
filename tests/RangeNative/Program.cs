@@ -50,7 +50,7 @@ internal static partial class Program
             ("Actual ResolveSkill emits only paid Orb, spike and 256-lane rain success events", SkillResolveAudioEventNative),
             ("Skill learning reaches every real skill precheck at the four unlock stages", SkillLearningProductionGatesNative),
             ("Skill learning updates meditation and teleport using current-tier ranges", SkillLearningCurrentTierRangeNative),
-            ("Skill damage entries record the fixed base, one darkness correction, and unchanged plague DOT", SkillLearningDamageEntriesNative),
+            ("Skill damage uses configured tiers 1–9, the tier-10 override, and one darkness correction", SkillLearningDamageEntriesNative),
             ("Actual HomingOrb explosion is one-shot; death and room-change teardown stay silent", OrbExplosionAudioEventNative),
             ("One multi-projectile volley makes one sound and preserves the fallback exactly once", SwordVolleyAudioEventNative),
             ("Teleport first valid preview emits one windup across frames and camera draws", TeleportWindupAudioNative),
@@ -1275,67 +1275,100 @@ internal static partial class Program
 
     private static void SkillLearningDamageEntriesNative()
     {
-        float fixedBase=(float)typeof(TheRadiance.Plugin).GetField("ActiveSkillBaseDamage",Hidden).GetRawConstantValue();
-        void CheckLaser()
+        const float maxDamage = 10_000_000f;
+        Type damageRules = Plugin.GetType("TheRadiance.SkillDamageRules", true);
+        float SelectedBase(Player player, float configured) => (float)Call(damageRules, "ConfiguredAttackBase", player, configured);
+        float ConfigValue(object plugin, string name) { object entry = typeof(TheRadiance.Plugin).GetField(name, Hidden).GetValue(plugin); return (float)entry.GetType().GetProperty("Value", Hidden).GetValue(entry); }
+        const float laserConfigured = 11f, orbConfigured = 17f, swordConfigured = 13f, spikesConfigured = 29f, rainConfigured = 41f;
+        float Expected(int tier, float configured, bool sword = false) => tier == 10 ? maxDamage
+            : sword ? configured * (1f + (tier - 1) / 9f) : configured;
+        void SetTier(Fixture f, int tier)
         {
-            var f=new Fixture();ClearTiles(f.Room);var victim=(RangeCreature)Creature(f.Room,180,100);f.Room.abstractRoom.creatures.Add(victim.abstractCreature);f.InstallSwordCallbacks();
-            Type type=Plugin.GetType("TheRadiance.FaceLaser",true);var laser=Activator.CreateInstance(type,Hidden,null,new object[]{f.Owner,1,0,.15f},null);Set(laser,"room",f.Room);
-            type.GetMethod("Fire",Hidden).Invoke(laser,new object[]{new Vector2(100,100),fixedBase,8f,f.Plague});Near(fixedBase,victim.LastDamage);
+            var data = f.Owner.room.game.GetStorySession.saveState.deathPersistentSaveData;
+            data.karma = tier - 1;
+            if (!data.unrecognizedSaveStrings.Contains("THERADIANCE_SKILL_LEARNING_V1<dpB>10"))
+                throw new Exception("test precondition: permanent learned stage 10 was lost while changing current tier");
         }
-        void ResolveEffect(string intentName,float oldConfiguredDamage,Action<Fixture,object,RangeCreature> hit)
+        void CheckLaser(int tier)
         {
-            var f=new Fixture();ClearTiles(f.Room);Pair(f.Owner);
-            var victim=(RangeCreature)Creature(f.Room,180,100);
-            if(intentName=="GroundSpikes")Set(victim.mainBodyChunk,"pos",new Vector2(170,100));
-            if(intentName=="SwordRain")Set(victim.mainBodyChunk,"pos",new Vector2(180,f.Room.PixelHeight-5));
-            f.Room.abstractRoom.creatures.Add(victim.abstractCreature);f.InstallSwordCallbacks();
-            var plugin=(TheRadiance.Plugin)Bare<TheRadiance.Plugin>();InitSkillDispatchPlugin(plugin,f);
-            string cfg=intentName=="Orb"?"orbDamage":intentName=="GroundSpikes"?"spikesDamage":"rainDamage";
-            SetConfig(plugin,cfg,oldConfiguredDamage);
-            if(intentName=="Orb"){SetConfig(plugin,"orbCost",6d);SetConfig(plugin,"orbCooldown",1.5d);SetConfig(plugin,"orbRadius",100f);SetConfig(plugin,"orbSpeed",12f);SetConfig(plugin,"orbLifetime",4d);}
-            if(intentName=="GroundSpikes")
-            {for(int x=0;x<f.Room.TileWidth;x++)f.Room.Tiles[x,4].Terrain=Room.Tile.TerrainType.Solid;SetConfig(plugin,"spikesCost",8d);SetConfig(plugin,"spikesCooldown",2d);SetConfig(plugin,"spikesTelegraph",0d);SetConfig(plugin,"maxSpikeAnchors",256);SetConfig(plugin,"spikeSpacing",20f);SetConfig(plugin,"spikeHeight",100f);SetConfig(plugin,"spikeActiveTicks",8);}
-            if(intentName=="SwordRain")
-            {SetConfig(plugin,"rainCost",10d);SetConfig(plugin,"rainCooldown",3d);SetConfig(plugin,"rainTelegraph",0d);SetConfig(plugin,"rainLanes",256);SetConfig(plugin,"rainLaneSpacing",0f);SetConfig(plugin,"maxRainLanes",256);SetConfig(plugin,"rainWidth",8f);SetConfig(plugin,"rainTravel",1.5d);SetConfig(plugin,"rainSwordRotate180",false);}
-            var state=Activator.CreateInstance(Plugin.GetType("TheRadiance.SkillPlayerState",true),true);Set(state,"Cast",Enum.Parse(Plugin.GetType("TheRadiance.SkillIntent",true),intentName));Set(state,"CastRoom",f.Room);
-            var faith=NewFaith(100);SkillAudioCallProbe.Reset(true);typeof(TheRadiance.Plugin).GetMethod("ResolveSkill",Hidden).Invoke(plugin,new[]{(object)f.Owner,faith,state});
-            IList objects=(IList)typeof(TheRadiance.Plugin).GetField("skillObjects",Hidden).GetValue(plugin);
-            object effect=null;foreach(object item in objects)if(item.GetType().Name==(intentName=="Orb"?"HomingOrb":intentName=="GroundSpikes"?"GroundSpikesEffect":"SwordRainEffect"))effect=item;
-            True(effect!=null,"production ResolveSkill did not create "+intentName);
-            double cost=intentName=="Orb"?6d:intentName=="GroundSpikes"?8d:10d;
-            double cooldown=intentName=="Orb"?1.5d:intentName=="GroundSpikes"?2d:3d;
-            Near(100-cost,FaithLeft(faith));Near(cooldown,(double)state.GetType().GetField(intentName=="Orb"?"OrbCooldown":intentName=="GroundSpikes"?"SpikesCooldown":"RainCooldown",Hidden).GetValue(state));
-            var eventName=intentName=="Orb"?TheRadiance.SkillSoundEvent.OrbLaunch:intentName=="GroundSpikes"?TheRadiance.SkillSoundEvent.SpikesRelease:TheRadiance.SkillSoundEvent.SwordRainRelease;
-            Equal(1,CountSkillAudio(eventName));
-            hit(f,effect,victim);if(Math.Abs(fixedBase-victim.LastDamage)>.001f)throw new Exception(intentName+" did not pass the fixed base into native Violence: "+victim.LastDamage);
+            var f = new Fixture(); ClearTiles(f.Room); SetTier(f, tier);
+            var victim = (RangeCreature)Creature(f.Room, 180, 100); f.Room.abstractRoom.creatures.Add(victim.abstractCreature); f.InstallSwordCallbacks();
+            var plugin = (TheRadiance.Plugin)Bare<TheRadiance.Plugin>(); InitSkillDispatchPlugin(plugin, f);
+            SetConfig(plugin, "faceLaserDamage", laserConfigured);
+            Type type = Plugin.GetType("TheRadiance.FaceLaser", true);
+            var laser = Activator.CreateInstance(type, Hidden, null, new object[] { f.Owner, 1, 0, .15f }, null); Set(laser, "room", f.Room);
+            float baseDamage = SelectedBase(f.Owner, ConfigValue(plugin, "faceLaserDamage"));
+            type.GetMethod("Fire", Hidden).Invoke(laser, new object[] { new Vector2(100, 100), baseDamage, 8f, f.Plague });
+            Near(Expected(tier, laserConfigured), victim.LastDamage);
         }
-        CheckLaser();
-        ResolveEffect("Orb",0f,(f,e,v)=>e.GetType().GetMethod("Explode",Hidden).Invoke(e,null));
-        ResolveEffect("GroundSpikes",0f,(f,e,v)=>((UpdatableAndDeletable)e).Update(false));
-        ResolveEffect("SwordRain",0f,(f,e,v)=>((UpdatableAndDeletable)e).Update(false));
+        void ResolveEffect(int tier, string intentName, float configuredDamage, Action<Fixture, object, RangeCreature> hit)
+        {
+            var f = new Fixture(); ClearTiles(f.Room); Pair(f.Owner); SetTier(f, tier);
+            var victim = (RangeCreature)Creature(f.Room, 180, 100);
+            if (intentName == "GroundSpikes") Set(victim.mainBodyChunk, "pos", new Vector2(170, 100));
+            if (intentName == "SwordRain") Set(victim.mainBodyChunk, "pos", new Vector2(180, f.Room.PixelHeight - 5));
+            f.Room.abstractRoom.creatures.Add(victim.abstractCreature); f.InstallSwordCallbacks();
+            var plugin = (TheRadiance.Plugin)Bare<TheRadiance.Plugin>(); InitSkillDispatchPlugin(plugin, f);
+            string cfg = intentName == "Orb" ? "orbDamage" : intentName == "GroundSpikes" ? "spikesDamage" : "rainDamage";
+            SetConfig(plugin, cfg, configuredDamage);
+            if (intentName == "Orb") { SetConfig(plugin, "orbCost", 6d); SetConfig(plugin, "orbCooldown", 1.5d); SetConfig(plugin, "orbRadius", 100f); SetConfig(plugin, "orbSpeed", 12f); SetConfig(plugin, "orbLifetime", 4d); }
+            if (intentName == "GroundSpikes")
+            { for (int x = 0; x < f.Room.TileWidth; x++) f.Room.Tiles[x, 4].Terrain = Room.Tile.TerrainType.Solid; SetConfig(plugin, "spikesCost", 8d); SetConfig(plugin, "spikesCooldown", 2d); SetConfig(plugin, "spikesTelegraph", 0d); SetConfig(plugin, "maxSpikeAnchors", 256); SetConfig(plugin, "spikeSpacing", 20f); SetConfig(plugin, "spikeHeight", 100f); SetConfig(plugin, "spikeActiveTicks", 8); }
+            if (intentName == "SwordRain")
+            { SetConfig(plugin, "rainCost", 10d); SetConfig(plugin, "rainCooldown", 3d); SetConfig(plugin, "rainTelegraph", 0d); SetConfig(plugin, "rainLanes", 256); SetConfig(plugin, "rainLaneSpacing", 0f); SetConfig(plugin, "maxRainLanes", 256); SetConfig(plugin, "rainWidth", 8f); SetConfig(plugin, "rainTravel", 1.5d); SetConfig(plugin, "rainSwordRotate180", false); }
+            var state = Activator.CreateInstance(Plugin.GetType("TheRadiance.SkillPlayerState", true), true); Set(state, "Cast", Enum.Parse(Plugin.GetType("TheRadiance.SkillIntent", true), intentName)); Set(state, "CastRoom", f.Room);
+            var faith = NewFaith(100); SkillAudioCallProbe.Reset(true); typeof(TheRadiance.Plugin).GetMethod("ResolveSkill", Hidden).Invoke(plugin, new[] { (object)f.Owner, faith, state });
+            IList objects = (IList)typeof(TheRadiance.Plugin).GetField("skillObjects", Hidden).GetValue(plugin);
+            object effect = null; foreach (object item in objects) if (item.GetType().Name == (intentName == "Orb" ? "HomingOrb" : intentName == "GroundSpikes" ? "GroundSpikesEffect" : "SwordRainEffect")) effect = item;
+            True(effect != null, "production ResolveSkill did not create " + intentName);
+            double cost = intentName == "Orb" ? 6d : intentName == "GroundSpikes" ? 8d : 10d;
+            double cooldown = intentName == "Orb" ? 1.5d : intentName == "GroundSpikes" ? 2d : 3d;
+            Near(100 - cost, FaithLeft(faith)); Near(cooldown, (double)state.GetType().GetField(intentName == "Orb" ? "OrbCooldown" : intentName == "GroundSpikes" ? "SpikesCooldown" : "RainCooldown", Hidden).GetValue(state));
+            var eventName = intentName == "Orb" ? TheRadiance.SkillSoundEvent.OrbLaunch : intentName == "GroundSpikes" ? TheRadiance.SkillSoundEvent.SpikesRelease : TheRadiance.SkillSoundEvent.SwordRainRelease;
+            Equal(1, CountSkillAudio(eventName)); hit(f, effect, victim);
+            Near(Expected(tier, configuredDamage), victim.LastDamage);
+        }
+        void CheckSword(int tier)
+        {
+            var f = new Fixture(); ClearTiles(f.Room); SetTier(f, tier);
+            var victim = (RangeCreature)Creature(f.Room, 180, 100); f.Room.abstractRoom.creatures.Add(victim.abstractCreature); f.InstallSwordCallbacks();
+            var plugin = (TheRadiance.Plugin)Bare<TheRadiance.Plugin>(); InitSkillDispatchPlugin(plugin, f);
+            SetConfig(plugin, "swordDamage", swordConfigured);
+            Type swordType = Plugin.GetType("TheRadiance.FlyingSword", true); var attack = Activator.CreateInstance(Plugin.GetType("TheRadiance.SwordAttackState", true), true);
+            object sword = null;
+            var launch = new Action<PhysicalObject, float, float, float>((target, damage, speed, angle) => { if (sword == null) { var ctor = swordType.GetConstructor(Hidden, null, new[] { typeof(Player), typeof(Creature), typeof(float), typeof(Action<string>) }, null); sword = ctor.Invoke(new object[] { f.Owner, victim, damage, null }); Set(sword, "room", f.Room); } });
+            MethodInfo volley = swordType.GetMethods(Hidden).First(m => m.Name == "TryFireVolley" && m.GetParameters()[1].ParameterType == typeof(PhysicalObject));
+            object swordFaith = NewFaith(100); float baseDamage = SelectedBase(f.Owner, ConfigValue(plugin, "swordDamage"));
+            True((bool)volley.Invoke(null, new[] { (object)f.Owner, victim, true, true, attack, swordFaith, (object)0d, baseDamage, .4d, launch }));
+            try { swordType.GetMethod("Hit", Hidden).Invoke(sword, new object[] { victim.mainBodyChunk }); }
+            catch (TargetInvocationException e) when (e.InnerException is System.Security.SecurityException) { }
+            Near(Expected(tier, swordConfigured, sword: true), victim.LastDamage);
+        }
 
-        // FlyingSword.TryFireVolley is the production attack entry and preserves count/motion growth while passing fixed damage.
-        var swordFixture=new Fixture();ClearTiles(swordFixture.Room);var swordVictim=(RangeCreature)Creature(swordFixture.Room,180,100);swordFixture.Room.abstractRoom.creatures.Add(swordVictim.abstractCreature);swordFixture.InstallSwordCallbacks();
-        Type swordType=Plugin.GetType("TheRadiance.FlyingSword",true);var attack=Activator.CreateInstance(Plugin.GetType("TheRadiance.SwordAttackState",true),true);
-        object sword=null;var launch=new Action<PhysicalObject,float,float,float>((target,damage,speed,angle)=>{if(sword==null){var ctor=swordType.GetConstructor(Hidden,null,new[]{typeof(Player),typeof(Creature),typeof(float),typeof(Action<string>)},null);sword=ctor.Invoke(new object[]{swordFixture.Owner,swordVictim,damage,null});Set(sword,"room",swordFixture.Room);}});
-        MethodInfo volley=swordType.GetMethods(Hidden).First(m=>m.Name=="TryFireVolley"&&m.GetParameters()[1].ParameterType==typeof(PhysicalObject));
-        object swordFaith=NewFaith(100);True((bool)volley.Invoke(null,new[]{(object)swordFixture.Owner,swordVictim,true,true,attack,swordFaith,(object)0d,fixedBase,.4d,launch}));
-        try{swordType.GetMethod("Hit",Hidden).Invoke(sword,new object[]{swordVictim.mainBodyChunk});}
-        catch(TargetInvocationException e) when(e.InnerException is System.Security.SecurityException) { }
-        Near(fixedBase,swordVictim.LastDamage);
+        // Keep the permanent marker at 10 while effective current tier moves 9→10→9.
+        foreach (int tier in new[] { 9, 10, 9 })
+        {
+            CheckLaser(tier);
+            ResolveEffect(tier, "Orb", orbConfigured, (f, e, v) => e.GetType().GetMethod("Explode", Hidden).Invoke(e, null));
+            ResolveEffect(tier, "GroundSpikes", spikesConfigured, (f, e, v) => ((UpdatableAndDeletable)e).Update(false));
+            ResolveEffect(tier, "SwordRain", rainConfigured, (f, e, v) => ((UpdatableAndDeletable)e).Update(false));
+            CheckSword(tier);
+        }
 
-        // Existing darkness damage is applied exactly once, while plague DOT remains at its original configured rate.
-        var dark=new Fixture();ClearTiles(dark.Room);var darkVictim=(RangeCreature)Creature(dark.Room,180,100);dark.Room.abstractRoom.creatures.Add(darkVictim.abstractCreature);dark.InstallSwordCallbacks();
-        var darkPlugin=(TheRadiance.Plugin)Bare<TheRadiance.Plugin>();InitSkillDispatchPlugin(darkPlugin,dark);
-        SetConfig(darkPlugin,"orbCost",6d);SetConfig(darkPlugin,"orbCooldown",1.5d);SetConfig(darkPlugin,"orbDamage",0f);SetConfig(darkPlugin,"orbRadius",100f);SetConfig(darkPlugin,"orbSpeed",12f);SetConfig(darkPlugin,"orbLifetime",4d);
-        var darkState=Activator.CreateInstance(Plugin.GetType("TheRadiance.SkillPlayerState",true),true);Set(darkState,"Cast",Enum.Parse(Plugin.GetType("TheRadiance.SkillIntent",true),"Orb"));Set(darkState,"CastRoom",dark.Room);
-        Set(darkState,"Weakness",Call(Plugin.GetType("TheRadiance.DarknessProfile",true),"Trial",3));
-        typeof(TheRadiance.Plugin).GetMethod("ResolveSkill",Hidden).Invoke(darkPlugin,new[]{(object)dark.Owner,NewFaith(100),darkState});
-        object darkOrb=dark.Room.updateList.First(o=>o.GetType().Name=="HomingOrb");darkOrb.GetType().GetMethod("Explode",Hidden).Invoke(darkOrb,null);Near(5_500_000,darkVictim.LastDamage);
-        var plague=new Fixture();var dot=(RangeCreature)Creature(plague.Room,180,100);plague.Room.abstractRoom.creatures.Add(dot.abstractCreature);plague.SkillHit(dot);Set(plague.Owner,"dead",true);
-        object host=plague.Hosts[dot.abstractCreature];Call(plague.Plague,"DamagePulse",host,dot);Near(.25,dot.LastDamage);
+        var unknown = new Fixture(); Set(unknown.Room.game, "session", null);
+        Near(swordConfigured, SelectedBase(unknown.Owner, swordConfigured));
+
+        // At current tier 10 the darkness modifier applies once after the override; plague DOT remains unchanged.
+        var dark = new Fixture(); ClearTiles(dark.Room); var darkVictim = (RangeCreature)Creature(dark.Room, 180, 100); dark.Room.abstractRoom.creatures.Add(darkVictim.abstractCreature); dark.InstallSwordCallbacks();
+        var darkPlugin = (TheRadiance.Plugin)Bare<TheRadiance.Plugin>(); InitSkillDispatchPlugin(darkPlugin, dark);
+        SetConfig(darkPlugin, "orbDamage", 0f); SetConfig(darkPlugin, "orbCost", 6d); SetConfig(darkPlugin, "orbCooldown", 1.5d); SetConfig(darkPlugin, "orbRadius", 100f); SetConfig(darkPlugin, "orbSpeed", 12f); SetConfig(darkPlugin, "orbLifetime", 4d);
+        var darkState = Activator.CreateInstance(Plugin.GetType("TheRadiance.SkillPlayerState", true), true); Set(darkState, "Cast", Enum.Parse(Plugin.GetType("TheRadiance.SkillIntent", true), "Orb")); Set(darkState, "CastRoom", dark.Room);
+        Set(darkState, "Weakness", Call(Plugin.GetType("TheRadiance.DarknessProfile", true), "Trial", 3));
+        typeof(TheRadiance.Plugin).GetMethod("ResolveSkill", Hidden).Invoke(darkPlugin, new[] { (object)dark.Owner, NewFaith(100), darkState });
+        object darkOrb = dark.Room.updateList.First(o => o.GetType().Name == "HomingOrb"); darkOrb.GetType().GetMethod("Explode", Hidden).Invoke(darkOrb, null); Near(5_500_000, darkVictim.LastDamage);
+        var plague = new Fixture(); var dot = (RangeCreature)Creature(plague.Room, 180, 100); plague.Room.abstractRoom.creatures.Add(dot.abstractCreature); plague.SkillHit(dot); Set(plague.Owner, "dead", true);
+        object host = plague.Hosts[dot.abstractCreature]; Call(plague.Plague, "DamagePulse", host, dot); Near(.25, dot.LastDamage);
     }
-
     private static void OrbExplosionAudioEventNative()
     {
         SkillAudioCallProbe.Reset(true);
