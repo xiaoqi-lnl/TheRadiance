@@ -29,7 +29,7 @@ internal sealed class PlagueEyes : CosmeticSprite
                 Vector2 origin = chunk.pos + direction * chunk.rad * 0.8f;
                 room.AddObject(new PlagueParticle(creature, origin,
                     chunk.vel * 0.15f + direction * 0.8f + Vector2.up * 0.8f,
-                    Heavy ? 8f : 4f, Heavy ? 30 : 24));
+                    Heavy ? 8f : 4f, Heavy ? 30 : 24, Heavy));
             }
         }
     }
@@ -65,13 +65,18 @@ internal sealed class PlagueParticle : CosmeticSprite
     private readonly Creature host;
     private readonly float size;
     private readonly int lifetime;
+    private readonly bool circular;
     private int age;
 
     internal PlagueParticle(Creature host, Vector2 origin, Vector2 velocity, float size, int lifetime)
+        : this(host, origin, velocity, size, lifetime, false) { }
+
+    internal PlagueParticle(Creature host, Vector2 origin, Vector2 velocity, float size, int lifetime, bool circular)
     {
         this.host = host;
         this.size = size;
         this.lifetime = lifetime;
+        this.circular = circular;
         pos = lastPos = origin;
         vel = velocity;
     }
@@ -88,7 +93,7 @@ internal sealed class PlagueParticle : CosmeticSprite
 
     public override void InitiateSprites(RoomCamera.SpriteLeaser leaser, RoomCamera camera)
     {
-        leaser.sprites = new[] { new FSprite("Futile_White") {
+        leaser.sprites = new[] { new FSprite(circular ? "Circle20" : "Futile_White") {
             color = PlagueEyes.Orange, width = size, height = size
         } };
         AddToContainer(leaser, camera, null);

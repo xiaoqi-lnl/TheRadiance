@@ -33,6 +33,7 @@ internal static partial class Program
         var lv=View(lp,light.Room);var hv=View(hp,heavy.Room);
         lp.DrawSprites(lv.Item1,lv.Item2,1,Vector2.zero);hp.DrawSprites(hv.Item1,hv.Item2,1,Vector2.zero);
         Near(4,lv.Item1.sprites[0].width);Near(8,hv.Item1.sprites[0].width);
+        Equal("Futile_White",lv.Item1.sprites[0].element.name);Equal("Circle20",hv.Item1.sprites[0].element.name);
         foreach(var sprite in new[]{lv.Item1.sprites[0],hv.Item1.sprites[0]}) {
             Near(1,sprite.color.r);Near(.38,sprite.color.g);Near(.05,sprite.color.b);
         }
@@ -65,8 +66,10 @@ internal static partial class Program
                 g.DrawString(panel==0?"LIGHT / 4px":"HEAVY / 8px",SystemFonts.DefaultFont,Brushes.White,panel*300+16,16);
                 foreach(var p in InfectionParticles(f.Room)) {
                     var view=View(p,f.Room);p.DrawSprites(view.Item1,view.Item2,1,Vector2.zero);var s=view.Item1.sprites[0];
-                    using(var brush=new SolidBrush(System.Drawing.Color.FromArgb((int)(s.alpha*255),255,97,13)))
-                        g.FillRectangle(brush,panel*300+150+(s.x-160)*3-s.width*1.5f,120-(s.y-100)*3-s.height*1.5f,s.width*3,s.height*3);
+                    using(var brush=new SolidBrush(System.Drawing.Color.FromArgb((int)(s.alpha*255),255,97,13))) {
+                        var bounds=new RectangleF(panel*300+150+(s.x-160)*3-s.width*1.5f,120-(s.y-100)*3-s.height*1.5f,s.width*3,s.height*3);
+                        if(s.element.name=="Circle20")g.FillEllipse(brush,bounds);else g.FillRectangle(brush,bounds);
+                    }
                 }
             }
             bmp.Save(Path.Combine("artifacts","infection-particles-preview.png"));

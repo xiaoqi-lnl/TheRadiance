@@ -2044,7 +2044,7 @@ internal static partial class Program
         System.Runtime.CompilerServices.RuntimeHelpers.RunClassConstructor(typeof(Creature.DamageType).TypeHandle);
         Futile.atlasManager=new FAtlasManager();
         var element=new FAtlasElement{name="Futile_White",sourceSize=new Vector2(16,16),sourcePixelSize=new Vector2(16,16),sourceRect=new Rect(0,0,16,16),uvRect=new Rect(0,0,1,1)};
-        Set(Futile.atlasManager,"_allElementsByName",new Dictionary<string,FAtlasElement>{{"Futile_White",element},{"smallKarma0",Element("smallKarma0",45,45)},{"smallKarma1",Element("smallKarma1",45,45)}});
+        Set(Futile.atlasManager,"_allElementsByName",new Dictionary<string,FAtlasElement>{{"Futile_White",element},{"Circle20",Element("Circle20",20,20)},{"smallKarma0",Element("smallKarma0",45,45)},{"smallKarma1",Element("smallKarma1",45,45)}});
     }
     private sealed class Fixture
     {
