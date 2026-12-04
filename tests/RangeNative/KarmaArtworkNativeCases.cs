@@ -113,6 +113,32 @@ meter.karmaSprite.element = Futile.atlasManager.GetElementWithName("smallKarma0"
         Call(artwork, "AfterDraw", meter);
         Equal(2, attempted.Count);
 
+        // The continue page owns a distinct native HUD rather than a Player HUD.
+        var continuePage = Bare<Menu.SlugcatSelectMenu.SlugcatPageContinue>();
+        continuePage.slugcatNumber = new SlugcatStats.Name("Radiance", false);
+        True(continuePage.GetOwnerType() == HUD.HUD.OwnerType.CharacterSelect);
+        HUD.HUD continueHud = Bare<HUD.HUD>(); Set(continueHud, "owner", continuePage);
+        Set(continueHud, "fContainers", new[] { new FContainer(), new FContainer() });
+        var continueMeter = Bare<KarmaMeter>(); Set(continueMeter, "hud", continueHud);
+        continueMeter.displayKarma = new RWCustom.IntVector2(0, 9);
+        continueMeter.pos = continueMeter.lastPos = new Vector2(150, 123);
+        continueMeter.rad = continueMeter.lastRad = 22.5f;
+        continueMeter.fade = continueMeter.lastFade = 0.4f;
+        continueMeter.karmaSprite = new FSprite("smallKarma0") { color = Color.white };
+        continueMeter.darkFade = new FSprite("Futile_White");
+        continueMeter.glowSprite = new FSprite("Futile_White");
+        iconScale = 1f;
+        continueMeter.Draw(0.5f); Call(artwork, "AfterDraw", continueMeter);
+        True(ReferenceEquals(custom, continueMeter.karmaSprite.element), "Radiance continue-page HUD must use its custom level-1 icon");
+        Near(45f / 256f, continueMeter.karmaSprite.scaleX);
+        Near(150, continueMeter.karmaSprite.x); Near(123, continueMeter.karmaSprite.y);
+        Near(0.4f, continueMeter.karmaSprite.alpha);
+        object continueState = ((System.Collections.IDictionary)Field(artwork, "meters"))[continueMeter];
+        AssertRingBounds((TriangleMesh)Field(continueState, "Frame"), 150, 123, 22.5f);
+        continuePage.slugcatNumber = new SlugcatStats.Name("White", false);
+        continueMeter.Draw(0.5f); Call(artwork, "AfterDraw", continueMeter);
+        True(ReferenceEquals(native, continueMeter.karmaSprite.element), "another character's continue-page HUD must keep its native icon");
+        Call(artwork, "AfterClearSprites", continueMeter);
         int priorAttempts = attempted.Count;
         var otherOwner = Make<Player>(f.Room, 150, 100);
         otherOwner.SlugCatClass = new SlugcatStats.Name("White", false);

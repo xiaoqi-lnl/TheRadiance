@@ -244,9 +244,11 @@ internal sealed class KarmaArtwork : IDisposable
     }
     private bool IsTargetMeter(KarmaMeter meter)
     {
-        if (meter.hud == null || meter.hud.owner == null || meter.hud.owner.GetOwnerType() != HUD.HUD.OwnerType.Player) return false;
-        if (!(meter.hud.owner is Player player)) return false;
-        return isRadiance(player);
+        if (meter.hud?.owner == null) return false;
+        if (meter.hud.owner is Player player)
+            return meter.hud.owner.GetOwnerType() == HUD.HUD.OwnerType.Player && isRadiance(player);
+        return meter.hud.owner is Menu.SlugcatSelectMenu.SlugcatPageContinue page &&
+            page.GetOwnerType() == HUD.HUD.OwnerType.CharacterSelect && page.slugcatNumber?.value == "Radiance";
     }
 
     private MeterState StateFor(KarmaMeter meter)
