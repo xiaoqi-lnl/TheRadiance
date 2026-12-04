@@ -91,7 +91,7 @@ internal class PlagueRing : CosmeticSprite
 {
     private const int Segments = 96;
     private readonly float opacity;
-    private readonly float radius;
+    private float radius;
     private readonly int lifetime;
     private readonly Player owner;
     private readonly PlagueRingArt art;
@@ -104,6 +104,20 @@ internal class PlagueRing : CosmeticSprite
     internal PlagueRing(Player owner, float radius, PlagueRingArt art) : this(owner.mainBodyChunk.pos, radius, 1f, 0, art)
     {
         this.owner = owner;
+    }
+
+    internal float Radius => radius;
+    internal void SetRadius(float value)
+    {
+        if (Mathf.Abs(radius - value) < 0.001f) return;
+        radius = Mathf.Max(0f, value);
+        for (int i = 0; i < Segments; i++)
+        {
+            float angle = i * Mathf.PI * 2f / Segments;
+            Vector2 direction = new(Mathf.Cos(angle), Mathf.Sin(angle));
+            offsets[i * 2] = direction * Mathf.Max(0f, radius - 1.5f);
+            offsets[i * 2 + 1] = direction * radius;
+        }
     }
 
     protected PlagueRing(Vector2 origin, float radius, float opacity, int lifetime) : this(origin, radius, opacity, lifetime, null) { }
@@ -139,6 +153,7 @@ internal class PlagueRing : CosmeticSprite
         FAtlasElement image = art?.GetElement(lifetime > 0);
         if (image != null)
         {
+            if (leaser.sprites.Length > 0) leaser.sprites[0].scale = radius * 2f / image.sourceSize.x;
             leaser.sprites = new FSprite[] { new PlagueRingRender.Image(image, camera.game.rainWorld.Shaders["Background"]) { color = Color.white, alpha = opacity,
                 scale = radius * 2f / image.sourceSize.x } };
             AddToContainer(leaser, camera, null);

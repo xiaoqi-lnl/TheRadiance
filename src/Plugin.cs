@@ -22,6 +22,7 @@ public sealed class Plugin : BaseUnityPlugin
     internal static Func<Player, bool> PhysicalThrowOverride { get; set; }
     private const string CharacterId = "Radiance";
     private const double SimulationStep = 1d / 40d;
+    private const float ActiveSkillBaseDamage = 10_000_000f;
     private readonly ConditionalWeakTable<AbstractCreature, FaithState> states = new();
     private readonly Dictionary<FoodMeter, FLabel> labels = new();
     private DarknessSystem darkness;
@@ -83,13 +84,13 @@ public sealed class Plugin : BaseUnityPlugin
         swordCooldown = Config.Bind("FlyingSword", "CooldownSeconds", 0.4d,
             new ConfigDescription("Simulation seconds between swords while held.", new AcceptableValueRange<double>(0.1, 5)));
         swordDamage = Config.Bind("FlyingSword", "Damage", SwordAttackState.DefaultDamage,
-            new ConfigDescription("Stab damage per sword.", new AcceptableValueRange<float>(0.1f, 20f)));
+            new ConfigDescription("Deprecated and ignored. Active attack damage is fixed at 10,000,000 before existing environmental modifiers; this key is retained for config compatibility.", new AcceptableValueRange<float>(0.1f, 20f)));
         faceLaserKey = Config.Bind("FaceLaser", "Key", KeyCode.L,
             "Tap with a direction to fire the face laser. Its physical key is independent of the remapped throw action.");
         faceLaserCost = Config.Bind("FaceLaser", "FaithCost", DefaultFaceLaserFaithCost,
             new ConfigDescription("Faith spent when the beam fires, after its warning.", new AcceptableValueRange<double>(0, 100)));
         faceLaserDamage = Config.Bind("FaceLaser", "Damage", 10f,
-            new ConfigDescription("Native blunt damage per creature hit once per beam.", new AcceptableValueRange<float>(0.1f, 100f)));
+            new ConfigDescription("Deprecated and ignored. Active attack damage is fixed at 10,000,000 before existing environmental modifiers; this key is retained for config compatibility.", new AcceptableValueRange<float>(0.1f, 100f)));
         faceLaserTelegraph = Config.Bind("FaceLaser", "TelegraphSeconds", 0.2d,
             new ConfigDescription("Warning time before the beam fires.", new AcceptableValueRange<double>(0, 3)));
         faceLaserCooldown = Config.Bind("FaceLaser", "CooldownSeconds", 1d,
@@ -101,13 +102,13 @@ public sealed class Plugin : BaseUnityPlugin
         groundSkillsKey = Config.Bind("GroundSkills", "Key", KeyCode.I, "Up+I launches floor spikes; down+I launches sword rain.");
         orbHoldSeconds = Config.Bind("HomingOrb", "HoldSeconds", .35d, new ConfigDescription("Hold L without a direction this long to launch the first homing orb; continue holding to repeat on cooldown.", new AcceptableValueRange<double>(.05, 2)));
         orbCost = Config.Bind("HomingOrb", "FaithCost", 6d, new ConfigDescription("Spent when a targetable orb launches.", new AcceptableValueRange<double>(0,100)));
-        orbDamage = Config.Bind("HomingOrb", "Damage", 10f, new ConfigDescription("Native explosion damage.", new AcceptableValueRange<float>(0,100)));
+        orbDamage = Config.Bind("HomingOrb", "Damage", 10f, new ConfigDescription("Deprecated and ignored. Active attack damage is fixed at 10,000,000 before existing environmental modifiers; this key is retained for config compatibility.", new AcceptableValueRange<float>(0,100)));
         orbCooldown = Config.Bind("HomingOrb", "CooldownSeconds", 1.5d, new ConfigDescription("Active simulation cooldown after launch.", new AcceptableValueRange<double>(0,10)));
         orbRadius = Config.Bind("HomingOrb", "ExplosionRadius", 100f, new ConfigDescription("Explosion radius in room pixels.", new AcceptableValueRange<float>(10,400)));
         orbSpeed = Config.Bind("HomingOrb", "SpeedPerTick", 12f, new ConfigDescription("Projectile speed per 40Hz simulation tick.", new AcceptableValueRange<float>(1,40)));
         orbLifetime = Config.Bind("HomingOrb", "LifetimeSeconds", 4d, new ConfigDescription("Maximum active flight time.", new AcceptableValueRange<double>(.1,20)));
         spikesCost = Config.Bind("GroundSpikes", "FaithCost", 8d, new ConfigDescription("Spent when floor spikes appear.", new AcceptableValueRange<double>(0,100)));
-        spikesDamage = Config.Bind("GroundSpikes", "Damage", 10f, new ConfigDescription("Native stab damage per creature.", new AcceptableValueRange<float>(0,100)));
+        spikesDamage = Config.Bind("GroundSpikes", "Damage", 10f, new ConfigDescription("Deprecated and ignored. Active attack damage is fixed at 10,000,000 before existing environmental modifiers; this key is retained for config compatibility.", new AcceptableValueRange<float>(0,100)));
         spikesTelegraph = Config.Bind("GroundSpikes", "TelegraphSeconds", .3d, new ConfigDescription("Active-time warning before spikes rise.", new AcceptableValueRange<double>(0,3)));
         spikesCooldown = Config.Bind("GroundSpikes", "CooldownSeconds", 2d, new ConfigDescription("Active simulation cooldown after emergence.", new AcceptableValueRange<double>(0,10)));
         maxSpikeAnchors = Config.Bind("GroundSpikes", "MaxAnchors", 256, new ConfigDescription("Room-wide cap on spike anchors.", new AcceptableValueRange<int>(1,256)));
@@ -115,7 +116,7 @@ public sealed class Plugin : BaseUnityPlugin
         spikeHeight = Config.Bind("GroundSpikes", "Height", 100f, new ConfigDescription("Spike rise height, clipped by solid ceilings.", new AcceptableValueRange<float>(10,400)));
         spikeActiveTicks = Config.Bind("GroundSpikes", "ActiveTicks", 8, new ConfigDescription("Rise/damage lifetime in 40Hz ticks.", new AcceptableValueRange<int>(1,40)));
         rainCost = Config.Bind("SwordRain", "FaithCost", 10d, new ConfigDescription("Spent when sword rain begins.", new AcceptableValueRange<double>(0,100)));
-        rainDamage = Config.Bind("SwordRain", "Damage", 10f, new ConfigDescription("Native stab damage per creature.", new AcceptableValueRange<float>(0,100)));
+        rainDamage = Config.Bind("SwordRain", "Damage", 10f, new ConfigDescription("Deprecated and ignored. Active attack damage is fixed at 10,000,000 before existing environmental modifiers; this key is retained for config compatibility.", new AcceptableValueRange<float>(0,100)));
         rainTelegraph = Config.Bind("SwordRain", "TelegraphSeconds", .4d, new ConfigDescription("Active-time warning before rain starts.", new AcceptableValueRange<double>(0,3)));
         rainCooldown = Config.Bind("SwordRain", "CooldownSeconds", 3d, new ConfigDescription("Active simulation cooldown after rain begins.", new AcceptableValueRange<double>(0,10)));
         rainLanes = Config.Bind("SwordRain", "Lanes", 20, new ConfigDescription("Manual lane count used only when LaneSpacing is 0.", new AcceptableValueRange<int>(1,256)));
@@ -138,6 +139,8 @@ public sealed class Plugin : BaseUnityPlugin
             new ConfigDescription("Death-spore infection radius in pixels; infection passes through terrain within the same room and ripple layer.", new AcceptableValueRange<float>(20, 500)));
         plague = new PlagueSystem(IsRadiance, RecoverFaith, plagueDamage.Value, plagueFaith.Value,
             plagueDeathFaith.Value, plagueBurstRadius.Value, message => Logger.LogInfo(message));
+        plague.MeditationRadiusFor = player => DivineProgression.TryGetTier(player, out int tier)
+            ? SkillLearningRules.MeditationRadius(tier) : PlagueSystem.MeditationRadius;
         var auraImage = Config.Bind("PlagueVisuals", "AuraImage", PlagueRingArt.DefaultAuraImage,
             "Optional square transparent PNG, relative to mod assets. Empty or unavailable uses the thin range ring. Restart after changing artwork.");
         var deathImage = Config.Bind("PlagueVisuals", "DeathImage", PlagueRingArt.DefaultDeathImage,
@@ -175,7 +178,9 @@ public sealed class Plugin : BaseUnityPlugin
         var teleportCooldown = Config.Bind("Teleport", "CooldownSeconds", 1d,
             new ConfigDescription("Active simulation seconds between successful teleports.", new AcceptableValueRange<double>(0d, 20d)));
         teleport = new TeleportSystem(teleportRange.Value, teleportCost.Value, teleportCooldown.Value,
-            featherTail.ResetAfterTeleport);
+            featherTail.ResetAfterTeleport, null,
+            player => DivineProgression.TryGetTier(player, out int tier) ? teleportRange.Value * SkillLearningRules.TeleportMultiplier(tier) : teleportRange.Value,
+            player => SkillStateFor(player).SetFeedback(SkillLearning.RequiredFeedback(player, RadianceSkill.Teleport)));
         teleport.WeaknessProfile = WeaknessFor;
         DivineProgression.Attach();
         On.RainWorldGame.Update += TeleportGameUpdate;
@@ -428,7 +433,7 @@ public sealed class Plugin : BaseUnityPlugin
 
         bool laserEffectInRoom=faceLaserEffects.TryGetValue(self.abstractCreature,out FaceLaser roomLaser)
             && ReferenceEquals(roomLaser.room,room) && !roomLaser.slatedForDeletetion;
-        bool canContinueLaser=laserEffectInRoom && castEligible
+        bool canContinueLaser=laserEffectInRoom && castEligible && SkillLearning.IsLearned(self, RadianceSkill.FaceLaser)
             && (room.shelterDoor==null || (!room.shelterDoor.IsOpening && !room.shelterDoor.IsClosing));
         bool wasTelegraphing=laserState.IsTelegraphing;
         FaceLaserAction laserProgress=laserState.Advance(SimulationStep,attackActive,canContinueLaser,faith,
@@ -441,7 +446,7 @@ public sealed class Plugin : BaseUnityPlugin
             visualLaser.AdvanceVisual((float)SimulationStep,attackActive,FaceLaserHeadOrigin(self,laserDirection));
         if(laserProgress==FaceLaserAction.Fire && faceLaserEffects.TryGetValue(self.abstractCreature,out FaceLaser activeLaser))
         {
-            activeLaser.Fire(FaceLaserHeadOrigin(self,laserDirection),skills.LaserWeakness.Damage(faceLaserDamage.Value),faceLaserWidth.Value,plague);
+            activeLaser.Fire(FaceLaserHeadOrigin(self,laserDirection),skills.LaserWeakness.Damage(ActiveSkillBaseDamage),faceLaserWidth.Value,plague);
             if(faith.Remaining<=0)self.Die();
         }
         else if(((wasTelegraphing && !laserState.IsActive && laserState.Phase==FaceLaserPhase.Ready)
@@ -455,8 +460,10 @@ public sealed class Plugin : BaseUnityPlugin
             (shotTarget,damage,speed,offset)=>room.AddObject(new FlyingSword(self,shotTarget,damage,speed,offset,message=>Logger.LogInfo(message))));
         bool moving=self.input[0].x!=0 || self.input[0].y!=0 || self.input[0].jmp || self.input[0].analogueDir.sqrMagnitude>.01f
             || (self.mainBodyChunk.pos-self.mainBodyChunk.lastPos).sqrMagnitude>1f || (self.bodyChunks[1].pos-self.bodyChunks[1].lastPos).sqrMagnitude>1f;
-        bool meditate=active && !interrupted && !flight.IsFlying && !attacking && !input.BlockMeditation && !laserState.IsActive
-            && input.Intent!=SkillIntent.FaceLaser && FaceLaserInput.IsDown(meditationKey.Value) && self.Consious && !moving
+        bool hasTier = DivineProgression.TryGetTier(self, out int currentTier);
+        bool airborneMeditation = hasTier && SkillLearningRules.AllowsAirborneMeditation(currentTier) && !IsGrounded(self);
+        bool meditate=active && !interrupted && (!flight.IsFlying || airborneMeditation) && !attacking && !input.BlockMeditation && !laserState.IsActive
+            && input.Intent!=SkillIntent.FaceLaser && FaceLaserInput.IsDown(meditationKey.Value) && self.Consious && (!moving || airborneMeditation)
             && !self.inShortcut && !self.enteringShortCut.HasValue && self.grabbedBy.Count==0;
         bool depleted=faith.Tick(SimulationStep,active,meditate,meditationRecovery.Value);
         if(wasMeditating!=faith.IsMeditating)Logger.LogInfo($"Meditation {(faith.IsMeditating?"started":"stopped")}: faith={faith.Remaining:F2}.");
@@ -473,7 +480,7 @@ public sealed class Plugin : BaseUnityPlugin
         bool ready=darkness==null||darkness.PrepareSword(self,SimulationStep,eligible,out profile);
         if(!ready&&eligible)return false;
         bool fired=TryFireVolleyWithSound(self,room,target,attacking,canAttack,attack,faith,profile.Cost(swordCost.Value),
-            profile.Damage(swordDamage.Value),swordCooldown.Value,launch);
+            profile.Damage(ActiveSkillBaseDamage),swordCooldown.Value,launch);
         darkness?.SwordFinished(self);
         return fired;
     }
@@ -484,7 +491,7 @@ public sealed class Plugin : BaseUnityPlugin
         Room room = player.room;
         bool simulation = active && room != null && !SwordMath.IsSimulationPaused(
             room.game.pauseMenu != null, room.game.pauseUpdate, room.game.GamePaused);
-        bool eligible = simulation && darkness?.ControlsInterrupted(player)!=true && player.Consious && !player.Sleeping && !player.inShortcut
+        bool eligible = simulation && SkillLearning.IsLearned(player, RadianceSkill.Teleport) && darkness?.ControlsInterrupted(player)!=true && player.Consious && !player.Sleeping && !player.inShortcut
             && !player.enteringShortCut.HasValue && player.grabbedBy.Count == 0
             && player.controller == null && !player.input[0].mp;
         bool controlsActive = false, grabDown = false;
@@ -515,8 +522,21 @@ public sealed class Plugin : BaseUnityPlugin
     }
 
     private static bool SkillKeyDown(Player player,KeyCode key)=>PhysicalSkillKeyOverride?.Invoke(player,key) ?? FaceLaserInput.IsDown(key);
+    private static RadianceSkill SkillFor(SkillIntent intent) => intent switch
+    {
+        SkillIntent.FaceLaser => RadianceSkill.FaceLaser,
+        SkillIntent.Orb => RadianceSkill.Orb,
+        SkillIntent.GroundSpikes => RadianceSkill.GroundSpikes,
+        SkillIntent.SwordRain => RadianceSkill.SwordRain,
+        _ => RadianceSkill.Plague
+    };
+    private static bool SkillLearned(Player player, SkillIntent intent) =>
+        intent == SkillIntent.None || SkillLearning.IsLearned(player, SkillFor(intent));
+    private static string SkillRequirementFeedback(Player player, SkillIntent intent) =>
+        SkillLearning.RequiredFeedback(player, SkillFor(intent));
     private bool CanBeginSkillAtPress(SkillIntent intent,Player player,FaithState faith,SkillPlayerState skills,FaceLaserState laser,bool canAct)
     {
+        if (!SkillLearned(player, intent)) return false;
         if(!canAct||player?.room==null||faith.Remaining<=0)return false;
         double cost;double cooldown;
         switch(intent)
@@ -539,6 +559,8 @@ public sealed class Plugin : BaseUnityPlugin
     }
     private string SkillBlockFeedback(SkillIntent intent,Player player,FaithState faith,SkillPlayerState skills,FaceLaserState laser,bool canAct)
     {
+        string required = SkillRequirementFeedback(player, intent);
+        if (required != null) return required;
         if(!canAct||player?.room==null)return "SKILL: LOCKED";
         double cost=intent switch{SkillIntent.FaceLaser=>faceLaserCost.Value,SkillIntent.Orb=>orbCost.Value,SkillIntent.GroundSpikes=>spikesCost.Value,SkillIntent.SwordRain=>rainCost.Value,_=>0};
         cost=WeaknessFor(player).Cost(cost);
@@ -555,6 +577,7 @@ public sealed class Plugin : BaseUnityPlugin
     private void BeginSkill(Player player,FaithState faith,SkillPlayerState skills,SkillInputResult input)
     {
         SkillIntent intent=input.Intent;double cost,cooldown,warning;
+        if (!SkillLearned(player, intent)) { skills.SetFeedback(SkillRequirementFeedback(player, intent)); return; }
         switch(intent)
         {
             case SkillIntent.Orb:cost=orbCost.Value;cooldown=orbCooldown.Value;warning=0;break;
@@ -578,6 +601,7 @@ public sealed class Plugin : BaseUnityPlugin
     private void ResolveSkill(Player player,FaithState faith,SkillPlayerState skills)
     {
         SkillIntent intent=skills.Cast;if(intent==SkillIntent.None)return;
+        if (!SkillLearned(player, intent)) { skills.ClearCast(); skills.SetFeedback(SkillRequirementFeedback(player, intent)); return; }
         if(player.dead||player.room==null||player.room!=skills.CastRoom||!player.Consious||player.inShortcut||player.enteringShortCut.HasValue||player.grabbedBy.Count>0||faith.Remaining<=0)
         {skills.ClearCast();skills.Input.Cancel();return;}
         Creature orbTarget=intent==SkillIntent.Orb?NearestSkillTarget(player,player.mainBodyChunk.pos):null;
@@ -589,9 +613,9 @@ public sealed class Plugin : BaseUnityPlugin
         UpdatableAndDeletable effect;
         switch(intent)
         {
-            case SkillIntent.Orb:effect=new HomingOrb(player,orbTarget,skills.Weakness.Damage(orbDamage.Value),orbRadius.Value,orbSpeed.Value,orbLifetime.Value,plague,item=>skillObjects.Add(item),skillArtwork?.Orb());break;
-            case SkillIntent.GroundSpikes:effect=new GroundSpikesEffect(player,skills.Weakness.Damage(spikesDamage.Value),maxSpikeAnchors.Value,spikeSpacing.Value,spikeHeight.Value,spikeActiveTicks.Value,plague,skillArtwork?.Spike());if(!((GroundSpikesEffect)effect).HasAnyAnchor){skills.ClearCast();return;}break;
-            case SkillIntent.SwordRain:effect=new SwordRainEffect(player,skills.Weakness.Damage(rainDamage.Value),RainLaneCount(player.room),rainWidth.Value,rainTravel.Value,plague,skillArtwork?.RainSword(),rainSwordRotate180.Value);break;
+            case SkillIntent.Orb:effect=new HomingOrb(player,orbTarget,skills.Weakness.Damage(ActiveSkillBaseDamage),orbRadius.Value,orbSpeed.Value,orbLifetime.Value,plague,item=>skillObjects.Add(item),skillArtwork?.Orb());break;
+            case SkillIntent.GroundSpikes:effect=new GroundSpikesEffect(player,skills.Weakness.Damage(ActiveSkillBaseDamage),maxSpikeAnchors.Value,spikeSpacing.Value,spikeHeight.Value,spikeActiveTicks.Value,plague,skillArtwork?.Spike());if(!((GroundSpikesEffect)effect).HasAnyAnchor){skills.ClearCast();return;}break;
+            case SkillIntent.SwordRain:effect=new SwordRainEffect(player,skills.Weakness.Damage(ActiveSkillBaseDamage),RainLaneCount(player.room),rainWidth.Value,rainTravel.Value,plague,skillArtwork?.RainSword(),rainSwordRotate180.Value);break;
             default:skills.ClearCast();return;
         }
         if(!faith.TrySpend(cost)){skills.ClearCast();if(intent==SkillIntent.Orb)skills.Input.StopOrbStream();skills.SetFeedback("SKILL: LOW FAITH");return;}
@@ -612,6 +636,7 @@ public sealed class Plugin : BaseUnityPlugin
         SwordAttackState attack, FaithState faith, double cost, float damage, double cooldown,
         System.Action<PhysicalObject, float, float, float> launch)
     {
+        if (!SkillLearning.IsLearned(player, RadianceSkill.FlyingSword)) return false;
         bool fired = FlyingSword.TryFireVolley(player, target, held, canAct, attack, faith, cost, damage, cooldown, launch);
         if (!fired) return false;
         if (!SkillAudio.Play(SkillSoundEvent.SwordVolley, room, player.mainBodyChunk.pos))

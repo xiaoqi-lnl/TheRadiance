@@ -9,6 +9,46 @@ internal static class ProgressionBoundaryCases
     private static readonly Type Hooks = typeof(Plugin).Assembly.GetType("TheRadiance.DivineProgression", true);
 
     internal static readonly (string Name, Action Test)[] Cases = {
+        ("Skill learning marker migrates, survives death serialization, and never learns from temporary karma", () => {
+            var f = Story(6, false); // effective tier 7
+            On.StoryGameSession.orig_ctor ctorOrig = (session, slugcat, game) => session.saveState = f.Save;
+            var loaded = Program.Bare<StoryGameSession>();
+            CallHook("StorySessionCtor", ctorOrig, loaded, new SlugcatStats.Name("Radiance", false), f.Game);
+            Type learning = typeof(Plugin).Assembly.GetType("TheRadiance.SkillLearning", true)!;
+            MethodInfo stageMethod = learning.GetMethod("Stage", PrivateStatic)!;
+            Equal(7, (int)stageMethod.Invoke(null, new object[] { f.Data })!); // Old unmarked tier-7 file migrates once.
+            f.Data.unrecognizedSaveStrings.Add("OTHERMOD<dpB>keep-me");
+            On.SaveState.orig_SessionEnded death = (save, game, survived, malnourished) => { };
+            CallHook("SessionEnded", death, f.Save, f.Game, false, false); // Stable terminal tier drops; learned 7 remains.
+            On.DeathPersistentSaveData.orig_SaveToString saveOrig = (data, died, quit) =>
+                "KARMA<dpB>" + data.karma + "<dpA>" + string.Join("<dpA>", data.unrecognizedSaveStrings);
+            string serialized = (string)CallHook("DeathPersistentDataToString", saveOrig, f.Data, true, false)!;
+            if (!serialized.Contains("THERADIANCE_SKILL_LEARNING_V1<dpB>7")) throw new Exception("serialized death save omitted learned stage 7");
+            if (!serialized.Contains("OTHERMOD<dpB>keep-me")) throw new Exception("unknown MOD extension was not preserved");
+            var roundTrip = new DeathPersistentSaveData(SlugcatStats.Name.White);
+            roundTrip.FromString(serialized);
+            Equal(7, (int)stageMethod.Invoke(null, new object[] { roundTrip })!);
+            if (!roundTrip.unrecognizedSaveStrings.Contains("OTHERMOD<dpB>keep-me")) throw new Exception("native parse dropped the other MOD extension");
+            Equal(6, f.Data.karma); // Serialization does not leave its death-adjusted field in memory.
+
+            var low = Story(2, false); // effective tier 3; constructor migration stays at stage zero.
+            var lowSession = Program.Bare<StoryGameSession>();
+            CallHook("StorySessionCtor", ctorOrig, lowSession, new SlugcatStats.Name("Radiance", false), low.Game);
+            string lowDeath = (string)CallHook("DeathPersistentDataToString", saveOrig, low.Data, true, false)!;
+            Equal(0, (int)stageMethod.Invoke(null, new object[] { low.Data })!); // Temporary serialization karma would have crossed tier 4.
+            if (lowDeath.Contains("THERADIANCE_SKILL_LEARNING_V1<dpB>4")) throw new Exception("temporary death serialization karma falsely unlocked tier 4");
+            var fresh = Story(0, false);
+            var freshSession = Program.Bare<StoryGameSession>();
+            CallHook("StorySessionCtor", ctorOrig, freshSession, new SlugcatStats.Name("Radiance", false), fresh.Game);
+            Equal(0, (int)stageMethod.Invoke(null, new object[] { fresh.Data })!); // no cross-save learning
+
+            var other = new DeathPersistentSaveData(SlugcatStats.Name.White);
+            other.unrecognizedSaveStrings.Add("OTHERMOD<dpB>same");
+            int otherCalls = 0;
+            On.DeathPersistentSaveData.orig_SaveToString otherOrig = (data, died, quit) => { otherCalls++; return string.Join("<dpA>", data.unrecognizedSaveStrings); };
+            Equal("OTHERMOD<dpB>same", (string)CallHook("DeathPersistentDataToString", otherOrig, other, false, false)!);
+            Equal(1, otherCalls);
+        }),
         ("Radiance SessionEnded hook awards one marked hibernation through native orig", () => {
             var f = Story(4, false);
             RecordShelterClose(f.Game);

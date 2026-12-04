@@ -10,6 +10,7 @@ internal sealed class PlagueSystem
 {
     internal const float MeditationRadius = 85f;
     internal Func<Player,float> OwnerDamageMultiplier;
+    internal Func<Player,float> MeditationRadiusFor;
     private sealed class Host
     {
         internal AbstractCreature Creature, Owner;
@@ -269,13 +270,15 @@ internal sealed class PlagueSystem
         if (!meditating || clock.Remaining > 0) return;
         clock.Remaining = 20;
         Room room = player.room;
+        float radius = MeditationRadiusFor?.Invoke(player) ?? MeditationRadius;
         Vector2 center = player.mainBodyChunk.pos;
         foreach (AbstractCreature abs in new List<AbstractCreature>(room.abstractRoom.creatures))
         {
             Creature creature = abs.realizedCreature;
-            if (!InInfectionRange(creature, room, player.abstractCreature, center, MeditationRadius)) continue;
+            if (!InInfectionRange(creature, room, player.abstractCreature, center, radius)) continue;
             Infect(creature, player.abstractCreature);
             // Infection travels through terrain; physical repulsion still requires a clear path.
+            if ((creature.mainBodyChunk.pos - center).sqrMagnitude > MeditationRadius * MeditationRadius) continue;
             if (!FlyingSword.ClearPath(room, center, creature.mainBodyChunk.pos)) continue;
             foreach (BodyChunk body in creature.bodyChunks)
             {
@@ -302,10 +305,19 @@ internal sealed class PlagueSystem
             rangeRings.Remove(ring);
             ring = null;
         }
+        if (ring != null && meditating)
+            ring.SetRadius(MeditationRadiusFor?.Invoke(player) ?? MeditationRadius);
         if (!meditating || player.dead || player.room == null || ring != null) return;
-        ring = new PlagueRing(player, MeditationRadius, ringArt);
+        float radius = MeditationRadiusFor?.Invoke(player) ?? MeditationRadius;
+        ring = new PlagueRing(player, radius, ringArt);
         TrackRing(ring, player.room);
         auraRings.Add(player, ring);
+    }
+
+    internal void UpdateMeditationRadius(Player player)
+    {
+        if (player == null || !auraRings.TryGetValue(player, out PlagueRing ring)) return;
+        ring.SetRadius(MeditationRadiusFor?.Invoke(player) ?? MeditationRadius);
     }
 
     private void TrackRing(PlagueRing ring, Room room)

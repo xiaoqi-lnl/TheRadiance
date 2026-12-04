@@ -5,6 +5,7 @@ using System.Reflection;
 using System.Runtime.Serialization;
 using System.Security;
 using BepInEx.Configuration;
+using BepInEx.Logging;
 using HUD;
 using UnityEngine;
 
@@ -31,6 +32,45 @@ internal static class FaceLaserPluginTests
             f.Update(false,1);Near(9.5,f.Faith);Check(f.LaserPhase=="Flash","captured dark laser did not fire once");
         }
         finally{reader.SetValue(null,old);}
+    }
+
+    internal static void SkillLearningAirMeditationUsesCurrentTier()
+    {
+        var inputBoundary=Plugin.Assembly.GetType("TheRadiance.FaceLaserInput",true);
+        var reader=inputBoundary.GetField("Reader",All);object oldReader=reader.GetValue(null);
+        var conflict=inputBoundary.GetField("ThrowConflictReader",All);object oldConflict=conflict.GetValue(null);
+        var physical=Plugin.GetProperty("PhysicalThrowOverride",All);object oldPhysical=physical.GetValue(null);
+        bool throwHeld=false,laserHeld=false,meditationHeld=true;
+        reader.SetValue(null,new Func<KeyCode,bool>(key=>(key==KeyCode.F&&meditationHeld)||(key==KeyCode.L&&laserHeld)));
+        conflict.SetValue(null,new Func<Player,KeyCode,bool>((_,__)=>false));
+        physical.SetValue(null,new Func<Player,bool>(_=>throwHeld));
+        try
+        {
+            var f=new Fixture(30);
+            Set(f.PluginInstance,"Logger",new ManualLogSource("FaceLaserPluginTests"));
+            var data=f.Player.room.game.GetStorySession.saveState.deathPersistentSaveData;
+            var recovery=(ConfigEntry<double>)Plugin.GetField("meditationRecovery",All).GetValue(f.PluginInstance);recovery.Value=1d;
+            data.unrecognizedSaveStrings.Clear();data.unrecognizedSaveStrings.Add("THERADIANCE_SKILL_LEARNING_V1<dpB>7");
+            data.karma=6;f.Update(false,1);
+            Check(f.Meditating,"tier 7 did not permit actual moving airborne meditation in PlayerUpdate");
+            data.karma=5;f.Update(false,1);
+            Check(!f.Meditating,"tier 6 retained airborne moving meditation after current tier dropped");
+            data.karma=6;f.Update(false,1);
+            Check(f.Meditating,"tier 7 failed to restore airborne moving meditation");
+            throwHeld=true;f.Update(true,1);
+            Check(!f.Meditating,"actual Throw did not interrupt airborne meditation");
+
+            meditationHeld=false;throwHeld=false;laserHeld=true;data.karma=2;
+            data.unrecognizedSaveStrings.Clear();data.unrecognizedSaveStrings.Add("THERADIANCE_SKILL_LEARNING_V1<dpB>0");
+            double faithBeforeLockedL=f.Faith;
+            f.Update(false,1);
+            Check(f.LaserPhase=="Ready","locked L press started a laser warning");Near(faithBeforeLockedL,f.Faith);
+            data.karma=3;data.unrecognizedSaveStrings.Clear();data.unrecognizedSaveStrings.Add("THERADIANCE_SKILL_LEARNING_V1<dpB>4");f.Update(false,1);
+            Check(f.LaserPhase=="Ready","holding L across tier 4 automatically started the newly learned laser");Near(faithBeforeLockedL,f.Faith);
+            laserHeld=false;f.Update(false,1);laserHeld=true;f.Update(false,1);
+            Check(f.LaserPhase=="Telegraph","fresh L press after tier 4 did not start the production laser warning");Near(faithBeforeLockedL,f.Faith);
+        }
+        finally { reader.SetValue(null,oldReader); conflict.SetValue(null,oldConflict); physical.SetValue(null,oldPhysical); }
     }
 
     internal static void DarknessInterruptionCancelsCastWithoutDroppingFlight()
@@ -612,6 +652,12 @@ internal static class FaceLaserPluginTests
             Set(room, "updateList", new List<UpdatableAndDeletable>()); Set(room, "drawableObjects", new List<IDrawable>());
             SetPhysicalObjects(room);
             var game = Program.Bare<RainWorldGame>(); game.session = Program.Bare<StoryGameSession>();
+            var radianceName = new SlugcatStats.Name("Radiance", false);
+            var radianceSave = Program.Bare<SaveState>(); radianceSave.saveStateNumber = radianceName;
+            var persistent = new DeathPersistentSaveData(radianceName) { karma = 9, karmaCap = 9 };
+            persistent.unrecognizedSaveStrings.Add("THERADIANCE_SKILL_LEARNING_V1<dpB>10");
+            radianceSave.deathPersistentSaveData = persistent;
+            Set(game.session, "saveStateNumber", radianceName); Set(game.session, "saveState", radianceSave);
             Set(game.session,"Players",new List<AbstractCreature>{abstractCreature});
             Set(game, "cameras", new RoomCamera[0]); game.rainWorld = Program.Bare<RainWorld>();
             Set(game,"paused",false);

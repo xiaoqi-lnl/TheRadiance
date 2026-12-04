@@ -109,10 +109,13 @@ internal static class DivineProgression
         radianceOwned.GetValue(data, _ => new RadianceOwnership());
         data.karma = DivineProgressionRules.MigrateKarma(data.karma, data.karmaCap);
         data.karmaCap = DivineProgressionRules.MaximumKarma;
-        if (!deathContexts.TryGetValue(data, out DeathContext context)) return;
-        data.karma = context.TerminalKarma;
-        deathContexts.Remove(data);
-        pendingHibernation.Remove(self.saveState);
+        if (deathContexts.TryGetValue(data, out DeathContext context))
+        {
+            data.karma = context.TerminalKarma;
+            deathContexts.Remove(data);
+            pendingHibernation.Remove(self.saveState);
+        }
+        SkillLearning.MigrateOrObserve(data, DivineProgressionRules.TierFromKarma(data.karma));
     }
 
     private static void SessionEnded(On.SaveState.orig_SessionEnded orig, SaveState self,
@@ -139,6 +142,8 @@ internal static class DivineProgression
             data.reinforcedKarma, survived, shelterClosed, newMalnourished,
             () => { if (!survived) data.reinforcedKarma = false; orig(self, game, survived, newMalnourished); });
         if (newMalnourished) data.karma = current;
+        int stableKarma = deathContexts.TryGetValue(data, out DeathContext settledDeath) ? settledDeath.TerminalKarma : data.karma;
+        SkillLearning.MigrateOrObserve(data, DivineProgressionRules.TierFromKarma(stableKarma));
     }
 
     private static void ApplyCustomEndGame(On.SaveState.orig_ApplyCustomEndGame orig, SaveState self,
@@ -188,6 +193,8 @@ internal static class DivineProgression
         radianceOwned.GetValue(data, _ => new RadianceOwnership());
         data.karma = DivineProgressionRules.MigrateKarma(data.karma, data.karmaCap);
         data.karmaCap = DivineProgressionRules.MaximumKarma;
+        int stableKarma = ReferenceEquals(self, storyRestoreSave) ? storyRestoreKarma : data.karma;
+        SkillLearning.MigrateOrObserve(data, DivineProgressionRules.TierFromKarma(stableKarma));
         if (!ReferenceEquals(self, storyRestoreSave)) return orig(self);
         return DivineProgressionSettlement.SerializePreservedStoryRank(
             ref data.karma, ref data.karmaCap, storyRestoreKarma, () => orig(self));
@@ -196,6 +203,14 @@ internal static class DivineProgression
     private static string DeathPersistentDataToString(On.DeathPersistentSaveData.orig_SaveToString orig,
         DeathPersistentSaveData self, bool saveAsIfPlayerDied, bool saveAsIfPlayerQuit)
     {
+        if (radianceOwned.TryGetValue(self, out _))
+        {
+            int stableKarma = deathContexts.TryGetValue(self, out DeathContext stableDeath) ? stableDeath.TerminalKarma
+                : storyRestoreSave != null && ReferenceEquals(self, storyRestoreSave.deathPersistentSaveData) ? storyRestoreKarma
+                : saveAsIfPlayerDied ? Math.Max(0, DivineProgressionRules.ClampKarma(self.karma) - 1)
+                : DivineProgressionRules.ClampKarma(self.karma);
+            SkillLearning.MigrateOrObserve(self, DivineProgressionRules.TierFromKarma(stableKarma));
+        }
         if (deathContexts.TryGetValue(self, out DeathContext context))
             return SerializeRadianceOutcome(orig, self, context.TerminalKarma, saveAsIfPlayerDied, saveAsIfPlayerQuit);
         if (storyRestoreSave != null && ReferenceEquals(self, storyRestoreSave.deathPersistentSaveData))

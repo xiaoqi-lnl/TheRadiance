@@ -2,6 +2,7 @@
   <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable></PropertyGroup>
   <ItemGroup>
     <Compile Include="..\src\DivineProgressionRules.cs" Link="DivineProgressionRules.cs" Condition="Exists('..\src\DivineProgressionRules.cs')" />
+    <Compile Include="..\src\SkillLearningRules.cs" Link="SkillLearningRules.cs" Condition="Exists('..\src\SkillLearningRules.cs')" />
     <Compile Include="..\src\FaithState.cs" Link="FaithState.cs" Condition="Exists('..\src\FaithState.cs')" />
     <Compile Include="..\src\JumpTuning.cs" Link="JumpTuning.cs" />
     <Compile Include="..\src\SwordAttackState.cs" Link="SwordAttackState.cs" />

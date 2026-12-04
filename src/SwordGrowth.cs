@@ -28,7 +28,7 @@ internal static class SwordGrowth
         double progress = (tier - 1) / (double)DivineProgressionRules.MaximumKarma;
         int count = tier >= 10 ? 3 : tier >= 5 ? 2 : 1;
         return new SwordGrowthProfile(count,
-            baseDamage * (float)(1d + progress),
+            baseDamage,
             baseSpeed + 10f * (float)progress,
             baseCooldown * (1d - 0.5d * progress),
             count == 1 ? 0f : 0.12f);

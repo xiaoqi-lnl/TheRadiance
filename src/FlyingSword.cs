@@ -61,6 +61,7 @@ internal sealed class FlyingSword : CosmeticSprite, SharedPhysics.IProjectileTra
         SwordAttackState attack, FaithState faith, double cost, float baseDamage, double baseCooldown,
         Action<Creature, float, float, float> launch)
     {
+        if (!SkillLearning.IsLearned(owner, RadianceSkill.FlyingSword)) return false;
         int tier = DivineProgression.TryGetTier(owner, out int savedTier) ? savedTier : 1;
         SwordGrowthProfile growth = SwordGrowth.ForTier(tier, baseDamage, BaseSpeed, baseCooldown);
         if (!attack.TryFire(held, canAct, target != null, faith, cost, growth.CooldownSeconds)) return false;
@@ -75,6 +76,7 @@ internal sealed class FlyingSword : CosmeticSprite, SharedPhysics.IProjectileTra
         SwordAttackState attack, FaithState faith, double cost, float baseDamage, double baseCooldown,
         Action<PhysicalObject, float, float, float> launch)
     {
+        if (!SkillLearning.IsLearned(owner, RadianceSkill.FlyingSword)) return false;
         int tier = DivineProgression.TryGetTier(owner, out int savedTier) ? savedTier : 1;
         SwordGrowthProfile growth = SwordGrowth.ForTier(tier, baseDamage, BaseSpeed, baseCooldown);
         if (!attack.TryFire(held, canAct, target != null, faith, cost, growth.CooldownSeconds)) return false;

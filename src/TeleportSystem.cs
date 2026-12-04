@@ -24,6 +24,8 @@ internal sealed class TeleportSystem
     }
     private readonly Dictionary<Player, Session> sessions = new();
     private readonly float range;
+    private readonly Func<Player, float> rangeFor;
+    private readonly Action<Player> onLockedAttempt;
     private readonly double cost, cooldown;
     private readonly Action<PlayerGraphics> resetFeathers;
     private readonly Action<Player> recordTeleportAppearance;
@@ -36,8 +38,15 @@ internal sealed class TeleportSystem
 
     internal TeleportSystem(float range, double cost, double cooldown, Action<PlayerGraphics> resetFeathers,
         Action<Player> recordTeleportAppearance)
+        : this(range, cost, cooldown, resetFeathers, recordTeleportAppearance, null, null)
     {
-        this.range=range; this.cost=cost; this.cooldown=cooldown; this.resetFeathers=resetFeathers;
+    }
+
+    internal TeleportSystem(float range, double cost, double cooldown, Action<PlayerGraphics> resetFeathers,
+        Action<Player> recordTeleportAppearance, Func<Player, float> rangeFor, Action<Player> onLockedAttempt)
+    {
+        this.range=range; this.rangeFor=rangeFor ?? (_ => range); this.onLockedAttempt=onLockedAttempt;
+        this.cost=cost; this.cooldown=cooldown; this.resetFeathers=resetFeathers;
         this.recordTeleportAppearance=recordTeleportAppearance;
     }
 
@@ -46,18 +55,26 @@ internal sealed class TeleportSystem
     {
         if (!sessions.TryGetValue(player, out Session session)) sessions.Add(player, session = new Session());
         Room room = player.room;
+        float effectiveRange = rangeFor(player);
         if (room != null) session.Game = room.game;
         session.State.Advance(1d / 40d, active);
+        if (!SkillLearning.IsLearned(player, RadianceSkill.Teleport))
+        {
+            session.State.Step(false, controlsActive, grabDown, direction.sqrMagnitude > 0.01f, session.Room == null || session.Room == room);
+            if (session.State.PressedThisStep && direction.sqrMagnitude > 0.01f) onLockedAttempt?.Invoke(player);
+            Hide(session);
+            return false;
+        }
         if(session.Preparing)
         {
-            if(!eligible || !controlsActive || room!=session.Room || !ValidDestination(room,player,session.Destination,range))
+            if(!eligible || !controlsActive || room!=session.Room || !ValidDestination(room,player,session.Destination,effectiveRange))
             {session.State.Cancel();Hide(session);return false;}
             // Keep observing the real edge while this cast prepares; a held new press can aim the next cast.
             session.State.Step(true,controlsActive,grabDown,direction.sqrMagnitude>0.01f,true);
             if(!active)return false;
             session.PrepareRemaining-=1d/40d;
             if(session.PrepareRemaining>1e-9)return false;
-            bool completed=TryCast(player,faith,session.State,session.Destination,range,session.Weakness.Cost(cost),cooldown,resetFeathers);
+            bool completed=TryCast(player,faith,session.State,session.Destination,effectiveRange,session.Weakness.Cost(cost),cooldown,resetFeathers);
             if(completed){SkillAudio.Play(SkillSoundEvent.PlayerAppear,room,player.mainBodyChunk.pos);recordTeleportAppearance?.Invoke(player);}
             Hide(session);return completed;
         }
@@ -67,7 +84,7 @@ internal sealed class TeleportSystem
         if (input == TeleportInput.Preview)
         {
             direction.Normalize();
-            Vector2? found = Resolve(room, player, direction, range);
+            Vector2? found = Resolve(room, player, direction, effectiveRange);
             if (session.Preview == null || session.Preview.slatedForDeletetion || session.Room != room)
             {
                 Hide(session);
@@ -78,7 +95,7 @@ internal sealed class TeleportSystem
                 });
                 room.AddObject(session.Preview);
             }
-            session.Shown = found ?? player.mainBodyChunk.pos + direction * range;
+            session.Shown = found ?? player.mainBodyChunk.pos + direction * effectiveRange;
             var weakness=session.HasWeakness?session.Weakness:(WeaknessProfile?.Invoke(player)??DarknessProfile.Normal);
             session.ShownValid = found.HasValue && session.State.Ready && faith.Remaining > 0 && faith.Remaining >= weakness.Cost(cost);
             if(session.ShownValid&&!session.HasWeakness){session.Weakness=weakness;session.HasWeakness=true;}
@@ -96,7 +113,7 @@ internal sealed class TeleportSystem
             session.Preparing=true;session.PrepareRemaining=session.Weakness.AddedWindup;session.Destination=session.Drawn;
             session.Preview?.Destroy();session.Preview=null;return false;
         }
-        bool cast=requested&&TryCast(player,faith,session.State,session.Drawn,range,session.Weakness.Cost(cost),cooldown,resetFeathers);
+        bool cast=requested&&TryCast(player,faith,session.State,session.Drawn,effectiveRange,session.Weakness.Cost(cost),cooldown,resetFeathers);
         if (cast)
         {
             SkillAudio.Play(SkillSoundEvent.PlayerAppear, room, player.mainBodyChunk.pos);

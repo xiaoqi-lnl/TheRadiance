@@ -216,6 +216,11 @@ var cases = new (string, Action)[] {
  .Concat(SwordGrowthCases.Cases)
  .Concat(PlagueSeverityCases.Cases)
  .Concat(TeleportStateCases.Cases).ToArray();
+if (args.Length > 0)
+{
+    cases = cases.Where(test => test.Item1.IndexOf(args[0], StringComparison.OrdinalIgnoreCase) >= 0).ToArray();
+    if (cases.Length == 0) throw new ArgumentException("No pure test matched: " + args[0]);
+}
 int failed = 0;
 foreach (var (name, test) in cases) { try { test(); Console.WriteLine("PASS " + name); } catch (Exception e) { failed++; Console.WriteLine("FAIL " + name + ": " + e.Message); } }
 Console.WriteLine($"{cases.Length-failed}/{cases.Length} passed");
