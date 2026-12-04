@@ -289,11 +289,21 @@ internal sealed class PlagueSystem
         }
     }
 
-    private static bool InInfectionRange(Creature creature, Room room, AbstractCreature source, Vector2 center, float radius) =>
-        creature != null && PlagueRules.CanInfect(creature is Player, creature.dead) &&
-        creature.room == room && !creature.slatedForDeletetion && creature.bodyChunks != null &&
-        creature.bodyChunks.Length > 0 && SameLayer(source, creature.abstractCreature) &&
-        (creature.mainBodyChunk.pos - center).sqrMagnitude <= radius * radius;
+    private static bool InInfectionRange(Creature creature, Room room, AbstractCreature source, Vector2 center, float radius)
+    {
+        if (creature == null || !PlagueRules.CanInfect(creature is Player, creature.dead) ||
+            creature.room != room || creature.slatedForDeletetion || creature.bodyChunks == null ||
+            creature.bodyChunks.Length == 0 || !SameLayer(source, creature.abstractCreature)) return false;
+        float radiusSquared = radius * radius;
+        foreach (BodyChunk chunk in creature.bodyChunks)
+            if ((chunk.pos - center).sqrMagnitude <= radiusSquared) return true;
+        // The Leviathan's visible tail extends far beyond its last physical body chunk.
+        // Only its native tail is included, not fins or arbitrary cosmetic attachments.
+        if (creature is BigEel && creature.graphicsModule is BigEelGraphics graphics && graphics.tail != null)
+            foreach (TailSegment segment in graphics.tail)
+                if ((segment.pos - center).sqrMagnitude <= radiusSquared) return true;
+        return false;
+    }
 
     private void UpdateAuraRing(Player player, bool meditating)
     {

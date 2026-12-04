@@ -20,6 +20,9 @@ internal static partial class Program
     {
         InitAtlas();
         var cases = new (string, Action)[] {
+            ("Leviathan tail infection reaches last physical body chunk without head-range repulsion", MeditationEelBodyRangeNative),
+            ("Leviathan tail infection reaches real graphical tail and preserves range guards", MeditationEelVisualTailNative),
+            ("Leviathan tail infection shares corrected geometry with death spores", EelTailDeathSpreadNative),
             ("Infection particles are denser and larger for Heavy without color changes", InfectionParticleDensityNative),
             ("Infection particles actual production sprite preview", InfectionParticlePreviewNative),
             ("Darkness tier3 default eight second period and half second interruption freeze on pause", DarknessEightSecondGaspNative),
