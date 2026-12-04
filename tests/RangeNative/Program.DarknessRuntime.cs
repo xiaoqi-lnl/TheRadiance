@@ -5,14 +5,14 @@ using BepInEx.Configuration;
 using UnityEngine;
 internal static partial class Program
 {
-    private static object DarkSystem(Fixture f,out ConfigFile config,double value=.95)
+    private static object DarkSystem(Fixture f,out ConfigFile config,double value=.95,int warmup=12)
     {
         string dir=Path.GetFullPath(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"..","..","..","..","..","artifacts","darkness"));
         Directory.CreateDirectory(dir);config=new ConfigFile(Path.Combine(dir,Guid.NewGuid()+".cfg"),false);config.SaveOnConfigSet=false;
         object system=Activator.CreateInstance(Plugin.GetType("TheRadiance.DarknessSystem",true),Hidden,null,new object[]{config,(Func<Player,bool>)(p=>p==f.Owner)},null);
         config.Bind("DarknessWeakness","TestDarkness",-1d).Value=value;
         object flying=Activator.CreateInstance(Plugin.GetType("TheRadiance.FlightState",true),true);
-        for(int i=0;i<12;i++)system.GetType().GetMethod("Tick",Hidden).Invoke(system,new[]{(object)f.Owner,.025d,true,false,flying});
+        for(int i=0;i<warmup;i++)system.GetType().GetMethod("Tick",Hidden).Invoke(system,new[]{(object)f.Owner,.025d,true,false,flying});
         return system;
     }
     private static void DarknessSwordNative()

@@ -34,7 +34,7 @@ internal static partial class Program
             Near(darkness<.5?1:darkness<.8?.85:.65,(double)movement.Invoke(system,new object[]{f.Owner}));
             var gate=type.GetMethod("ControlsInterrupted",Hidden);True(gate!=null,"no independent non-stun control gate");
             object fly=Activator.CreateInstance(Plugin.GetType("TheRadiance.FlightState",true),true);bool interrupted=false;
-            for(int i=0;i<190;i++){type.GetMethod("Tick",Hidden).Invoke(system,new[]{(object)f.Owner,.025d,true,false,fly});interrupted|=(bool)gate.Invoke(system,new object[]{f.Owner});}
+            for(int i=0;i<330;i++){type.GetMethod("Tick",Hidden).Invoke(system,new[]{(object)f.Owner,.025d,true,false,fly});interrupted|=(bool)gate.Invoke(system,new object[]{f.Owner});}
             True(interrupted==(darkness>.8),"wrong tier interrupted controls");Near(0,f.Owner.stun);
         }
     }
@@ -103,7 +103,7 @@ internal static partial class Program
         }
         var hook=typeof(TheRadiance.Plugin).GetMethod("BodyChunkUpdate",Hidden);int calls=0;
         hook.Invoke(plugin,new object[]{(On.BodyChunk.orig_Update)(_=>{calls++;Near(3.9,f.Owner.mainBodyChunk.vel.x);Near(.624,f.Owner.mainBodyChunk.vel.y);}),f.Owner.mainBodyChunk});Equal(1,calls);
-        cfg.Bind("DarknessWeakness","TremorInterval",4.5d).Value=.5;
+        cfg.Bind("DarknessWeakness","Tier3InterruptInterval",8d).Value=.5;
         for(int i=0;i<25&&!(bool)type.GetMethod("ControlsInterrupted",Hidden).Invoke(system,new object[]{f.Owner});i++)
             type.GetMethod("Tick",Hidden).Invoke(system,new[]{(object)f.Owner,.025d,true,false,flight});
         True((bool)type.GetMethod("ControlsInterrupted",Hidden).Invoke(system,new object[]{f.Owner}));f.Owner.mainBodyChunk.vel=Vector2.zero;
@@ -112,13 +112,14 @@ internal static partial class Program
     }
     private static void DarknessJumpAndThrowLatchNative()
     {
-        var f=new Fixture();var system=DarkSystem(f,out var cfg);var type=system.GetType();cfg.Bind("DarknessWeakness","TremorInterval",4.5d).Value=.5;
+        var f=new Fixture();var system=DarkSystem(f,out var cfg);var type=system.GetType();cfg.Bind("DarknessWeakness","Tier3InterruptInterval",8d).Value=.5;
         var fly=Activator.CreateInstance(Plugin.GetType("TheRadiance.FlightState",true),true);
         while(!(bool)type.GetMethod("ControlsInterrupted",Hidden).Invoke(system,new object[]{f.Owner}))type.GetMethod("Tick",Hidden).Invoke(system,new[]{(object)f.Owner,.025d,true,false,fly});
+        cfg.Bind("DarknessWeakness","Tier3InterruptInterval",8d).Value=30;
         var filter=type.GetMethod("FilterInput",Hidden);True(filter!=null,"native input release latch missing");
         var pack=new Player.InputPackage();pack.jmp=pack.thrw=true;Set(f.Owner,"input",new[]{pack,pack});f.Owner.wantToJump=5;
         type.GetMethod("ObserveThrow",Hidden).Invoke(system,new object[]{f.Owner,true,false});filter.Invoke(system,new object[]{f.Owner,true,false});False(f.Owner.input[0].jmp);Equal(0,f.Owner.wantToJump);
-        for(int i=0;i<8;i++)type.GetMethod("Tick",Hidden).Invoke(system,new[]{(object)f.Owner,.025d,true,false,fly});False((bool)type.GetMethod("ControlsInterrupted",Hidden).Invoke(system,new object[]{f.Owner}));
+        for(int i=0;i<22;i++)type.GetMethod("Tick",Hidden).Invoke(system,new[]{(object)f.Owner,.025d,true,false,fly});False((bool)type.GetMethod("ControlsInterrupted",Hidden).Invoke(system,new object[]{f.Owner}));
         Set(f.Owner,"input",new[]{pack,pack});f.Owner.wantToJump=5;filter.Invoke(system,new object[]{f.Owner,true,false});False(f.Owner.input[0].jmp);False(f.Owner.input[0].thrw);Equal(0,f.Owner.wantToJump);
         pack.jmp=pack.thrw=false;Set(f.Owner,"input",new[]{pack,pack});type.GetMethod("ObserveThrow",Hidden).Invoke(system,new object[]{f.Owner,false,true});filter.Invoke(system,new object[]{f.Owner,false,true});
         pack.jmp=pack.thrw=true;Set(f.Owner,"input",new[]{pack,pack});filter.Invoke(system,new object[]{f.Owner,true,false});True(f.Owner.input[0].jmp);True(f.Owner.input[0].thrw);

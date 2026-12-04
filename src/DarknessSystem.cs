@@ -15,14 +15,14 @@ internal sealed class DarknessSystem
         internal readonly DarknessPreparation Sword=new();
         internal readonly DarknessTremor Tremor=new();
         internal readonly DarknessInputLatch Controls=new();
-        internal double Sample;
+        internal double Sample,GaspCycle;
         internal int Ticks;
         internal Room SwordRoom;
     }
     private readonly ConditionalWeakTable<AbstractCreature,State> states=new();
     private readonly Func<Player,bool> isRadiance;
     private readonly ConfigEntry<bool> enabled,showStatus;
-    private readonly ConfigEntry<double> diagnostic,hysteresis,dwell,rest,overtimeRate,tremorInterval,tremorSeconds,interruptSeconds;
+    private readonly ConfigEntry<double> diagnostic,hysteresis,dwell,rest,overtimeRate,tremorInterval,tremorSeconds,interruptSeconds,tier3Interval;
     private readonly ConfigEntry<double>[] movement=new ConfigEntry<double>[4];
     private readonly ConfigEntry<double>[] thresholds=new ConfigEntry<double>[3];
     private readonly ConfigEntry<double>[] costs=new ConfigEntry<double>[4],damage=new ConfigEntry<double>[4],windup=new ConfigEntry<double>[4],flight=new ConfigEntry<double>[4];
@@ -40,7 +40,8 @@ internal sealed class DarknessSystem
         overtimeRate=Bind(config,"OvertimeFaithPerSecond",2,0,20,"Additional faith per second of flight after the free budget; independent of skill cost multiplier.");
         tremorInterval=Bind(config,"TremorInterval",4.5,.5,30,"Active simulation seconds between body tremors.");
         tremorSeconds=Bind(config,"TremorSeconds",.125,0,1,"Body-local animation duration; never translates the entire sprite set.");
-        interruptSeconds=Bind(config,"Tier3InterruptSeconds",.15,0,1,"Tier 3 voluntary control interruption, without stun or releasing flight/poles.");
+        tier3Interval=Bind(config,"Tier3InterruptInterval",8,.5,60,"Active tier 3 simulation seconds between voluntary control interruptions. Starts fresh on tier 3 entry.");
+        interruptSeconds=Bind(config,"Tier3InterruptSeconds",.5,0,1,"Tier 3 voluntary control interruption, without stun or releasing flight/poles.");
         for(int i=0;i<4;i++)movement[i]=Bind(config,"Tier"+i+"Movement",DarknessRules.Movement(i),.1,1,"Voluntary movement speed multiplier, including flight. Does not scale gravity/knockback.");
         for(int i=0;i<3;i++)thresholds[i]=Bind(config,"Threshold"+(i+1),new[]{.25,.55,.8}[i],0,1,"Ordered darkness tier boundaries.");
         for(int i=0;i<4;i++)
@@ -83,7 +84,8 @@ internal sealed class DarknessSystem
         }
         s.Ticks++;
         var p=Profile(player);
-        s.Tremor.Advance(dt,true,p.Tier,tremorInterval.Value,tremorSeconds.Value,interruptSeconds.Value);
+        s.Tremor.Advance(dt,true,p.Tier,p.Tier>=3?tier3Interval.Value:tremorInterval.Value,tremorSeconds.Value,interruptSeconds.Value);
+        s.GaspCycle=p.Tier>=3?(s.GaspCycle+Math.Max(0,dt)*4)%1:0;
         if(faith==null)
         {
             s.Flight.Tick(dt,true,supported,flying.IsFlying,p.FlightSeconds,rest.Value);
@@ -120,7 +122,17 @@ internal sealed class DarknessSystem
         if(controls.JumpBlocked)DarknessMovement.StopJump(player);
         if(controls.ThrowBlocked){var input=player.input[0];input.thrw=false;player.input[0]=input;}
     }
-    internal double TremorOffset(Player player)=>Profile(player).Tier>0?For(player).Tremor.Offset:0;
+    internal double TremorOffset(Player player)=>Profile(player).Tier is 1 or 2?For(player).Tremor.Offset:0;
+    internal bool ApplyGasp(PlayerGraphics graphics)
+    {
+        if(graphics?.owner is not Player player||!isRadiance(player)||player.dead||Profile(player).Tier!=3)return false;
+        Room room=player.room;
+        if(room?.game==null||!room.game.IsStorySession||SwordMath.IsSimulationPaused(room.game.pauseMenu!=null,room.game.pauseUpdate,room.game.GamePaused))return false;
+        if(room.shelterDoor!=null&&(room.shelterDoor.IsOpening||room.shelterDoor.IsClosing))return false;
+        // Native graphics already animates real lung/physical exhaustion. Do not double it.
+        if(player.lungsExhausted||player.exhausted)return false;
+        DarknessGasp.Apply(graphics,For(player).GaspCycle);return true;
+    }
     internal DarknessProfile SwordProfile(Player player) { var s=For(player);return s.Sword.Active&&s.SwordRoom==player.room?s.Sword.Profile:Profile(player); }
     internal bool PrepareSword(Player player,double dt,bool eligible,out DarknessProfile profile)
     {

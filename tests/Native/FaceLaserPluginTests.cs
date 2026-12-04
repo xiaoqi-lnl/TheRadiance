@@ -39,7 +39,7 @@ internal static class FaceLaserPluginTests
         reader.SetValue(null,new Func<KeyCode,bool>(key=>key==KeyCode.L));
         try
         {
-            var f=new Fixture(20);var cfg=f.ConfigureDarkness();cfg.Bind("DarknessWeakness","TremorInterval",4.5d).Value=.5;
+            var f=new Fixture(20);var cfg=f.ConfigureDarkness();cfg.Bind("DarknessWeakness","Tier3InterruptInterval",8d).Value=.5;
             f.StartDarkFlight();f.Update(false,1);Check(f.LaserPhase=="Telegraph","precondition: no laser preparation");
             bool interrupted=false;for(int i=0;i<29;i++){f.Update(false,1);interrupted|=f.DarkInterrupted;}
             Check(interrupted,"tier3 did not interrupt actual PlayerUpdate");Near(20,f.Faith);
@@ -54,10 +54,10 @@ internal static class FaceLaserPluginTests
         var boundary=Plugin.Assembly.GetType("TheRadiance.FaceLaserInput",true);var reader=boundary.GetField("Reader",All);var old=reader.GetValue(null);reader.SetValue(null,new Func<KeyCode,bool>(_=>false));
         try
         {
-            var f=new Fixture(20);var cfg=f.ConfigureDarkness();cfg.Bind("DarknessWeakness","TremorInterval",4.5d).Value=.5;
+            var f=new Fixture(20);var cfg=f.ConfigureDarkness();cfg.Bind("DarknessWeakness","Tier3InterruptInterval",8d).Value=.5;
             f.AddSwordTarget();for(int i=0;i<14;i++)f.Update(false,0);
             for(int i=0;i<5;i++)f.Update(true,0);
-            cfg.Bind("DarknessWeakness","TremorInterval",4.5d).Value=30;
+            cfg.Bind("DarknessWeakness","Tier3InterruptInterval",8d).Value=30;
             for(int i=0;i<20;i++)f.Update(true,0);Near(20,f.Faith);
             f.Update(false,0,physicalThrowReleased:true);for(int i=0;i<10;i++)f.Update(true,0);Near(16.5,f.Faith);
         }

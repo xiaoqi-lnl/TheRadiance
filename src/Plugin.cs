@@ -191,6 +191,7 @@ public sealed class Plugin : BaseUnityPlugin
         On.RainWorldGame.Update += RainWorldGameUpdate;
         On.RainWorldGame.ShutDownProcess += RainWorldGameShutDownProcess;
         On.PlayerGraphics.DrawSprites += PlayerGraphicsDrawSprites;
+        On.PlayerGraphics.Update += PlayerGraphicsUpdate;
         On.Player.checkInput += PlayerCheckInput;
         On.BodyChunk.Update += BodyChunkUpdate;
         On.Player.AddFood += AddFood;
@@ -237,6 +238,7 @@ public sealed class Plugin : BaseUnityPlugin
         On.RainWorldGame.Update -= RainWorldGameUpdate;
         On.RainWorldGame.ShutDownProcess -= RainWorldGameShutDownProcess;
         On.PlayerGraphics.DrawSprites -= PlayerGraphicsDrawSprites;
+        On.PlayerGraphics.Update -= PlayerGraphicsUpdate;
         On.Player.checkInput -= PlayerCheckInput;
         On.BodyChunk.Update -= BodyChunkUpdate;
         On.Player.AddFood -= AddFood;
@@ -668,6 +670,9 @@ public sealed class Plugin : BaseUnityPlugin
         faceLaserStates.Remove(owner.abstractCreature);
         faceLaserEffects.Remove(owner.abstractCreature);
     }
+
+    private void PlayerGraphicsUpdate(On.PlayerGraphics.orig_Update orig,PlayerGraphics self)
+    {orig(self);darkness?.ApplyGasp(self);}
 
     private void PlayerGraphicsDrawSprites(On.PlayerGraphics.orig_DrawSprites orig, PlayerGraphics self,
         RoomCamera.SpriteLeaser sLeaser, RoomCamera rCam, float timeStacker, Vector2 camPos)

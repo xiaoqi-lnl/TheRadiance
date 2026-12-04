@@ -91,6 +91,7 @@ internal sealed class DarknessTremor
     {
         if(!active)return;
         if(currentTier<=0){elapsed=shakeLeft=interruptLeft=age=0;tier=0;return;}
+        if((tier>=3)!=(currentTier>=3))elapsed=shakeLeft=interruptLeft=age=0;
         dt=Math.Max(0,dt);tier=currentTier;age+=dt;
         shakeLeft=Math.Max(0,shakeLeft-dt);interruptLeft=currentTier>=3?Math.Max(0,interruptLeft-dt):0;
         elapsed+=dt;

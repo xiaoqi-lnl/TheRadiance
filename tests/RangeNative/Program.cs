@@ -20,6 +20,9 @@ internal static partial class Program
     {
         InitAtlas();
         var cases = new (string, Action)[] {
+            ("Darkness tier3 default eight second period and half second interruption freeze on pause", DarknessEightSecondGaspNative),
+            ("Darkness gasp matches native body amplitudes without oxygen or physics mutations", DarknessGaspKinematicsNative),
+            ("Darkness running graphics gasp applies after native pose but not paused bright or already exhausted", DarknessRunningGaspUpdateNative),
             ("Darkness real release latches guard native Jump cache and native Throw beyond the interruption", DarknessJumpAndThrowLatchNative),
             ("Darkness actual flight hook scales target speed not gravity and tremor preserves flight", DarknessActualFlightControlNative),
             ("Darkness actual native stats getter hook scales only inside player locomotion and detaches", DarknessNativeStatsHook),
