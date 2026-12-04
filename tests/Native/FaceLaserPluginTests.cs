@@ -64,11 +64,32 @@ internal static class FaceLaserPluginTests
             data.unrecognizedSaveStrings.Clear();data.unrecognizedSaveStrings.Add("THERADIANCE_SKILL_LEARNING_V1<dpB>0");
             double faithBeforeLockedL=f.Faith;
             f.Update(false,1);
-            Check(f.LaserPhase=="Ready","locked L press started a laser warning");Near(faithBeforeLockedL,f.Faith);
+            Check(f.LaserPhase=="Ready","locked L press started a laser warning");
+            Check(f.SkillFeedback=="SKILL: 神力4级领悟","locked L press did not show its tier requirement");Near(faithBeforeLockedL,f.Faith);
             data.karma=3;data.unrecognizedSaveStrings.Clear();data.unrecognizedSaveStrings.Add("THERADIANCE_SKILL_LEARNING_V1<dpB>4");f.Update(false,1);
             Check(f.LaserPhase=="Ready","holding L across tier 4 automatically started the newly learned laser");Near(faithBeforeLockedL,f.Faith);
             laserHeld=false;f.Update(false,1);laserHeld=true;f.Update(false,1);
             Check(f.LaserPhase=="Telegraph","fresh L press after tier 4 did not start the production laser warning");Near(faithBeforeLockedL,f.Faith);
+            for(int i=0;i<8;i++)f.Update(false,1);
+            Check(f.LaserPhase=="Flash","unlocked PlayerUpdate laser did not reach its actual fire event");Near(faithBeforeLockedL-6,f.Faith);
+
+            var sword=new Fixture(30);Set(sword.PluginInstance,"Logger",new ManualLogSource("FaceLaserPluginTests"));sword.AddSwordTarget();
+            var swordData=sword.Player.room.game.GetStorySession.saveState.deathPersistentSaveData;
+            swordData.karma=2;swordData.unrecognizedSaveStrings.Clear();swordData.unrecognizedSaveStrings.Add("THERADIANCE_SKILL_LEARNING_V1<dpB>0");
+            object lockedSwordState=Plugin.GetField("swordStates",All).GetValue(sword.PluginInstance);
+            object lockedAttack=lockedSwordState.GetType().GetProperty("Item").GetValue(lockedSwordState,new object[]{sword.Player.abstractCreature});
+            lockedAttack.GetType().GetMethod("TryFire",All).Invoke(lockedAttack,new[]{(object)true,true,false,sword.FaithState,2d,.4d});
+            Check(sword.SwordFeedback=="NoTarget","test precondition: sword feedback did not contain a stale refusal");
+            throwHeld=true;double swordFaith=sword.Faith;sword.Update(true,0);
+            Check(sword.SwordFeedback=="None","locked Throw did not clear stale sword feedback");
+            Check(sword.SkillFeedback=="SKILL: 神力7级领悟","locked Throw did not show the tier-7 requirement on its press edge");
+            Check(sword.SwordCount==0,"locked Throw launched a flying sword");Near(swordFaith,sword.Faith);
+            swordData.karma=6;swordData.unrecognizedSaveStrings.Clear();swordData.unrecognizedSaveStrings.Add("THERADIANCE_SKILL_LEARNING_V1<dpB>7");
+            sword.Update(true,0);
+            Check(sword.SwordCount==0,"holding locked Throw across stage 7 auto-fired a sword");Near(swordFaith,sword.Faith);
+            throwHeld=false;sword.Update(false,0,physicalThrowReleased:true);throwHeld=true;sword.Update(true,0);
+            Check(sword.SwordCount>0,"released and re-pressed learned Throw did not fire a sword");Near(swordFaith-2,sword.Faith);
+            Check(sword.SwordFeedback=="Fired","learned Throw did not preserve normal sword feedback");
         }
         finally { reader.SetValue(null,oldReader); conflict.SetValue(null,oldConflict); physical.SetValue(null,oldPhysical); }
     }
@@ -728,6 +749,7 @@ internal static class FaceLaserPluginTests
         }
 
         internal double Faith => (double)faith.GetType().GetProperty("Remaining", All).GetValue(faith);
+        internal object FaithState => faith;
         internal object PluginInstance => plugin;
         internal Player Player => player;
         internal int DeathCalls => player is DeathInterceptPlayer test ? test.Calls : 0;
@@ -757,6 +779,7 @@ internal static class FaceLaserPluginTests
             Console.WriteLine($"TRACE frame={simulationFrame} event={label} L={(bool)inputType.GetField("previousL",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(input)} I={(bool)inputType.GetField("previousI",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(input)} dir={package.GetType().GetField("x",All).GetValue(package)},{package.GetType().GetField("y",All).GetValue(package)} gesture={inputType.GetProperty("Gesture",All).GetValue(input)} held={inputType.GetField("heldSeconds",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(input):0.000} primed={inputType.GetProperty("OrbPrimed",All).GetValue(input)} waiting={inputType.GetProperty("OrbWaitingForTarget",All).GetValue(input)} casting={inputType.GetProperty("IsCasting",All).GetValue(input)} cast={state.GetType().GetField("Cast",All).GetValue(state)} intent={state.GetType().GetField("LastIntent",All).GetValue(state)} cooldown={state.GetType().GetField("OrbCooldown",All).GetValue(state):0.000} faith={Faith:0.0} eligibleTarget={(selected==null?"none":selected.mainBodyChunk.pos.x.ToString("0"))} targets={room.abstractRoom.creatures.Count-1} orbSpawns={OrbCount} acceptedHits={accepted} feedback={SkillFeedback??"-"}");
         }
         internal string SwordFeedback => sword.GetType().GetProperty("Feedback", All).GetValue(sword).ToString();
+        internal int SwordCount { get { int count=0; foreach(var item in room.updateList) if(item?.GetType().Name=="FlyingSword")count++; return count; } }
         internal bool ThrowLocked {
             get { object table=Plugin.GetField("skillStates",All).GetValue(plugin);object state=table.GetType().GetProperty("Item").GetValue(table,new object[]{player.abstractCreature});object input=state.GetType().GetField("Input",All).GetValue(state);return (bool)input.GetType().GetProperty("ThrowSuppressed",All).GetValue(input); }
         }

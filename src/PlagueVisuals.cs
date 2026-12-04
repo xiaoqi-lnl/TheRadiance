@@ -96,6 +96,7 @@ internal class PlagueRing : CosmeticSprite
     private readonly Player owner;
     private readonly PlagueRingArt art;
     private readonly Vector2[] offsets = new Vector2[Segments * 2];
+    private float imageSourceSize;
     private int age;
     private float rotation, lastRotation;
 
@@ -153,9 +154,9 @@ internal class PlagueRing : CosmeticSprite
         FAtlasElement image = art?.GetElement(lifetime > 0);
         if (image != null)
         {
-            if (leaser.sprites.Length > 0) leaser.sprites[0].scale = radius * 2f / image.sourceSize.x;
+            imageSourceSize = image.sourceSize.x;
             leaser.sprites = new FSprite[] { new PlagueRingRender.Image(image, camera.game.rainWorld.Shaders["Background"]) { color = Color.white, alpha = opacity,
-                scale = radius * 2f / image.sourceSize.x } };
+                scale = radius * 2f / imageSourceSize } };
             AddToContainer(leaser, camera, null);
             return;
         }
@@ -203,6 +204,7 @@ internal class PlagueRing : CosmeticSprite
             sprite.x = center.x;
             sprite.y = center.y;
             sprite.rotation = angle;
+            sprite.scale = radius * 2f / imageSourceSize;
         }
     }
 }

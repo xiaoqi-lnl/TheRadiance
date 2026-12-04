@@ -10,38 +10,50 @@ internal static class ProgressionBoundaryCases
 
     internal static readonly (string Name, Action Test)[] Cases = {
         ("Skill learning marker migrates, survives death serialization, and never learns from temporary karma", () => {
-            var f = Story(6, false); // effective tier 7
-            On.StoryGameSession.orig_ctor ctorOrig = (session, slugcat, game) => session.saveState = f.Save;
+            var f = Story(6, false, true); // effective tier 7; native Radiance DP identity
             var loaded = Program.Bare<StoryGameSession>();
-            CallHook("StorySessionCtor", ctorOrig, loaded, new SlugcatStats.Name("Radiance", false), f.Game);
+            On.StoryGameSession.orig_ctor loadedCtor = (session, slugcat, game) => session.saveState = f.Save;
+            CallHook("StorySessionCtor", loadedCtor, loaded, new SlugcatStats.Name("Radiance", false), f.Game);
             Type learning = typeof(Plugin).Assembly.GetType("TheRadiance.SkillLearning", true)!;
             MethodInfo stageMethod = learning.GetMethod("Stage", PrivateStatic)!;
             Equal(7, (int)stageMethod.Invoke(null, new object[] { f.Data })!); // Old unmarked tier-7 file migrates once.
             f.Data.unrecognizedSaveStrings.Add("OTHERMOD<dpB>keep-me");
+            f.Data.karma = 2; // Current tier 3 after the durable tier-7 unlock.
             On.SaveState.orig_SessionEnded death = (save, game, survived, malnourished) => { };
-            CallHook("SessionEnded", death, f.Save, f.Game, false, false); // Stable terminal tier drops; learned 7 remains.
-            On.DeathPersistentSaveData.orig_SaveToString saveOrig = (data, died, quit) =>
-                "KARMA<dpB>" + data.karma + "<dpA>" + string.Join("<dpA>", data.unrecognizedSaveStrings);
+            CallHook("SessionEnded", death, f.Save, f.Game, false, false); // Stable death terminal tier falls further; learned 7 remains.
+            On.DeathPersistentSaveData.orig_SaveToString saveOrig = (data, died, quit) => data.SaveToString(died, quit);
             string serialized = (string)CallHook("DeathPersistentDataToString", saveOrig, f.Data, true, false)!;
             if (!serialized.Contains("THERADIANCE_SKILL_LEARNING_V1<dpB>7")) throw new Exception("serialized death save omitted learned stage 7");
             if (!serialized.Contains("OTHERMOD<dpB>keep-me")) throw new Exception("unknown MOD extension was not preserved");
-            var roundTrip = new DeathPersistentSaveData(SlugcatStats.Name.White);
+            var roundTrip = new DeathPersistentSaveData(new SlugcatStats.Name("Radiance", false));
             roundTrip.FromString(serialized);
             Equal(7, (int)stageMethod.Invoke(null, new object[] { roundTrip })!);
+            if (serialized.Contains("THERADIANCE_SKILL_LEARNING_V1<dpB>10")) throw new Exception("tier-3 death save incorrectly learned stage 10");
             if (!roundTrip.unrecognizedSaveStrings.Contains("OTHERMOD<dpB>keep-me")) throw new Exception("native parse dropped the other MOD extension");
-            Equal(6, f.Data.karma); // Serialization does not leave its death-adjusted field in memory.
+            Equal(2, f.Data.karma); // Death serialization does not leave its terminal karma in memory.
 
-            var low = Story(2, false); // effective tier 3; constructor migration stays at stage zero.
+            var exit = Story(2, false, true); // current tier 3 after stage 7 was learned on this save.
+            exit.Data.unrecognizedSaveStrings.Add("THERADIANCE_SKILL_LEARNING_V1<dpB>7");
+            exit.Data.unrecognizedSaveStrings.Add("OTHERMOD<dpB>exit-preserved");
+            var exitSession = Program.Bare<StoryGameSession>();
+            On.StoryGameSession.orig_ctor exitCtor = (session, slugcat, game) => session.saveState = exit.Save;
+            CallHook("StorySessionCtor", exitCtor, exitSession, new SlugcatStats.Name("Radiance", false), exit.Game);
+            string lowExit = (string)CallHook("DeathPersistentDataToString", saveOrig, exit.Data, false, true)!;
+            var exitRoundTrip = new DeathPersistentSaveData(new SlugcatStats.Name("Radiance", false));
+            exitRoundTrip.FromString(lowExit);
+            Equal(7, (int)stageMethod.Invoke(null, new object[] { exitRoundTrip })!);
+            if (lowExit.Contains("THERADIANCE_SKILL_LEARNING_V1<dpB>10")) throw new Exception("tier-3 exit save incorrectly learned stage 10");
+            if (!exitRoundTrip.unrecognizedSaveStrings.Contains("OTHERMOD<dpB>exit-preserved")) throw new Exception("ordinary exit dropped another MOD extension");
+
+            var low = Story(2, false, true); // distinct new Radiance save at effective tier 3.
             var lowSession = Program.Bare<StoryGameSession>();
-            CallHook("StorySessionCtor", ctorOrig, lowSession, new SlugcatStats.Name("Radiance", false), low.Game);
+            On.StoryGameSession.orig_ctor lowCtor = (session, slugcat, game) => session.saveState = low.Save;
+            CallHook("StorySessionCtor", lowCtor, lowSession, new SlugcatStats.Name("Radiance", false), low.Game);
             string lowDeath = (string)CallHook("DeathPersistentDataToString", saveOrig, low.Data, true, false)!;
-            Equal(0, (int)stageMethod.Invoke(null, new object[] { low.Data })!); // Temporary serialization karma would have crossed tier 4.
+            var lowRoundTrip = new DeathPersistentSaveData(new SlugcatStats.Name("Radiance", false));
+            lowRoundTrip.FromString(lowDeath);
+            Equal(0, (int)stageMethod.Invoke(null, new object[] { lowRoundTrip })!); // temporary serialization karma does not unlock tier 4.
             if (lowDeath.Contains("THERADIANCE_SKILL_LEARNING_V1<dpB>4")) throw new Exception("temporary death serialization karma falsely unlocked tier 4");
-            var fresh = Story(0, false);
-            var freshSession = Program.Bare<StoryGameSession>();
-            CallHook("StorySessionCtor", ctorOrig, freshSession, new SlugcatStats.Name("Radiance", false), fresh.Game);
-            Equal(0, (int)stageMethod.Invoke(null, new object[] { fresh.Data })!); // no cross-save learning
-
             var other = new DeathPersistentSaveData(SlugcatStats.Name.White);
             other.unrecognizedSaveStrings.Add("OTHERMOD<dpB>same");
             int otherCalls = 0;
@@ -276,12 +288,12 @@ internal static class ProgressionBoundaryCases
         })
     };
 
-    private static (SaveState Save, RainWorldGame Game, DeathPersistentSaveData Data) Story(int karma, bool reinforced)
+    private static (SaveState Save, RainWorldGame Game, DeathPersistentSaveData Data) Story(int karma, bool reinforced, bool radianceData = false)
     {
         var save = Program.Bare<SaveState>();
         var name = new SlugcatStats.Name("Radiance", false);
         save.saveStateNumber = name;
-        var data = new DeathPersistentSaveData(SlugcatStats.Name.White) { karma = karma, karmaCap = 4, reinforcedKarma = reinforced };
+        var data = new DeathPersistentSaveData(radianceData ? name : SlugcatStats.Name.White) { karma = karma, karmaCap = 4, reinforcedKarma = reinforced };
         save.deathPersistentSaveData = data;
         var session = Program.Bare<StoryGameSession>();
         session.saveState = save;

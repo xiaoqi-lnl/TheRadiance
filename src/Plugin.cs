@@ -386,6 +386,17 @@ public sealed class Plugin : BaseUnityPlugin
         bool orbRepeatReady=skills.Input.Gesture==SkillGesture.Orb&&physicalL&&skills.OrbCooldown<=0
             &&(!skills.Input.OrbWaitingForTarget||orbTarget);
         bool orbRepeatAvailable=!orbRepeatReady||CanBeginSkillAtPress(SkillIntent.Orb,self,faith,skills,laserState,canAttack);
+        bool lockedFlyingSword=physicalThrow&&!SkillLearning.IsLearned(self,RadianceSkill.FlyingSword);
+        bool lockedFlyingSwordPress=lockedFlyingSword&&skills.Input.IsNewThrowPress(physicalThrow);
+        if(lockedFlyingSword)
+        {
+            skills.Input.SuppressThrowUntilRelease();
+            if(lockedFlyingSwordPress)
+            {
+                skills.SetFeedback(SkillLearning.RequiredFeedback(self,RadianceSkill.FlyingSword));
+                attack.ClearFeedback();
+            }
+        }
         if(lPress && !iPress)
         {
             string refused=lConflict?"SKILL: CONFLICT":castBusy?"SKILL: BUSY":!canAttack?"SKILL: LOCKED":

@@ -1178,8 +1178,36 @@ internal static partial class Program
         }
         Stage(2,0);
         foreach(string intent in new[]{"FaceLaser","Orb","GroundSpikes","SwordRain"})if(Allowed(intent))throw new Exception("locked real-entry precheck passed: "+intent);
-        object lockedTeleport=NewTeleportSystem(),lockedFaith=NewFaith(20);TeleportTick(lockedTeleport,f.Owner,lockedFaith,true,true,true,Vector2.right);
+        Set(plugin,"skillObjects",new List<UpdatableAndDeletable>());
+        Type intentResult=Plugin.GetType("TheRadiance.SkillInputResult",true);
+        var begin=typeof(TheRadiance.Plugin).GetMethod("BeginSkill",Hidden);
+        var resolve=typeof(TheRadiance.Plugin).GetMethod("ResolveSkill",Hidden);
+        foreach(string intent in new[]{"Orb","GroundSpikes","SwordRain"})
+        {
+            object state=Activator.CreateInstance(Plugin.GetType("TheRadiance.SkillPlayerState",true),true);
+            object intentValue=Enum.Parse(intentType,intent);
+            object inputResult=Activator.CreateInstance(intentResult,Hidden,null,new[]{intentValue,(object)0f,0f,false,false,true},null);
+            object actionFaith=NewFaith(20);
+            SkillAudioCallProbe.Reset(true);
+            begin.Invoke(plugin,new[]{(object)f.Owner,actionFaith,state,inputResult});
+            Equal("None",state.GetType().GetField("Cast",Hidden).GetValue(state).ToString());
+            Equal(intent=="SwordRain"||intent=="GroundSpikes"?"SKILL: 神力10级领悟":"SKILL: 神力4级领悟",state.GetType().GetField("Feedback",Hidden).GetValue(state).ToString());
+            Near(20,FaithLeft(actionFaith));Equal(0,SkillAudioCallProbe.Events.Count);
+            if(state.GetType().GetField("Warning",Hidden).GetValue(state)!=null)throw new Exception("locked BeginSkill created a warning for "+intent);
+
+            Set(state,"Cast",intentValue);Set(state,"CastRoom",f.Room);SkillAudioCallProbe.Reset(true);
+            resolve.Invoke(plugin,new[]{(object)f.Owner,actionFaith,state});
+            Equal("None",state.GetType().GetField("Cast",Hidden).GetValue(state).ToString());
+            Near(20,FaithLeft(actionFaith));Near(0,(double)state.GetType().GetField(intent=="Orb"?"OrbCooldown":intent=="GroundSpikes"?"SpikesCooldown":"RainCooldown",Hidden).GetValue(state));
+            Equal(0,SkillAudioCallProbe.Events.Count);
+            Equal(0,((IList)typeof(TheRadiance.Plugin).GetField("skillObjects",Hidden).GetValue(plugin)).Count);
+        }
+        string teleportRequirement=null;
+        object lockedTeleport=Activator.CreateInstance(TeleportType,Hidden,null,
+            new object[]{120f,5d,1d,null,null,null,new Action<Player>(p=>teleportRequirement=(string)Call(Plugin.GetType("TheRadiance.SkillLearning",true),"RequiredFeedback",p,Enum.Parse(Plugin.GetType("TheRadiance.RadianceSkill",true),"Teleport")))},null);
+        object lockedFaith=NewFaith(20);SkillAudioCallProbe.Reset(true);TeleportTick(lockedTeleport,f.Owner,lockedFaith,true,true,true,Vector2.right);
         if(TeleportMarker(f.Room)!=null)throw new Exception("locked teleport created a preview");Near(20,FaithLeft(lockedFaith));
+        Equal("SKILL: 神力4级领悟",teleportRequirement);Equal(0,SkillAudioCallProbe.Events.Count);
         Type swordType=Plugin.GetType("TheRadiance.FlyingSword",true);MethodInfo swordFire=swordType.GetMethods(Hidden).First(m=>m.Name=="TryFireVolley"&&m.GetParameters()[1].ParameterType==typeof(PhysicalObject));
         object lockedAttack=Activator.CreateInstance(Plugin.GetType("TheRadiance.SwordAttackState",true),true);int launched=0;
         var launch=new Action<PhysicalObject,float,float,float>((_,__,___,____)=>launched++);
@@ -1207,9 +1235,13 @@ internal static partial class Program
         var data=f.Owner.room.game.GetStorySession.saveState.deathPersistentSaveData;
         Type rules=Plugin.GetType("TheRadiance.SkillLearningRules",true);
         Set(f.Plague,"MeditationRadiusFor",new Func<Player,float>(p=>(float)Call(rules,"MeditationRadius",p.room.game.GetStorySession.saveState.deathPersistentSaveData.karma+1)));
+        f.ConfigureArt(Art(15));
         data.karma=3;f.Tick(true);var rings=(IDictionary)f.Plague.GetType().GetField("auraRings",Hidden).GetValue(f.Plague);
         object ring=rings[f.Owner];PropertyInfo radius=ring.GetType().GetProperty("Radius",Hidden);Near(127.5,(float)radius.GetValue(ring));
+        var ringView=View((CosmeticSprite)ring,f.Room);var ringSprite=ringView.Item1.sprites[0];False(ringSprite is TriangleMesh);
+        Near(255,ringSprite.width);Near(255f/512f,ringSprite.scale);
         data.karma=6;f.Tick(true);if(!ReferenceEquals(ring,rings[f.Owner]))throw new Exception("ring was recreated on tier change");Near(170,(float)radius.GetValue(ring));
+        ((CosmeticSprite)ring).DrawSprites(ringView.Item1,ringView.Item2,1,Vector2.zero);Near(340,ringSprite.width);Near(340f/512f,ringSprite.scale);
         data.karma=9;f.Tick(true);if(!ReferenceEquals(ring,rings[f.Owner]))throw new Exception("ring was recreated on tier change");Near(255,(float)radius.GetValue(ring));
         data.karma=2;f.Tick(true);if(!ReferenceEquals(ring,rings[f.Owner]))throw new Exception("ring was recreated on tier change");Near(85,(float)radius.GetValue(ring));
 
@@ -1222,19 +1254,22 @@ internal static partial class Program
 
         // The same non-default 120 px base range is multiplied once for tier 10 and revalidated at tier 9.
         data.karma=9;object system=Activator.CreateInstance(TeleportType,Hidden,null,
-            new object[]{120f,0d,0d,null,null,new Func<Player,float>(p=>120f*(float)Call(rules,"TeleportMultiplier",p.room.game.GetStorySession.saveState.deathPersistentSaveData.karma+1)),null},null);
+            new object[]{120f,5d,0d,null,null,new Func<Player,float>(p=>120f*(float)Call(rules,"TeleportMultiplier",p.room.game.GetStorySession.saveState.deathPersistentSaveData.karma+1)),null},null);
         object faith=NewFaith(20);
+        SkillAudioCallProbe.Reset(true);
         TeleportTick(system,f.Owner,faith,true,true,true,Vector2.right);
         object session=((IDictionary)TeleportType.GetField("sessions",Hidden).GetValue(system))[f.Owner];
         Vector2 shown=(Vector2)session.GetType().GetField("Shown",Hidden).GetValue(session);Near(280,shown.x);
         var marker=TeleportMarker(f.Room);True(marker!=null);DrawMarker(marker,f.Room);
         TeleportTick(system,f.Owner,faith,true,true,false,Vector2.right);
-        Near(280,f.Owner.mainBodyChunk.pos.x);Near(20,FaithLeft(faith)); // 180 px committed through preview/search/final validation.
+        Near(280,f.Owner.mainBodyChunk.pos.x);Near(15,FaithLeft(faith)); // 180 px committed through preview/search/final validation with one 5-faith payment.
+        Equal(1,CountSkillAudio(TheRadiance.SkillSoundEvent.PlayerAppear));
 
         foreach(BodyChunk chunk in f.Owner.bodyChunks)chunk.HardSetPosition(new Vector2(100,100));
         data.karma=9;faith=NewFaith(20);TeleportTick(system,f.Owner,faith,true,true,true,Vector2.right);marker=TeleportMarker(f.Room);DrawMarker(marker,f.Room);
         data.karma=8;TeleportTick(system,f.Owner,faith,true,true,false,Vector2.right);
         Near(100,f.Owner.mainBodyChunk.pos.x);Near(20,FaithLeft(faith)); // old 180 px marker cannot commit at tier 9.
+        Equal(1,CountSkillAudio(TheRadiance.SkillSoundEvent.PlayerAppear));
     }
 
     private static void SkillLearningDamageEntriesNative()
@@ -1262,10 +1297,15 @@ internal static partial class Program
             if(intentName=="SwordRain")
             {SetConfig(plugin,"rainCost",10d);SetConfig(plugin,"rainCooldown",3d);SetConfig(plugin,"rainTelegraph",0d);SetConfig(plugin,"rainLanes",256);SetConfig(plugin,"rainLaneSpacing",0f);SetConfig(plugin,"maxRainLanes",256);SetConfig(plugin,"rainWidth",8f);SetConfig(plugin,"rainTravel",1.5d);SetConfig(plugin,"rainSwordRotate180",false);}
             var state=Activator.CreateInstance(Plugin.GetType("TheRadiance.SkillPlayerState",true),true);Set(state,"Cast",Enum.Parse(Plugin.GetType("TheRadiance.SkillIntent",true),intentName));Set(state,"CastRoom",f.Room);
-            var faith=NewFaith(100);typeof(TheRadiance.Plugin).GetMethod("ResolveSkill",Hidden).Invoke(plugin,new[]{(object)f.Owner,faith,state});
+            var faith=NewFaith(100);SkillAudioCallProbe.Reset(true);typeof(TheRadiance.Plugin).GetMethod("ResolveSkill",Hidden).Invoke(plugin,new[]{(object)f.Owner,faith,state});
             IList objects=(IList)typeof(TheRadiance.Plugin).GetField("skillObjects",Hidden).GetValue(plugin);
             object effect=null;foreach(object item in objects)if(item.GetType().Name==(intentName=="Orb"?"HomingOrb":intentName=="GroundSpikes"?"GroundSpikesEffect":"SwordRainEffect"))effect=item;
             True(effect!=null,"production ResolveSkill did not create "+intentName);
+            double cost=intentName=="Orb"?6d:intentName=="GroundSpikes"?8d:10d;
+            double cooldown=intentName=="Orb"?1.5d:intentName=="GroundSpikes"?2d:3d;
+            Near(100-cost,FaithLeft(faith));Near(cooldown,(double)state.GetType().GetField(intentName=="Orb"?"OrbCooldown":intentName=="GroundSpikes"?"SpikesCooldown":"RainCooldown",Hidden).GetValue(state));
+            var eventName=intentName=="Orb"?TheRadiance.SkillSoundEvent.OrbLaunch:intentName=="GroundSpikes"?TheRadiance.SkillSoundEvent.SpikesRelease:TheRadiance.SkillSoundEvent.SwordRainRelease;
+            Equal(1,CountSkillAudio(eventName));
             hit(f,effect,victim);if(Math.Abs(fixedBase-victim.LastDamage)>.001f)throw new Exception(intentName+" did not pass the fixed base into native Violence: "+victim.LastDamage);
         }
         CheckLaser();

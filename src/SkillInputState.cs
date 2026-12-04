@@ -33,7 +33,9 @@ internal sealed class SkillInputState
     internal SkillGesture Gesture => gesture;
     internal bool IsNewLPress(bool held) => held && !previousL;
     internal bool IsNewIPress(bool held) => held && !previousI;
+    internal bool IsNewThrowPress(bool held) => held && !previousThrow;
     internal void SetCasting(bool value) => casting=value;
+    internal void SuppressThrowUntilRelease() => suppressThrow=true;
     internal void StopOrbStream() { if(gesture==SkillGesture.Orb) gesture=SkillGesture.Consumed; heldSeconds=0; orbPrimed=false; orbWaitingForTarget=false; }
     internal void WaitForOrbTarget() { if(gesture==SkillGesture.Orb && orbPrimed) orbWaitingForTarget=true; }
     internal void ResumeOrbTarget() { orbWaitingForTarget=false; }
