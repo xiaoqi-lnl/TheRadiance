@@ -20,6 +20,8 @@ internal static partial class Program
     {
         InitAtlas();
         var cases = new (string, Action)[] {
+            ("Infection particles are denser and larger for Heavy without color changes", InfectionParticleDensityNative),
+            ("Infection particles actual production sprite preview", InfectionParticlePreviewNative),
             ("Darkness tier3 default eight second period and half second interruption freeze on pause", DarknessEightSecondGaspNative),
             ("Darkness gasp matches native body amplitudes without oxygen or physics mutations", DarknessGaspKinematicsNative),
             ("Darkness running graphics gasp applies after native pose but not paused bright or already exhausted", DarknessRunningGaspUpdateNative),

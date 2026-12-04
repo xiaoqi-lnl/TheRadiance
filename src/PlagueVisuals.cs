@@ -18,8 +18,20 @@ internal sealed class PlagueEyes : CosmeticSprite
         if (SwordMath.IsSimulationPaused(room.game.pauseMenu != null, room.game.pauseUpdate, room.game.GamePaused)) return;
         lastPos = pos;
         pos = creature.VisionPoint;
-        if (++age % (Heavy ? 10 : 20) == 0)
-            room.AddObject(new Spark(creature.mainBodyChunk.pos, Custom.RNV() * 0.8f + Vector2.up, Orange, null, 12, 25));
+        if (++age % (Heavy ? 5 : 20) == 0)
+        {
+            int count = Heavy ? 2 : 1;
+            for (int i = 0; i < count; i++)
+            {
+                BodyChunk chunk = creature.bodyChunks[(age / 5 + i) % creature.bodyChunks.Length];
+                float angle = age / 5 * 2.39996f + i * Mathf.PI;
+                Vector2 direction = new(Mathf.Cos(angle), Mathf.Sin(angle));
+                Vector2 origin = chunk.pos + direction * chunk.rad * 0.8f;
+                room.AddObject(new PlagueParticle(creature, origin,
+                    chunk.vel * 0.15f + direction * 0.8f + Vector2.up * 0.8f,
+                    Heavy ? 4f : 2f, Heavy ? 30 : 24));
+            }
+        }
     }
 
     public override void InitiateSprites(RoomCamera.SpriteLeaser leaser, RoomCamera camera)
@@ -44,6 +56,53 @@ internal sealed class PlagueEyes : CosmeticSprite
             leaser.sprites[i].color = Orange;
             leaser.sprites[i].alpha = 0.8f;
         }
+    }
+}
+
+// Per-host particles: no shared textures, native creature colors or gameplay state are changed.
+internal sealed class PlagueParticle : CosmeticSprite
+{
+    private readonly Creature host;
+    private readonly float size;
+    private readonly int lifetime;
+    private int age;
+
+    internal PlagueParticle(Creature host, Vector2 origin, Vector2 velocity, float size, int lifetime)
+    {
+        this.host = host;
+        this.size = size;
+        this.lifetime = lifetime;
+        pos = lastPos = origin;
+        vel = velocity;
+    }
+
+    public override void Update(bool eu)
+    {
+        if (host.dead || host.slatedForDeletetion || host.room != room) { Destroy(); return; }
+        if (SwordMath.IsSimulationPaused(room.game.pauseMenu != null, room.game.pauseUpdate, room.game.GamePaused)) return;
+        lastPos = pos;
+        pos += vel;
+        vel *= 0.98f;
+        if (++age >= lifetime) Destroy();
+    }
+
+    public override void InitiateSprites(RoomCamera.SpriteLeaser leaser, RoomCamera camera)
+    {
+        leaser.sprites = new[] { new FSprite("Futile_White") {
+            color = PlagueEyes.Orange, width = size, height = size
+        } };
+        AddToContainer(leaser, camera, null);
+    }
+
+    public override void DrawSprites(RoomCamera.SpriteLeaser leaser, RoomCamera camera, float timeStacker, Vector2 camPos)
+    {
+        base.DrawSprites(leaser, camera, timeStacker, camPos);
+        if (slatedForDeletetion || room != camera.room) return;
+        FSprite sprite = leaser.sprites[0];
+        Vector2 p = Vector2.Lerp(lastPos, pos, timeStacker) - camPos;
+        sprite.x = p.x;
+        sprite.y = p.y;
+        sprite.alpha = 0.9f * Mathf.Clamp01(1f - age / (float)lifetime);
     }
 }
 
