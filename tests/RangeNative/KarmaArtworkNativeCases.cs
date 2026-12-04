@@ -66,6 +66,12 @@ meter.karmaSprite.element = Futile.atlasManager.GetElementWithName("smallKarma0"
         Call(artwork, "AfterDraw", meter);
         FAtlasElement custom = meter.karmaSprite.element;
         True(custom != native, "Radiance level 1 must use the supplied production-path image");
+        Room currentRoom = f.Owner.room;
+        f.Owner.room = null; // Native Player HUD remains the same Radiance HUD while the player is in a shortcut.
+        meter.Draw(0.5f); // The actual native draw resets geometry before our post-Draw handler.
+        Call(artwork, "AfterDraw", meter);
+        True(ReferenceEquals(custom, meter.karmaSprite.element), "Radiance custom glyph must remain during a room-null shortcut transition");
+        f.Owner.room = currentRoom;
         True(loaded.Count == 1 && loaded[0] == Path.GetFullPath(KarmaUserImage), "image loader must receive the resolved mod illustration path");
         Near(256, custom.sourceSize.x); Near(256, custom.sourceSize.y);
         Near(45f / 256f, meter.karmaSprite.scaleX); Near(45f / 256f, meter.karmaSprite.scaleY);
@@ -174,6 +180,101 @@ meter.karmaSprite.element = Futile.atlasManager.GetElementWithName("smallKarma0"
             graphics.DrawString("Offline software preview — not Unity/GPU capture", body, text, 190, 158);
             canvas.Save(Path.Combine("artifacts", "karma-artwork", "karma-01-native-footprint-preview.png"));
         }
+    }
+    private static void KarmaLadderArtworkNative()
+    {
+        Type artworkType = Plugin.GetType("TheRadiance.KarmaArtwork", true);
+        True(artworkType.GetMethod("AfterKarmaSymbolUpdateDisplayKarma", Hidden, null, new[] { typeof(Menu.KarmaLadder.KarmaSymbol) }, null) != null,
+            "menu glyph changes must capture the native fallback before replacement");
+        True(artworkType.GetMethod("AfterKarmaSymbolGrafUpdate", Hidden, null, new[] { typeof(Menu.KarmaLadder.KarmaSymbol) }, null) != null,
+            "settlement glyph replacement must occur after native layout/scale/color/alpha updates");
+        True(artworkType.GetMethod("AfterKarmaSymbolRemoveSprites", Hidden, null, new[] { typeof(Menu.KarmaLadder.KarmaSymbol) }, null) != null,
+            "menu symbol removal must restore and release owned state");
+
+        string modRoot = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(KarmaUserImage), "..", ".."));
+        string pluginLocation = Path.Combine(modRoot, "newest", "plugins", "TheRadiance.dll");
+        int loads = 0;
+        var warnings = new List<string>();
+        Func<string, bool> exists = path => File.Exists(path);
+        Func<string, string, FAtlasElement> loader = (path, name) => {
+            loads++;
+            using (var bitmap = new Bitmap(path)) return Element(name, bitmap.Width, bitmap.Height);
+        };
+        ConstructorInfo constructor = artworkType.GetConstructor(Hidden, null, new[] {
+            typeof(string), typeof(Func<Player,bool>), typeof(Func<float>), typeof(Action<string>),
+            typeof(Func<string,bool>), typeof(Func<string,string,FAtlasElement>) }, null);
+        True(constructor != null, "menu and player HUDs must share one per-level artwork cache");
+        object artwork = constructor.Invoke(new object[] { pluginLocation, new Func<Player,bool>(_ => false),
+            new Func<float>(() => 1f), new Action<string>(warnings.Add), exists, loader });
+
+        var sleep = Bare<Menu.SleepAndDeathScreen>();
+        Set(sleep, "ID", ProcessManager.ProcessID.SleepScreen);
+        var save = Bare<SaveState>();
+        Set(save, "saveStateNumber", new SlugcatStats.Name("Radiance", false));
+        Set(sleep, "saveState", save);
+        True(sleep.IsSleepScreen, "fixture must represent the native sleep settlement screen");
+        var symbol = Bare<Menu.KarmaLadder.KarmaSymbol>();
+        Set(symbol, "menu", sleep);
+        Set(symbol, "parent", Bare<Menu.KarmaLadder>());
+        symbol.displayKarma = new RWCustom.IntVector2(0, 9);
+        symbol.rippleMode = false;
+        symbol.sprites = new FSprite[5];
+        symbol.sprites[0] = new FSprite("Futile_White") { color = Color.white, alpha = 0.65f, x = 321f, y = 247f, scaleX = 1f, scaleY = 0.72f };
+        FAtlasElement native = Element("karma0", 90, 84);
+        symbol.sprites[0].element = native;
+        symbol.sprites[1] = new FSprite("Futile_White") { color = new Color(1f,0.8f,0.3f), alpha = 0.55f, x = 321f, y = 247f, scaleX = 0.8f, scaleY = 0.72f };
+        FSprite ring = symbol.sprites[1];
+
+        Call(artwork, "AfterKarmaSymbolUpdateDisplayKarma", symbol);
+        Call(artwork, "AfterKarmaSymbolGrafUpdate", symbol);
+        FAtlasElement custom = symbol.sprites[0].element;
+        True(custom != native, "Radiance settlement level 1 must use its supplied PNG");
+        Equal(1, loads);
+        float fit = 90f / 256f;
+        Near(fit, symbol.sprites[0].scaleX); Near(0.72f * fit, symbol.sprites[0].scaleY);
+        Near(321, symbol.sprites[0].x); Near(247, symbol.sprites[0].y); Near(0.65f, symbol.sprites[0].alpha);
+        True(ReferenceEquals(ring, symbol.sprites[1]) && ring.color.g == 0.8f && ring.alpha == 0.55f,
+            "native KarmaLadder ring and its emphasis state must remain unchanged");
+
+        // A second native GrafUpdate resets vertical squash; replacement must not compound its fit.
+        symbol.sprites[0].scaleX = 1f; symbol.sprites[0].scaleY = 0.5f;
+        Call(artwork, "AfterKarmaSymbolGrafUpdate", symbol);
+        Near(fit, symbol.sprites[0].scaleX); Near(0.5f * fit, symbol.sprites[0].scaleY);
+        Equal(1, loads);
+
+        symbol.displayKarma = new RWCustom.IntVector2(1, 9);
+        FAtlasElement nativeLevel2 = Element("karma1", 90, 84);
+        symbol.sprites[0].element = nativeLevel2;
+        // Native UpdateDisplayKarma changes only the element; non-MSC GrafUpdate resets Y but leaves X as drawn.
+        symbol.sprites[0].scaleY = 0.6f;
+        Call(artwork, "AfterKarmaSymbolUpdateDisplayKarma", symbol);
+        Call(artwork, "AfterKarmaSymbolGrafUpdate", symbol);
+        True(ReferenceEquals(nativeLevel2, symbol.sprites[0].element), "missing level 2 PNG must preserve its native KarmaLadder icon");
+        Near(1f, symbol.sprites[0].scaleX); Near(0.6f, symbol.sprites[0].scaleY);
+        Equal(1, loads);
+
+        var otherSleep = Bare<Menu.SleepAndDeathScreen>();
+        Set(otherSleep, "ID", ProcessManager.ProcessID.DeathScreen);
+        var otherSave = Bare<SaveState>();
+        Set(otherSave, "saveStateNumber", new SlugcatStats.Name("White", false));
+        Set(otherSleep, "saveState", otherSave);
+        var otherSymbol = Bare<Menu.KarmaLadder.KarmaSymbol>();
+        Set(otherSymbol, "menu", otherSleep);
+        otherSymbol.displayKarma = new RWCustom.IntVector2(0, 9);
+        otherSymbol.rippleMode = false;
+        otherSymbol.sprites = new FSprite[5];
+        FAtlasElement otherNative = Element("other-karma0", 90, 84);
+        otherSymbol.sprites[0] = new FSprite("Futile_White") { element = otherNative, scaleX = 1f, scaleY = 1f };
+        Call(artwork, "AfterKarmaSymbolGrafUpdate", otherSymbol);
+        True(ReferenceEquals(otherNative, otherSymbol.sprites[0].element), "another save's settlement ladder must remain native");
+
+        symbol.displayKarma = new RWCustom.IntVector2(0, 9);
+        symbol.sprites[0].element = native;
+        Call(artwork, "AfterKarmaSymbolGrafUpdate", symbol);
+        Call(artwork, "AfterKarmaSymbolRemoveSprites", symbol);
+        True(ReferenceEquals(native, symbol.sprites[0].element), "removing a ladder symbol must restore its native element");
+        Near(1f, symbol.sprites[0].scaleX); Near(0.6f, symbol.sprites[0].scaleY);
+        Call(artwork, "Dispose");
     }
     private static object Field(object target, string name)
     {

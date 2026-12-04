@@ -309,6 +309,7 @@ public sealed class Plugin : BaseUnityPlugin
     }
 
     private static bool IsRadiance(Player player) => player != null && player.SlugCatClass.value == CharacterId;
+    internal static bool IsRadianceSave(SaveState state) => state?.saveStateNumber.value == CharacterId;
 
     private FaithState StateFor(Player player) => states.GetValue(player.abstractCreature,
         _ => new FaithState(initialFaith.Value, passiveDecay.Value));

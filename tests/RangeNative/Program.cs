@@ -69,6 +69,7 @@ internal static partial class Program
             ("Custom skill atlas art preserves world geometry, tip UVs, white color, and procedural fallback", SkillArtworkNative),
             ("Provided rain art keeps its full aspect ratio and rotates down without changing procedural geometry", RainArtworkAspectNative),
             ("Production Karma HUD artwork owns post-native drawing and HUD lifecycle hooks", KarmaArtworkNative),
+            ("Production settlement KarmaLadder glyph uses the Radiance save identity and native geometry", KarmaLadderArtworkNative),
             ("Native HomingOrb leaser displays installed PNG, fits geometry, rotates, and holds the paused pose", HomingOrbArtworkDrawNative),
             ("Native skill warning and active visuals render as a single contact sheet", SkillVisualContactSheetNative),
             ("Native draw hook observes a true frozen key release and cancels orb charge", FrozenReleaseNative),
