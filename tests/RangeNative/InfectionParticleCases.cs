@@ -24,14 +24,15 @@ internal static partial class Program
         var le = InfectionEmitter(light,a); var he = InfectionEmitter(heavy,b);
         heavy.SkillHit(b);
         for(int i=0;i<5;i++){le.Update(false);he.Update(false);}
-        Equal(2,InfectionParticles(heavy.Room).Length); // Original build: zero particles at tick five.
+        Equal(4,InfectionParticles(heavy.Room).Length); // Doubled from two particles per Heavy burst.
         Equal(0,InfectionParticles(light.Room).Length);
+        Equal(4,InfectionParticles(heavy.Room).Select(p=>p.pos).Distinct().Count());
         for(int i=5;i<40;i++){le.Update(false);he.Update(false);}
-        Equal(2,InfectionParticles(light.Room).Length); Equal(16,InfectionParticles(heavy.Room).Length);
+        Equal(4,InfectionParticles(light.Room).Length); Equal(32,InfectionParticles(heavy.Room).Length);
         var lp=InfectionParticles(light.Room)[0];var hp=InfectionParticles(heavy.Room)[0];
         var lv=View(lp,light.Room);var hv=View(hp,heavy.Room);
         lp.DrawSprites(lv.Item1,lv.Item2,1,Vector2.zero);hp.DrawSprites(hv.Item1,hv.Item2,1,Vector2.zero);
-        Near(2,lv.Item1.sprites[0].width);Near(4,hv.Item1.sprites[0].width);
+        Near(4,lv.Item1.sprites[0].width);Near(8,hv.Item1.sprites[0].width);
         foreach(var sprite in new[]{lv.Item1.sprites[0],hv.Item1.sprites[0]}) {
             Near(1,sprite.color.r);Near(.38,sprite.color.g);Near(.05,sprite.color.b);
         }
@@ -61,7 +62,7 @@ internal static partial class Program
                     foreach(var p in InfectionParticles(f.Room))p.Update(false);
                     emitter.Update(false);
                 }
-                g.DrawString(panel==0?"LIGHT / 2px":"HEAVY / 4px",SystemFonts.DefaultFont,Brushes.White,panel*300+16,16);
+                g.DrawString(panel==0?"LIGHT / 4px":"HEAVY / 8px",SystemFonts.DefaultFont,Brushes.White,panel*300+16,16);
                 foreach(var p in InfectionParticles(f.Room)) {
                     var view=View(p,f.Room);p.DrawSprites(view.Item1,view.Item2,1,Vector2.zero);var s=view.Item1.sprites[0];
                     using(var brush=new SolidBrush(System.Drawing.Color.FromArgb((int)(s.alpha*255),255,97,13)))

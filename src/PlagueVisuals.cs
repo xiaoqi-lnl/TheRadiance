@@ -18,18 +18,18 @@ internal sealed class PlagueEyes : CosmeticSprite
         if (SwordMath.IsSimulationPaused(room.game.pauseMenu != null, room.game.pauseUpdate, room.game.GamePaused)) return;
         lastPos = pos;
         pos = creature.VisionPoint;
-        if (++age % (Heavy ? 5 : 20) == 0)
+        if (++age % (Heavy ? 5 : 10) == 0)
         {
-            int count = Heavy ? 2 : 1;
+            int count = Heavy ? 4 : 1;
             for (int i = 0; i < count; i++)
             {
                 BodyChunk chunk = creature.bodyChunks[(age / 5 + i) % creature.bodyChunks.Length];
-                float angle = age / 5 * 2.39996f + i * Mathf.PI;
+                float angle = age / 5 * 2.39996f + i * (2f * Mathf.PI / count);
                 Vector2 direction = new(Mathf.Cos(angle), Mathf.Sin(angle));
                 Vector2 origin = chunk.pos + direction * chunk.rad * 0.8f;
                 room.AddObject(new PlagueParticle(creature, origin,
                     chunk.vel * 0.15f + direction * 0.8f + Vector2.up * 0.8f,
-                    Heavy ? 4f : 2f, Heavy ? 30 : 24));
+                    Heavy ? 8f : 4f, Heavy ? 30 : 24));
             }
         }
     }
