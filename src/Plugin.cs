@@ -58,6 +58,8 @@ public sealed class Plugin : BaseUnityPlugin
     private ConfigEntry<string> orbImagePath, spikeImagePath, rainImagePath;
     private ConfigEntry<bool> rainSwordRotate180;
     private SkillArtwork skillArtwork;
+    private ConfigEntry<float> karmaIconScale;
+    private KarmaArtwork karmaArtwork;
     private readonly Dictionary<AbstractCreature, SkillPlayerState> skillStates = new();
     private readonly List<UpdatableAndDeletable> skillObjects = new();
     private bool dmsMainMenuHooked;
@@ -163,6 +165,10 @@ public sealed class Plugin : BaseUnityPlugin
             () => featherScale.Value, () => featherWidth.Value, () => featherSpread.Value,
             message => Logger.LogWarning(message));
         featherTail.Attach();
+        karmaIconScale = Config.Bind("KarmaArtwork", "IconScale", 1f,
+            new ConfigDescription("Scale for custom Radiance Karma icons within the native symbol footprint.", new AcceptableValueRange<float>(0.25f, 3f)));
+        karmaArtwork = new KarmaArtwork(Info.Location, IsRadiance, () => karmaIconScale.Value, message => Logger.LogWarning(message));
+        karmaArtwork.Attach();
         flightGravityScale = Config.Bind("Flight", "GravityScale", FlightMath.DefaultGravityScale,
             new ConfigDescription("Fraction of normal gravity retained while flight mode is active.", new AcceptableValueRange<float>(0f, 1f)));
         flightMaxSpeed = Config.Bind("Flight", "MaxSpeed", FlightMath.DefaultMaxSpeed,
@@ -212,6 +218,8 @@ public sealed class Plugin : BaseUnityPlugin
 
     private void OnDisable()
     {
+        karmaArtwork?.Dispose();
+        karmaArtwork = null;
         DarknessMovement.Detach();
         darkness = null;
         On.RainWorld.OnModsInit -= DmsModsInit;

@@ -68,6 +68,7 @@ internal static partial class Program
             ("Native orb impact is a golden particle cloud with damped spread, pause-safe draw and cleanup", OrbBurstVisualNative),
             ("Custom skill atlas art preserves world geometry, tip UVs, white color, and procedural fallback", SkillArtworkNative),
             ("Provided rain art keeps its full aspect ratio and rotates down without changing procedural geometry", RainArtworkAspectNative),
+            ("Production Karma HUD artwork owns post-native drawing and HUD lifecycle hooks", KarmaArtworkNative),
             ("Native HomingOrb leaser displays installed PNG, fits geometry, rotates, and holds the paused pose", HomingOrbArtworkDrawNative),
             ("Native skill warning and active visuals render as a single contact sheet", SkillVisualContactSheetNative),
             ("Native draw hook observes a true frozen key release and cancels orb charge", FrozenReleaseNative),
@@ -2004,7 +2005,7 @@ internal static partial class Program
         System.Runtime.CompilerServices.RuntimeHelpers.RunClassConstructor(typeof(Creature.DamageType).TypeHandle);
         Futile.atlasManager=new FAtlasManager();
         var element=new FAtlasElement{name="Futile_White",sourceSize=new Vector2(16,16),sourcePixelSize=new Vector2(16,16),sourceRect=new Rect(0,0,16,16),uvRect=new Rect(0,0,1,1)};
-        Set(Futile.atlasManager,"_allElementsByName",new Dictionary<string,FAtlasElement>{{"Futile_White",element}});
+        Set(Futile.atlasManager,"_allElementsByName",new Dictionary<string,FAtlasElement>{{"Futile_White",element},{"smallKarma0",Element("smallKarma0",45,45)},{"smallKarma1",Element("smallKarma1",45,45)}});
     }
     private sealed class Fixture
     {
