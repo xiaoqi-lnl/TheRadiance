@@ -12,6 +12,8 @@ theradiance-spike.wav
 theradiance-rain.wav
 theradiance-teleport.wav
 theradiance-appear.wav
+theradiance-laserhit.wav
+theradiance-meditationstart.wav
 
 The teleport aliases are copied from the user-provided originals by the local install step:
 radiance_teleport.wav -> theradiance-teleport.wav (one sound on the first valid preview of a gesture)
@@ -21,3 +23,5 @@ The originals keep their names and remain in place. The aliases are local-only a
 Edit the corresponding [ADD] row in modify/soundeffects/sounds.txt to change a mapped basename. Keep the unique theradiance- prefix, do not use underscores (including _1 variant suffixes), and use matching WAV names. See docs/feedback-E-custom-sounds.zh-CN.md for installation paths, format limits, volume controls, and behavior.
 
 No WAV files are included in this package; the skills keep their existing sound or silence until users provide audio.
+
+B: LaserHit plays once per eligible creature struck by a fired laser. MeditationStart is registered only; batch C owns the trigger. Both WAVs are user-provided and currently missing from the public repository. Ground spikes and sword rain use the built-in Spear_Stick_In_Creature sound on accepted hits, independent of custom WAVs.

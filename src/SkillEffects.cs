@@ -15,13 +15,14 @@ internal static class SkillEffectMath
         return Vector2.Distance(point,start+segment*t);
     }
     internal static bool Eligible(Creature creature, Player owner) => FlyingSword.IsTarget(creature,owner);
-    internal static void Hit(Creature creature, BodyChunk chunk, Player owner, Vector2 direction,
+    internal static bool Hit(Creature creature, BodyChunk chunk, Player owner, Vector2 direction,
         float damage, Creature.DamageType type, PlagueSystem plague, Vector2? momentum=null)
     {
-        if (creature==null || chunk==null || owner==null || owner.dead || !Eligible(creature,owner)) return;
+        if (creature==null || chunk==null || owner==null || owner.dead || !Eligible(creature,owner)) return false;
         plague.ExplicitSkillHit(creature,owner);
         creature.SetKillTag(owner.abstractCreature);
         creature.Violence(owner.mainBodyChunk, momentum, chunk, null, type, damage, 0f);
+        return true;
     }
 }
 
@@ -182,7 +183,11 @@ internal sealed class GroundSpikesEffect : CosmeticSprite
                 {
                     float top=VisibleTop(anchor,height);
                     if(chunk.pos.y<anchor.y||chunk.pos.y>top||Mathf.Abs(chunk.pos.x-anchor.x)>chunk.rad+3.5f)continue;
-                    hit.Add(abs);SkillEffectMath.Hit(creature,chunk,owner,Vector2.up,damage,Creature.DamageType.Stab,plague);break;
+                    hit.Add(abs);
+                    Vector2 hitPosition=chunk.pos;
+                    if(SkillEffectMath.Hit(creature,chunk,owner,Vector2.up,damage,Creature.DamageType.Stab,plague))
+                        SkillAudio.PlaySpearHit(room,hitPosition);
+                    break;
                 }
                 if(hit.Contains(abs))break;
             }
@@ -205,7 +210,7 @@ internal sealed class SwordRainEffect : CosmeticSprite
     internal static int LaneCountForRoom(Room room,float laneSpacing,int maxLanes,int manualLanes)
     {if(room==null)return 1;int cap=Math.Max(1,maxLanes);if(laneSpacing<=0)return Mathf.Clamp(manualLanes,1,cap);return Mathf.Clamp(Mathf.CeilToInt(room.PixelWidth/laneSpacing),1,cap);}
     public override void Update(bool eu)
-    {if(owner.dead||owner.room!=room||owner.inShortcut||owner.enteringShortCut.HasValue){Destroy();return;}if(SwordMath.IsSimulationPaused(room.game.pauseMenu!=null,room.game.pauseUpdate,room.game.GamePaused))return;float old=room.PixelHeight*(1f-age/(float)travelTicks);age++;float now=room.PixelHeight*(1f-age/(float)travelTicks);foreach(AbstractCreature abs in room.abstractRoom.creatures){Creature c=abs.realizedCreature;if(!SkillEffectMath.Eligible(c,owner)||hit.Contains(abs))continue;foreach(BodyChunk chunk in c.bodyChunks)if(chunk.pos.y+chunk.rad>=now&&chunk.pos.y-chunk.rad<=old&&NearLane(chunk.pos.x,chunk.rad)){hit.Add(abs);SkillEffectMath.Hit(c,chunk,owner,Vector2.down,damage,Creature.DamageType.Stab,plague);break;}}if(age>=travelTicks)Destroy();}
+    {if(owner.dead||owner.room!=room||owner.inShortcut||owner.enteringShortCut.HasValue){Destroy();return;}if(SwordMath.IsSimulationPaused(room.game.pauseMenu!=null,room.game.pauseUpdate,room.game.GamePaused))return;float old=room.PixelHeight*(1f-age/(float)travelTicks);age++;float now=room.PixelHeight*(1f-age/(float)travelTicks);foreach(AbstractCreature abs in room.abstractRoom.creatures){Creature c=abs.realizedCreature;if(!SkillEffectMath.Eligible(c,owner)||hit.Contains(abs))continue;foreach(BodyChunk chunk in c.bodyChunks)if(chunk.pos.y+chunk.rad>=now&&chunk.pos.y-chunk.rad<=old&&NearLane(chunk.pos.x,chunk.rad)){hit.Add(abs);Vector2 hitPosition=chunk.pos;if(SkillEffectMath.Hit(c,chunk,owner,Vector2.down,damage,Creature.DamageType.Stab,plague))SkillAudio.PlaySpearHit(room,hitPosition);break;}}if(age>=travelTicks)Destroy();}
     private bool NearLane(float x,float radius){foreach(float lane in lanes)if(Mathf.Abs(x-lane)<=radius+laneWidth*0.5f)return true;return false;}
     public override void InitiateSprites(RoomCamera.SpriteLeaser l,RoomCamera c)
     {

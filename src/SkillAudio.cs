@@ -21,7 +21,9 @@ public enum SkillSoundEvent
     SpikesRelease,
     SwordRainRelease,
     TeleportWindup,
-    PlayerAppear
+    PlayerAppear,
+    LaserHit,
+    MeditationStart
 }
 
 /// <summary>Optional one-shot custom sounds for successful Radiance skill events.</summary>
@@ -88,7 +90,9 @@ public static class SkillAudio
         [SkillSoundEvent.SpikesRelease] = new("theradiance_spike"),
         [SkillSoundEvent.SwordRainRelease] = new("theradiance_rain"),
         [SkillSoundEvent.TeleportWindup] = new("theradiance_teleport"),
-        [SkillSoundEvent.PlayerAppear] = new("theradiance_appear")
+        [SkillSoundEvent.PlayerAppear] = new("theradiance_appear"),
+        [SkillSoundEvent.LaserHit] = new("theradiance_laserhit"),
+        [SkillSoundEvent.MeditationStart] = new("theradiance_meditationstart")
     };
 
     private static readonly object Gate = new();
@@ -174,6 +178,27 @@ public static class SkillAudio
             WarnOnce("preflight:" + soundEvent, warning, "Optional skill sound check failed; using existing sound behavior: " + ex.Message);
             return false;
         }
+    }
+
+    // Separate hit-only dispatch boundaries; native spear audio is not a custom WAV.
+    // Tests replace only the final request, not target selection, damage or deduplication.
+    internal static Action<SkillSoundEvent, RWRoom, Vector2> CustomHitRequest =
+        (evt, room, position) => Play(evt, room, position);
+    internal static Action<RWSoundID, RWRoom, Vector2, float, float> NativeHitRequest =
+        (id, room, position, volume, pitch) => room.PlaySound(id, position, volume, pitch);
+
+    internal static void PlayLaserHit(RWRoom room, Vector2 position)
+    {
+        if (room == null) return;
+        try { CustomHitRequest(SkillSoundEvent.LaserHit, room, position); }
+        catch (Exception ex) { WarnOnce("laser-hit-request", warning, "Optional laser hit sound failed: " + ex.Message); }
+    }
+
+    internal static void PlaySpearHit(RWRoom room, Vector2 position)
+    {
+        if (room == null) return;
+        try { NativeHitRequest(RWSoundID.Spear_Stick_In_Creature, room, position, .6f, 1f); }
+        catch (Exception ex) { WarnOnce("spear-hit-request", warning, "Optional spear hit sound failed: " + ex.Message); }
     }
 
     private static bool SoundFileExistsHook(On.SoundLoader.orig_CheckIfFileExistsAsExternal orig, SoundLoader self, string fileName) =>
