@@ -31,7 +31,7 @@ internal static partial class Program
         float iconScale = 1f;
         string modRoot = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(KarmaUserImage), "..", ".."));
         string pluginLocation = Path.Combine(modRoot, "newest", "plugins", "TheRadiance.dll");
-        Func<string, bool> exists = path => { attempted.Add(path); return File.Exists(path); };
+        Func<string, bool> exists = path => { attempted.Add(path); return Path.GetFileName(path) == "karma_01.png" && File.Exists(path); };
         Func<string, string, FAtlasElement> load = (path, atlas) => {
             loaded.Add(path);
             using (var bitmap = new Bitmap(path)) return Element(atlas, bitmap.Width, bitmap.Height);
@@ -78,18 +78,16 @@ meter.karmaSprite.element = Futile.atlasManager.GetElementWithName("smallKarma0"
         Near(82, meter.karmaSprite.x); Near(61, meter.karmaSprite.y); Near(0.4f, meter.karmaSprite.alpha);
         True(meter.karmaSprite.color.r == 1f && meter.karmaSprite.color.g == 1f && meter.karmaSprite.color.b == 1f,
             "custom texture must keep its source colors through native white tint");
-        object state = ((System.Collections.IDictionary)Field(artwork, "meters"))[meter];
-        var frame = (TriangleMesh)Field(state, "Frame");
-        True(frame != null && frame.isVisible, "ordinary native-style outer frame must be visible for unreinforced Karma");
-        AssertRingBounds(frame, 82, 61, 22.5f);
+        True(((System.Collections.ICollection)Field(hud.fContainers[1], "_childNodes")).Count == 0,
+            "custom artwork must not add an ordinary circular HUD frame");
         meter.Draw(0.5f);
         Call(artwork, "AfterDraw", meter);
         Equal(1, attempted.Count); Equal(1, loaded.Count);
 
-        iconScale = 1.5f;
+        iconScale = 1.6f;
         meter.karmaSprite.scale = 1f;
         Call(artwork, "AfterDraw", meter);
-        Near(45f / 256f * 1.5f, meter.karmaSprite.scaleX); Near(45f / 256f * 1.5f, meter.karmaSprite.scaleY);
+        Near(45f / 256f * 1.6f, meter.karmaSprite.scaleX); Near(45f / 256f * 1.6f, meter.karmaSprite.scaleY);
         Near(0.4f, meter.karmaSprite.alpha);
 
         meter.showAsReinforced = true;
@@ -97,9 +95,9 @@ meter.karmaSprite.element = Futile.atlasManager.GetElementWithName("smallKarma0"
         FSprite nativeReinforcement = meter.ringSprite;
         meter.karmaSprite.scale = 1f;
         Call(artwork, "AfterDraw", meter);
-        True(ReferenceEquals(nativeReinforcement, meter.ringSprite) && nativeReinforcement.isVisible,
-            "native reinforcement ring must remain untouched");
-        True(!frame.isVisible, "ordinary frame must not cover the native reinforced ring");
+        True(ReferenceEquals(nativeReinforcement, meter.ringSprite) && meter.showAsReinforced,
+            "removing the reinforced ring visual must not change reinforcement state");
+        Near(0, nativeReinforcement.alpha);
 
         meter.displayKarma = new RWCustom.IntVector2(1, 9);
         FAtlasElement nativeLevel2 = Element("NativeLevel2", 41, 41);
@@ -108,7 +106,7 @@ meter.karmaSprite.element = Futile.atlasManager.GetElementWithName("smallKarma0"
         Call(artwork, "AfterUpdateGraphic", meter);
         Call(artwork, "AfterDraw", meter);
         True(ReferenceEquals(nativeLevel2, meter.karmaSprite.element), "unfinished level 2 must retain its native glyph");
-        True(!frame.isVisible, "native fallback must not retain the custom ordinary frame");
+        Near(0.6f, nativeReinforcement.alpha); // Missing-art fallback restores the original visual.
         Equal(2, attempted.Count); Equal(1, loaded.Count);
         Call(artwork, "AfterDraw", meter);
         Equal(2, attempted.Count);
@@ -133,8 +131,8 @@ meter.karmaSprite.element = Futile.atlasManager.GetElementWithName("smallKarma0"
         Near(45f / 256f, continueMeter.karmaSprite.scaleX);
         Near(150, continueMeter.karmaSprite.x); Near(123, continueMeter.karmaSprite.y);
         Near(0.4f, continueMeter.karmaSprite.alpha);
-        object continueState = ((System.Collections.IDictionary)Field(artwork, "meters"))[continueMeter];
-        AssertRingBounds((TriangleMesh)Field(continueState, "Frame"), 150, 123, 22.5f);
+        True(((System.Collections.ICollection)Field(continueHud.fContainers[1], "_childNodes")).Count == 0,
+            "continue-page artwork must not add a circular frame");
         continuePage.slugcatNumber = new SlugcatStats.Name("White", false);
         continueMeter.Draw(0.5f); Call(artwork, "AfterDraw", continueMeter);
         True(ReferenceEquals(native, continueMeter.karmaSprite.element), "another character's continue-page HUD must keep its native icon");
@@ -157,54 +155,49 @@ meter.karmaSprite.element = Futile.atlasManager.GetElementWithName("smallKarma0"
         meter.showAsReinforced = false;
         meter.karmaSprite.scale = 1f;
         Call(artwork, "AfterDraw", meter);
-        True(frame.isVisible, "returning to a level with artwork must restore its owned frame");
+        True(ReferenceEquals(custom, meter.karmaSprite.element), "returning to drawn artwork restores the glyph only");
         Call(artwork, "AfterClearSprites", meter);
         True(ReferenceEquals(native, meter.karmaSprite.element), "HUD cleanup must restore the native glyph");
-        True(frame.container == null, "HUD cleanup must remove the owned frame from its Futile container");
+        Near(0.6f, nativeReinforcement.alpha);
 
         Call(artwork, "AfterDraw", meter);
-        state = ((System.Collections.IDictionary)Field(artwork, "meters"))[meter];
-        frame = (TriangleMesh)Field(state, "Frame");
         Call(artwork, "Dispose");
-        True(frame == null || frame.container == null, "component disposal must remove any surviving owned frame");
+        True(((System.Collections.ICollection)Field(hud.fContainers[1], "_childNodes")).Count == 0);
         True(ReferenceEquals(native, meter.karmaSprite.element), "component disposal must restore native artwork");
-        WriteKarmaPreview(KarmaUserImage, 45f / 256f);
+        WriteKarmaPreview(KarmaUserImage, 45f / 256f * 1.6f);
 
     }
 
     private static void WriteKarmaPreview(string imagePath, float productionScale)
     {
-        Directory.CreateDirectory(Path.Combine("artifacts", "karma-artwork"));
+        string directory = Path.Combine("artifacts", "karma-artwork", "frameless-clarity");
+        Directory.CreateDirectory(directory);
         using (var source = new Bitmap(imagePath))
-        using (var canvas = new Bitmap(500, 190))
+        using (var canvas = new Bitmap(640, 290))
         using (var graphics = System.Drawing.Graphics.FromImage(canvas))
-        using (var backgroundA = new SolidBrush(System.Drawing.Color.FromArgb(30, 37, 49)))
-        using (var backgroundB = new SolidBrush(System.Drawing.Color.FromArgb(40, 48, 62)))
         using (var ring = new Pen(System.Drawing.Color.FromArgb(235, 255, 245, 205), 3f))
         using (var text = new SolidBrush(System.Drawing.Color.White))
         using (var heading = new Font("Arial", 12, FontStyle.Bold))
         using (var body = new Font("Arial", 9, FontStyle.Regular))
         {
             graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-            graphics.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+            graphics.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBilinear;
             graphics.Clear(System.Drawing.Color.FromArgb(22, 28, 39));
-            for (int y = 25; y < 170; y += 15)
-                for (int x = 25; x < 170; x += 15)
-                    graphics.FillRectangle(((x / 15 + y / 15) & 1) == 0 ? backgroundA : backgroundB, x, y, 15, 15);
-            const float previewScale = 3f;
-            float iconWidth = source.Width * productionScale * previewScale;
-            float iconHeight = source.Height * productionScale * previewScale;
-            float centerX = 97.5f, centerY = 97.5f;
-            graphics.DrawImage(source, centerX - iconWidth / 2, centerY - iconHeight / 2, iconWidth, iconHeight);
-            float radius = 22.5f * previewScale;
-            graphics.DrawEllipse(ring, centerX - radius, centerY - radius, radius * 2, radius * 2);
-            graphics.DrawString("Radiance Karma · level 1", heading, text, 190, 48);
-            graphics.DrawString($"Real user PNG: {source.Width} × {source.Height}", body, text, 190, 76);
-            graphics.DrawString($"Native fit: {45f / Math.Max(source.Width, source.Height):0.0000} × 45px", body, text, 190, 96);
-            graphics.DrawString("Original alpha; native position and fade", body, text, 190, 116);
-            graphics.DrawString("Rebuilt thin frame; native reinforce ring stays", body, text, 190, 136);
-            graphics.DrawString("Offline software preview — not Unity/GPU capture", body, text, 190, 158);
-            canvas.Save(Path.Combine("artifacts", "karma-artwork", "karma-01-native-footprint-preview.png"));
+            const float zoom = 3f;
+            float before = 45f / Math.Max(source.Width, source.Height);
+            float w = source.Width * before * zoom, h = source.Height * before * zoom;
+            graphics.DrawImage(source, 100 - w/2, 135 - h/2, w, h);
+            graphics.DrawEllipse(ring, 100 - 22.5f*zoom, 135 - 22.5f*zoom, 45f*zoom, 45f*zoom);
+            w = source.Width * productionScale * zoom; h = source.Height * productionScale * zoom;
+            graphics.DrawImage(source, 330 - w/2, 135 - h/2, w, h);
+            graphics.DrawString("Before: 1x / framed", heading, text, 22, 16);
+            graphics.DrawString("After: 1.6x / no frame", heading, text, 232, 16);
+            graphics.DrawString("Real user PNG", body, text, 460, 100);
+            graphics.DrawString("45px -> 72px canvas", body, text, 460, 122);
+            graphics.DrawString("3x viewing zoom", body, text, 460, 144);
+            graphics.DrawString("Original image unchanged", body, text, 460, 166);
+            graphics.DrawString("Offline software geometry preview; not Unity/GPU capture", body, text, 140, 265);
+            canvas.Save(Path.Combine(directory, "frameless-clarity-preview.png"));
         }
     }
     private static void KarmaLadderArtworkNative()
@@ -221,7 +214,7 @@ meter.karmaSprite.element = Futile.atlasManager.GetElementWithName("smallKarma0"
         string pluginLocation = Path.Combine(modRoot, "newest", "plugins", "TheRadiance.dll");
         int loads = 0;
         var warnings = new List<string>();
-        Func<string, bool> exists = path => File.Exists(path);
+        Func<string, bool> exists = path => Path.GetFileName(path) == "karma_01.png" && File.Exists(path);
         Func<string, string, FAtlasElement> loader = (path, name) => {
             loads++;
             using (var bitmap = new Bitmap(path)) return Element(name, bitmap.Width, bitmap.Height);
@@ -259,11 +252,13 @@ meter.karmaSprite.element = Futile.atlasManager.GetElementWithName("smallKarma0"
         float fit = 90f / 256f;
         Near(fit, symbol.sprites[0].scaleX); Near(0.72f * fit, symbol.sprites[0].scaleY);
         Near(321, symbol.sprites[0].x); Near(247, symbol.sprites[0].y); Near(0.65f, symbol.sprites[0].alpha);
-        True(ReferenceEquals(ring, symbol.sprites[1]) && ring.color.g == 0.8f && ring.alpha == 0.55f,
-            "native KarmaLadder ring and its emphasis state must remain unchanged");
+        True(ReferenceEquals(ring, symbol.sprites[1]) && ring.color.g == 0.8f,
+            "native KarmaLadder ring object remains owned by the native menu");
+        Near(0, ring.alpha);
 
         // A second native GrafUpdate resets vertical squash; replacement must not compound its fit.
         symbol.sprites[0].scaleX = 1f; symbol.sprites[0].scaleY = 0.5f;
+        ring.alpha = 0.55f; // Native GrafUpdate redraws the ring before our suppression.
         Call(artwork, "AfterKarmaSymbolGrafUpdate", symbol);
         Near(fit, symbol.sprites[0].scaleX); Near(0.5f * fit, symbol.sprites[0].scaleY);
         Equal(1, loads);
@@ -277,6 +272,7 @@ meter.karmaSprite.element = Futile.atlasManager.GetElementWithName("smallKarma0"
         Call(artwork, "AfterKarmaSymbolGrafUpdate", symbol);
         True(ReferenceEquals(nativeLevel2, symbol.sprites[0].element), "missing level 2 PNG must preserve its native KarmaLadder icon");
         Near(1f, symbol.sprites[0].scaleX); Near(0.6f, symbol.sprites[0].scaleY);
+        Near(0.55f, ring.alpha);
         Equal(1, loads);
 
         var otherSleep = Bare<Menu.SleepAndDeathScreen>();
@@ -296,10 +292,12 @@ meter.karmaSprite.element = Futile.atlasManager.GetElementWithName("smallKarma0"
 
         symbol.displayKarma = new RWCustom.IntVector2(0, 9);
         symbol.sprites[0].element = native;
+        ring.alpha = 0.55f;
         Call(artwork, "AfterKarmaSymbolGrafUpdate", symbol);
         Call(artwork, "AfterKarmaSymbolRemoveSprites", symbol);
         True(ReferenceEquals(native, symbol.sprites[0].element), "removing a ladder symbol must restore its native element");
         Near(1f, symbol.sprites[0].scaleX); Near(0.6f, symbol.sprites[0].scaleY);
+        Near(0.55f, ring.alpha);
         Call(artwork, "Dispose");
     }
     private static object Field(object target, string name)

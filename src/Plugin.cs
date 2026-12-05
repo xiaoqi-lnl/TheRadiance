@@ -166,8 +166,8 @@ public sealed class Plugin : BaseUnityPlugin
             () => featherScale.Value, () => featherWidth.Value, () => featherSpread.Value,
             message => Logger.LogWarning(message));
         featherTail.Attach();
-        karmaIconScale = Config.Bind("KarmaArtwork", "IconScale", 1f,
-            new ConfigDescription("Scale for custom Radiance Karma icons within the native symbol footprint.", new AcceptableValueRange<float>(0.25f, 3f)));
+        karmaIconScale = Config.Bind("KarmaArtwork", "IconScale", 1.6f,
+            new ConfigDescription("Scale for frameless custom Radiance Karma artwork; 1.6 improves fine-detail visibility.", new AcceptableValueRange<float>(0.25f, 3f)));
         karmaArtwork = new KarmaArtwork(Info.Location, IsRadiance, () => karmaIconScale.Value, message => Logger.LogWarning(message));
         karmaArtwork.Attach();
         flightGravityScale = Config.Bind("Flight", "GravityScale", FlightMath.DefaultGravityScale,

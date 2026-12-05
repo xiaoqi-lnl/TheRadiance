@@ -11,7 +11,6 @@ internal sealed class KarmaArtwork : IDisposable
 {
     internal const string DefaultDirectory = "illustrations/karma";
     private const float NativeDiameter = 45f;
-    private const int FrameSegments = 48;
     private static readonly string[] AtlasNames = {
         "theradiance_karma_art_01_v1", "theradiance_karma_art_02_v1", "theradiance_karma_art_03_v1",
         "theradiance_karma_art_04_v1", "theradiance_karma_art_05_v1", "theradiance_karma_art_06_v1",
@@ -58,6 +57,7 @@ internal sealed class KarmaArtwork : IDisposable
 
     private void DrawHook(On.HUD.KarmaMeter.orig_Draw orig, KarmaMeter self, float timeStacker)
     {
+        if (meters.TryGetValue(self, out MeterState state)) state.Ring.Restore();
         orig(self, timeStacker);
         AfterDraw(self);
     }
@@ -84,6 +84,7 @@ internal sealed class KarmaArtwork : IDisposable
     private void KarmaSymbolGrafUpdateHook(On.Menu.KarmaLadder.KarmaSymbol.orig_GrafUpdate orig,
         Menu.KarmaLadder.KarmaSymbol self, float timeStacker)
     {
+        if (ladderSymbols.TryGetValue(self, out LadderState state)) state.Ring.Restore();
         orig(self, timeStacker);
         AfterKarmaSymbolGrafUpdate(self);
     }
@@ -135,14 +136,13 @@ internal sealed class KarmaArtwork : IDisposable
         sprite.scaleX = nativeScale * fit;
         sprite.scaleY = nativeScale * fit;
 
-        UpdateFrame(meter, state, nativeScale);
+        state.Ring.Hide(meter.ringSprite);
     }
 
     internal void AfterClearSprites(KarmaMeter meter)
     {
         if (meter == null || !meters.TryGetValue(meter, out MeterState state)) return;
         Restore(meter, state);
-        if (state.Frame != null) state.Frame.RemoveFromContainer();
         meters.Remove(meter);
     }
 
@@ -177,6 +177,7 @@ internal sealed class KarmaArtwork : IDisposable
         sprite.element = custom;
         sprite.scaleX = nativeScaleX * fit;
         sprite.scaleY *= fit;
+        state.Ring.Hide(symbol.sprites[symbol.RingSprite]);
     }
 
     internal void AfterKarmaSymbolRemoveSprites(Menu.KarmaLadder.KarmaSymbol symbol)
@@ -232,6 +233,7 @@ internal sealed class KarmaArtwork : IDisposable
     {
         if (symbol.sprites == null || symbol.sprites.Length <= symbol.KarmaSprite || state.NativeElement == null) return;
         FSprite sprite = symbol.sprites[symbol.KarmaSprite];
+        state.Ring.Restore();
         if (state.CustomElement == null) return;
         if (ReferenceEquals(sprite.element, state.CustomElement))
         {
@@ -271,48 +273,7 @@ internal sealed class KarmaArtwork : IDisposable
     {
         if (meter.karmaSprite != null && state.NativeElement != null &&
             ReferenceEquals(meter.karmaSprite.element, state.CustomElement)) meter.karmaSprite.element = state.NativeElement;
-        if (state.Frame != null) state.Frame.isVisible = false;
-    }
-
-    private void UpdateFrame(KarmaMeter meter, MeterState state, float nativeScale)
-    {
-        if (meter.showAsReinforced)
-        {
-            if (state.Frame != null) state.Frame.isVisible = false;
-            return; // The native reinforced ring remains owned and drawn by KarmaMeter.
-        }
-        if (state.Frame == null)
-        {
-            state.Frame = CreateFrame();
-            meter.hud.fContainers[1].AddChild(state.Frame);
-        }
-        float radius = 22.5f * nativeScale;
-        float thickness = Mathf.Min(1.1f * nativeScale, radius * 0.4f);
-        Vector2 center = new Vector2(meter.karmaSprite.x, meter.karmaSprite.y);
-        for (int i = 0; i < FrameSegments; i++)
-        {
-            float a0 = Mathf.PI * 2f * i / FrameSegments;
-            float a1 = Mathf.PI * 2f * (i + 1) / FrameSegments;
-            state.Frame.MoveVertice(i * 4, center + new Vector2(Mathf.Cos(a0), Mathf.Sin(a0)) * radius);
-            state.Frame.MoveVertice(i * 4 + 1, center + new Vector2(Mathf.Cos(a0), Mathf.Sin(a0)) * (radius - thickness));
-            state.Frame.MoveVertice(i * 4 + 2, center + new Vector2(Mathf.Cos(a1), Mathf.Sin(a1)) * radius);
-            state.Frame.MoveVertice(i * 4 + 3, center + new Vector2(Mathf.Cos(a1), Mathf.Sin(a1)) * (radius - thickness));
-        }
-        state.Frame.color = meter.karmaSprite.color;
-        state.Frame.alpha = meter.karmaSprite.alpha;
-        state.Frame.isVisible = true;
-    }
-
-    private static TriangleMesh CreateFrame()
-    {
-        var triangles = new TriangleMesh.Triangle[FrameSegments * 2];
-        for (int i = 0; i < FrameSegments; i++)
-        {
-            int v = i * 4;
-            triangles[i * 2] = new TriangleMesh.Triangle(v, v + 1, v + 2);
-            triangles[i * 2 + 1] = new TriangleMesh.Triangle(v + 2, v + 1, v + 3);
-        }
-        return new TriangleMesh("Futile_White", triangles, false, false);
+        state.Ring.Restore();
     }
 
     private FAtlasElement GetElement(int index)
@@ -379,12 +340,37 @@ internal sealed class KarmaArtwork : IDisposable
         foreach (KeyValuePair<KarmaMeter, MeterState> entry in meters)
         {
             Restore(entry.Key, entry.Value);
-            entry.Value.Frame?.RemoveFromContainer();
         }
         meters.Clear();
         foreach (KeyValuePair<Menu.KarmaLadder.KarmaSymbol, LadderState> entry in ladderSymbols)
             Restore(entry.Key, entry.Value);
         ladderSymbols.Clear();
+    }
+
+    // Hide only the local icon border; keep all native ring objects and game state intact.
+    private sealed class RingState
+    {
+        private FSprite sprite;
+        private float nativeAlpha;
+
+        internal void Hide(FSprite current)
+        {
+            if (current == null) { Restore(); return; }
+            if (!ReferenceEquals(sprite, current))
+            {
+                Restore();
+                sprite = current;
+                nativeAlpha = current.alpha;
+            }
+            else if (current.alpha != 0f) nativeAlpha = current.alpha;
+            current.alpha = 0f;
+        }
+
+        internal void Restore()
+        {
+            if (sprite != null && sprite.alpha == 0f) sprite.alpha = nativeAlpha;
+            sprite = null;
+        }
     }
 
     private sealed class LadderState
@@ -394,11 +380,12 @@ internal sealed class KarmaArtwork : IDisposable
         internal float NativeScaleX;
         internal float NativeScaleY;
         internal bool NativeScaleXCaptured;
+        internal readonly RingState Ring = new RingState();
     }
     private sealed class MeterState
     {
         internal FAtlasElement NativeElement;
         internal FAtlasElement CustomElement;
-        internal TriangleMesh Frame;
+        internal readonly RingState Ring = new RingState();
     }
 }
