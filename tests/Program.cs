@@ -53,6 +53,8 @@ var cases = new (string, Action)[] {
         True(FaithCarryoverRules.TryParseEntry(record, out int slot, out decimal restored));
         Equal(2, slot);
         if (exact != restored) throw new Exception("decimal faith precision changed during save serialization");
+        FaithState state = FaithState.FromExact(restored, 0);
+        if (state.ExactRemaining != exact) throw new Exception("restored FaithState lost decimal precision");
     }),
     ("Updating one carryover slot preserves every other player balance", () => {
         var records = new List<string> { FaithCarryoverRules.FormatEntry(0, 8.5m), FaithCarryoverRules.FormatEntry(1, 22.25m) };
