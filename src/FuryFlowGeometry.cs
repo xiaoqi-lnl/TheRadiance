@@ -76,6 +76,17 @@ internal static class FuryFlowGeometry
             BuildPath(path, width, height, time, vertices, colors, path * VerticesPerPath);
     }
 
+    internal static void ScaleVertexAlpha(Color[] colors, float opacity)
+    {
+        if (colors == null) throw new ArgumentNullException(nameof(colors));
+        for (int i = 0; i < colors.Length; i++)
+        {
+            Color color = colors[i];
+            color.a *= opacity;
+            colors[i] = color;
+        }
+    }
+
     private static void BuildPath(int pathIndex, float width, float height, float time,
         Vector2[] vertices, Color[] colors, int vertexOffset)
     {

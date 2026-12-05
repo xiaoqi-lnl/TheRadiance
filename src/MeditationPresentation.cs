@@ -311,7 +311,9 @@ internal sealed class MeditationPresentation
             float maskOpacity = fade.Alpha / FuryFlowGeometry.MaxAlpha;
             FuryFlowGeometry.BuildPaths(size.x, size.y, flowClock,
                 maskMesh.vertices, maskMesh.verticeColors);
-            maskMesh.alpha = maskOpacity;
+            // TriangleMesh.alpha rewrites every custom vertex alpha; keep the
+            // spatial soft edge by multiplying the freshly generated profile.
+            FuryFlowGeometry.ScaleVertexAlpha(maskMesh.verticeColors, maskOpacity);
             maskMesh.isVisible = fade.Alpha > 0f;
             maskMesh.Refresh();
             if (art == null) return;
@@ -371,7 +373,7 @@ internal sealed class MeditationPresentation
             // Original 21-part Fury placement becomes 63 flowing, forked ribbons.
             // Per-vertex alpha feathers the cross-section and both ends.
             TriangleMesh.Triangle[] triangles = FuryFlowGeometry.CreateTriangles();
-            var mesh = new TriangleMesh("Futile_White", triangles, true, false) { alpha = 1f, isVisible = false };
+            var mesh = new TriangleMesh("Futile_White", triangles, true, false) { isVisible = false };
             int vertexCount = FuryFlowGeometry.PathCount * FuryFlowGeometry.VerticesPerPath;
             if (mesh.vertices == null || mesh.vertices.Length != vertexCount ||
                 mesh.verticeColors == null || mesh.verticeColors.Length != vertexCount)

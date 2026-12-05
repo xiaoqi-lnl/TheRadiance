@@ -125,6 +125,16 @@ internal static class MeditationPresentationTests
         float peak = 0f;
         foreach (Color vertexColor in colors) peak = Math.Max(peak, vertexColor.a);
         if (peak < .14f || peak > .18f) throw new Exception($"Fury filter alpha outside intended range: {peak}");
+        fury.GetMethod("ScaleVertexAlpha", All).Invoke(null, new object[] { colors, .5f });
+        float fadedPeak = 0f;
+        bool keepsSoftProfile = false;
+        foreach (Color vertexColor in colors)
+        {
+            fadedPeak = Math.Max(fadedPeak, vertexColor.a);
+            keepsSoftProfile |= vertexColor.a > 0f && vertexColor.a < .09f;
+        }
+        Near(.09f, fadedPeak);
+        Equal(true, keepsSoftProfile); // Fade scales vertex opacity without flattening its soft edge.
 
         Type plume = Find("MeditationFeatherDynamics");
         Equal(24, plume.GetField("TotalLimit", All).GetRawConstantValue());
