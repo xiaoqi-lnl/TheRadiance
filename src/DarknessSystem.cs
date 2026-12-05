@@ -18,6 +18,8 @@ internal sealed class DarknessSystem
         internal double Sample,GaspCycle;
         internal int Ticks;
         internal Room SwordRoom;
+        internal int EffectiveTier;
+        internal bool HasEffectiveTier;
     }
     private readonly ConditionalWeakTable<AbstractCreature,State> states=new();
     private readonly Func<Player,bool> isRadiance;
@@ -63,8 +65,11 @@ internal sealed class DarknessSystem
     private State For(Player player)=>states.GetValue(player.abstractCreature,_=>new State());
     internal DarknessProfile Profile(Player player)
     {
-        if(!enabled.Value||player?.abstractCreature==null)return DarknessProfile.Normal;
-        int tier=For(player).Band.Tier;
+        if(!enabled.Value||player?.abstractCreature==null||!isRadiance(player))return DarknessProfile.Normal;
+        int environmentTier=For(player).Band.Tier;
+        int tier=DivineProgression.TryGetTier(player,out int divineTier)
+            ? DarknessRules.EffectiveTier(environmentTier,divineTier) : environmentTier;
+        if(tier<=0)return DarknessProfile.Normal;
         return new DarknessProfile(tier,costs[tier].Value,damage[tier].Value,windup[tier].Value,flight[tier].Value);
     }
     internal void Tick(Player player,double dt,bool active,bool supported,FlightState flying)
@@ -73,7 +78,7 @@ internal sealed class DarknessSystem
         => TickCore(player,dt,active,supported,flying,faith);
     private void TickCore(Player player,double dt,bool active,bool supported,FlightState flying,FaithState faith)
     {
-        if(player?.abstractCreature==null||!active)return;
+        if(player?.abstractCreature==null||!active||!isRadiance(player))return;
         var s=For(player);
         if(enabled.Value)
         {
@@ -84,6 +89,8 @@ internal sealed class DarknessSystem
         }
         s.Ticks++;
         var p=Profile(player);
+        if(s.HasEffectiveTier&&s.EffectiveTier>=3&&p.Tier<3)s.Controls.ClearExpiredInterruption();
+        s.EffectiveTier=p.Tier;s.HasEffectiveTier=true;
         s.Tremor.Advance(dt,true,p.Tier,p.Tier>=3?tier3Interval.Value:tremorInterval.Value,tremorSeconds.Value,interruptSeconds.Value);
         s.GaspCycle=p.Tier>=3?(s.GaspCycle+Math.Max(0,dt)*4)%1:0;
         if(faith==null)
@@ -104,9 +111,14 @@ internal sealed class DarknessSystem
         double fee=For(player).Flight.Overtime(dt,false,true,Profile(player).FlightSeconds)*overtimeRate.Value;
         return fee<=1e-9 || (faith!=null&&faith.Remaining>0&&faith.Remaining+1e-9>=fee);
     }
-    internal double MovementMultiplier(Player player)=>enabled.Value?movement[Profile(player).Tier].Value:1;
+    internal double MovementMultiplier(Player player)
+    {
+        if(!enabled.Value)return 1;
+        int tier=Profile(player).Tier;
+        return tier<=0?1:movement[tier].Value;
+    }
     internal bool ControlsInterrupted(Player player)=>Profile(player).Tier>=3&&For(player).Tremor.Interrupted;
-    internal bool JumpBlocked(Player player)=>enabled.Value&&For(player).Controls.JumpBlocked;
+    internal bool JumpBlocked(Player player)=>enabled.Value&&For(player).Controls.ShouldBlockJump;
     internal void ObserveThrow(Player player,bool held,bool released)
     {
         var controls=For(player).Controls;
@@ -119,8 +131,8 @@ internal sealed class DarknessSystem
         if(!enabled.Value){controls.Reset();return;}
         bool interrupted=ControlsInterrupted(player);controls.ObserveJump(interrupted,jumpHeld,jumpReleased);
         if(interrupted)DarknessMovement.StopInput(player);
-        if(controls.JumpBlocked)DarknessMovement.StopJump(player);
-        if(controls.ThrowBlocked){var input=player.input[0];input.thrw=false;player.input[0]=input;}
+        if(controls.ShouldBlockJump)DarknessMovement.StopJump(player);
+        if(controls.ShouldBlockThrow){var input=player.input[0];input.thrw=false;player.input[0]=input;}
     }
     internal double TremorOffset(Player player)=>Profile(player).Tier is 1 or 2?For(player).Tremor.Offset:0;
     internal bool ApplyGasp(PlayerGraphics graphics)
@@ -133,13 +145,13 @@ internal sealed class DarknessSystem
         if(player.lungsExhausted||player.exhausted)return false;
         DarknessGasp.Apply(graphics,For(player).GaspCycle);return true;
     }
-    internal DarknessProfile SwordProfile(Player player) { var s=For(player);return s.Sword.Active&&s.SwordRoom==player.room?s.Sword.Profile:Profile(player); }
+    internal DarknessProfile SwordProfile(Player player)=>Profile(player);
     internal bool PrepareSword(Player player,double dt,bool eligible,out DarknessProfile profile)
     {
         var s=For(player);profile=Profile(player);
         if(s.SwordRoom!=player.room){s.Sword.Reset();s.SwordRoom=player.room;}
         if(!eligible){s.Sword.Reset();return false;}
-        if(!s.Sword.Active)s.Sword.Begin(profile);
+        if(!s.Sword.Active)s.Sword.Begin(profile);else s.Sword.Update(profile);
         profile=s.Sword.Profile;
         return s.Sword.Advance(dt,true);
     }
@@ -147,8 +159,10 @@ internal sealed class DarknessSystem
     internal string Status(Player player)
     {
         if(!enabled.Value||!showStatus.Value||player?.abstractCreature==null)return "";
-        var p=Profile(player);double remaining=For(player).Flight.Remaining(p.FlightSeconds);
-        return "  DARK "+p.Tier+"  FLIGHT "+(double.IsPositiveInfinity(remaining)?"INF":remaining<=1e-8?"FAITH "+overtimeRate.Value.ToString("F1",System.Globalization.CultureInfo.InvariantCulture)+"/s":remaining.ToString("F1",System.Globalization.CultureInfo.InvariantCulture)+"s");
+        var state=For(player);var p=Profile(player);int environmentTier=state.Band.Tier;
+        string level=environmentTier==p.Tier?"DARK "+environmentTier:p.Tier==0?"DARK "+environmentTier+" IMMUNE":"DARK "+environmentTier+"→"+p.Tier;
+        double remaining=state.Flight.Remaining(p.FlightSeconds);
+        return "  "+level+"  FLIGHT "+(double.IsPositiveInfinity(remaining)?"INF":remaining<=1e-8?"FAITH "+overtimeRate.Value.ToString("F1",System.Globalization.CultureInfo.InvariantCulture)+"/s":remaining.ToString("F1",System.Globalization.CultureInfo.InvariantCulture)+"s");
     }
     internal int VisualTick(Player player)=>player?.abstractCreature==null?0:For(player).Ticks;
     private double Sample(Player player,double previous)

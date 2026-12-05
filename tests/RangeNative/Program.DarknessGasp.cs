@@ -5,6 +5,7 @@ internal static partial class Program
 {
     private static object FreshGaspSystem(Fixture f,out ConfigFile cfg,out object fly)
     {
+        f.Owner.room.game.GetStorySession.saveState.deathPersistentSaveData.karma=0;
         object system=DarkSystem(f,out cfg,1,0);cfg.Bind("DarknessWeakness","StableSeconds",.25d).Value=0;
         fly=Activator.CreateInstance(Plugin.GetType("TheRadiance.FlightState",true),true);
         system.GetType().GetMethod("Tick",Hidden).Invoke(system,new[]{(object)f.Owner,0d,true,false,fly});return system;

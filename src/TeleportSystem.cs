@@ -19,7 +19,7 @@ internal sealed class TeleportSystem
         internal bool ShownValid, DrawnValid, HasDrawn;
         internal bool WindupSoundPlayed, HasWeakness, Preparing;
         internal DarknessProfile Weakness=DarknessProfile.Normal;
-        internal double PrepareRemaining;
+        internal double PrepareRemaining,PrepareElapsed;
         internal Vector2 Destination;
     }
     private readonly Dictionary<Player, Session> sessions = new();
@@ -72,7 +72,9 @@ internal sealed class TeleportSystem
             // Keep observing the real edge while this cast prepares; a held new press can aim the next cast.
             session.State.Step(true,controlsActive,grabDown,direction.sqrMagnitude>0.01f,true);
             if(!active)return false;
-            session.PrepareRemaining-=1d/40d;
+            session.Weakness=WeaknessProfile?.Invoke(player)??DarknessProfile.Normal;session.HasWeakness=true;
+            session.PrepareElapsed+=1d/40d;
+            session.PrepareRemaining=Math.Max(0,session.Weakness.AddedWindup-session.PrepareElapsed);
             if(session.PrepareRemaining>1e-9)return false;
             bool completed=TryCast(player,faith,session.State,session.Destination,effectiveRange,session.Weakness.Cost(cost),cooldown,resetFeathers);
             if(completed){SkillAudio.Play(SkillSoundEvent.PlayerAppear,room,player.mainBodyChunk.pos);recordTeleportAppearance?.Invoke(player);}
@@ -96,9 +98,9 @@ internal sealed class TeleportSystem
                 room.AddObject(session.Preview);
             }
             session.Shown = found ?? player.mainBodyChunk.pos + direction * effectiveRange;
-            var weakness=session.HasWeakness?session.Weakness:(WeaknessProfile?.Invoke(player)??DarknessProfile.Normal);
+            var weakness=WeaknessProfile?.Invoke(player)??DarknessProfile.Normal;
+            session.Weakness=weakness;session.HasWeakness=true;
             session.ShownValid = found.HasValue && session.State.Ready && faith.Remaining > 0 && faith.Remaining >= weakness.Cost(cost);
-            if(session.ShownValid&&!session.HasWeakness){session.Weakness=weakness;session.HasWeakness=true;}
             session.Preview.SetTarget(session.Shown, direction, session.ShownValid);
             if (session.ShownValid && !session.WindupSoundPlayed)
             {
@@ -107,10 +109,17 @@ internal sealed class TeleportSystem
             }
             return false;
         }
-        bool requested = input == TeleportInput.Cast && session.Room == room && session.HasDrawn && session.DrawnValid;
+        bool requested = input == TeleportInput.Cast && session.Room == room && session.HasDrawn;
+        if(requested)
+        {
+            session.Weakness=WeaknessProfile?.Invoke(player)??DarknessProfile.Normal;session.HasWeakness=true;
+            session.DrawnValid=ValidDestination(room,player,session.Drawn,effectiveRange)&&session.State.Ready
+                &&faith.Remaining>0&&faith.Remaining>=session.Weakness.Cost(cost);
+            requested=session.DrawnValid;
+        }
         if(requested && session.Weakness.AddedWindup>0)
         {
-            session.Preparing=true;session.PrepareRemaining=session.Weakness.AddedWindup;session.Destination=session.Drawn;
+            session.Preparing=true;session.PrepareElapsed=0;session.PrepareRemaining=session.Weakness.AddedWindup;session.Destination=session.Drawn;
             session.Preview?.Destroy();session.Preview=null;return false;
         }
         bool cast=requested&&TryCast(player,faith,session.State,session.Drawn,effectiveRange,session.Weakness.Cost(cost),cooldown,resetFeathers);
@@ -128,7 +137,7 @@ internal sealed class TeleportSystem
         session.Preview?.Destroy();
         session.Preview=null; session.Room=null; session.ShownValid=false;
         session.HasDrawn=false; session.DrawnValid=false; session.WindupSoundPlayed=false;
-        session.HasWeakness=false;session.Weakness=DarknessProfile.Normal;session.Preparing=false;session.PrepareRemaining=0;
+        session.HasWeakness=false;session.Weakness=DarknessProfile.Normal;session.Preparing=false;session.PrepareRemaining=session.PrepareElapsed=0;
     }
 
     internal void CancelGame(RainWorldGame game)

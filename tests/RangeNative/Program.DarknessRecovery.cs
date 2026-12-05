@@ -37,7 +37,7 @@ internal static partial class Program
         True(TeleportMarker(f.Room)!=null,"held second press during preparation was lost");
     }    private static void DarknessFlightRuntimeNative()
     {
-        var f=new Fixture();object system=DarkSystem(f,out var cfg);var type=system.GetType();
+        var f=new Fixture();f.Owner.room.game.GetStorySession.saveState.deathPersistentSaveData.karma=0;object system=DarkSystem(f,out var cfg);var type=system.GetType();
         var flying=Activator.CreateInstance(Plugin.GetType("TheRadiance.FlightState",true),true);var ft=flying.GetType();
         Action<bool,bool> tick=(active,support)=>type.GetMethod("Tick",Hidden).Invoke(system,new[]{(object)f.Owner,.025d,active,support,flying});
         Action start=()=>ft.GetMethod("UpdateToggle",Hidden).Invoke(flying,new object[]{true,true,true,true,true});

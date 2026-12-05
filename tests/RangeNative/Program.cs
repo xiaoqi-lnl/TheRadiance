@@ -39,9 +39,9 @@ internal static partial class Program
             ("Darkness local body pose restores even when native drawing throws", DarknessBodyPoseNative),
 
             ("Darkness actual paid Orb uses its captured cost and damage", DarknessPaidOrbNative),
-            ("Darkness queued Orb keeps its snapshot when environment changes", DarknessQueuedOrbNative),
+            ("Darkness queued Orb updates its pending profile before release", DarknessQueuedOrbNative),
             ("Darkness paid spikes and 256 lane rain each scale one cost and damage", DarknessAreaSkillsNative),
-            ("Darkness teleport waits then spends one captured cost", DarknessTeleportNative),
+            ("Darkness teleport preparation follows the current darkness profile", DarknessTeleportNative),
             ("Darkness teleport accepts the next press immediately after preparation", DarknessTeleportNextPressNative),
             ("Darkness runtime flight drains pauses and only rests on stable support", DarknessFlightRuntimeNative),
             ("Darkness teleport cancels preparation when physical controls become inactive", DarknessTeleportInactiveControlsNative),

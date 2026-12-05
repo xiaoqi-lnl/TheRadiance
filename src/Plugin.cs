@@ -368,7 +368,7 @@ public sealed class Plugin : BaseUnityPlugin
         if(skills.Cast!=SkillIntent.None)
         {
             if(!castEligible || skills.CastRoom!=room){skills.ClearCast();skills.Input.Cancel();}
-            else if(attackActive){skills.CastRemaining-=SimulationStep;if(skills.CastRemaining<=1e-9)ResolveSkill(self,faith,skills);}
+            else if(attackActive&&skills.AdvanceCast(SimulationStep,WeaknessFor(self)))ResolveSkill(self,faith,skills);
         }
         Options.ControlSetup controls = FaceLaserInput.ControlsFor(self);
         bool lConflict = faceLaserKey.Value == meditationKey.Value || faceLaserKey.Value == groundSkillsKey.Value || FaceLaserInput.ThrowConflictReader(self, faceLaserKey.Value);
@@ -463,6 +463,7 @@ public sealed class Plugin : BaseUnityPlugin
         bool canContinueLaser=laserEffectInRoom && castEligible && SkillLearning.IsLearned(self, RadianceSkill.FaceLaser)
             && (room.shelterDoor==null || (!room.shelterDoor.IsOpening && !room.shelterDoor.IsClosing));
         bool wasTelegraphing=laserState.IsTelegraphing;
+        if(laserState.IsTelegraphing)skills.LaserWeakness=WeaknessFor(self);
         FaceLaserAction laserProgress=laserState.Advance(SimulationStep,attackActive,canContinueLaser,faith,
             skills.LaserWeakness.Cost(faceLaserCost.Value),skills.LaserWeakness.Windup(faceLaserTelegraph.Value),faceLaserCooldown.Value,faceLaserFlash.Value);
         if(wasTelegraphing&&attackActive&&canContinueLaser&&!laserState.IsActive&&faith.Remaining+1e-9<skills.LaserWeakness.Cost(faceLaserCost.Value))
@@ -625,14 +626,14 @@ public sealed class Plugin : BaseUnityPlugin
             default:return;
         }
         var weakness = WeaknessFor(player);
-        cost=weakness.Cost(cost); warning=weakness.Windup(warning);
+        cost=weakness.Cost(cost);double baseWarning=warning;warning=weakness.Windup(baseWarning);
         if(skills.Cooldown(intent)>0){if(intent==SkillIntent.Orb)skills.Input.StopOrbStream();skills.SetFeedback("SKILL: COOLDOWN");Logger?.LogInfo($"{intent} rejected; cooldown active.");return;}
         if(faith.Remaining<=0 || faith.Remaining+1e-9<cost){if(intent==SkillIntent.Orb)skills.Input.StopOrbStream();skills.SetFeedback("SKILL: LOW FAITH");Logger?.LogInfo($"{intent} rejected; insufficient faith.");return;}
         if(intent==SkillIntent.Orb && NearestSkillTarget(player,player.mainBodyChunk.pos)==null){skills.Input.WaitForOrbTarget();skills.SetFeedback(null);Logger?.LogInfo("HomingOrb waiting for an eligible target; held gesture retained.");return;}
         skills.SetFeedback(null);
         if(intent==SkillIntent.GroundSpikes && !GroundSpikesEffect.HasAnchors(player.room,maxSpikeAnchors.Value,spikeSpacing.Value)){skills.SetFeedback("SKILL: LOCKED");Logger?.LogInfo("GroundSpikes rejected: no anchors.");return;}
         skills.Weakness=weakness;
-        skills.Cast=intent;skills.CastRemaining=warning;skills.CastRoom=player.room;skills.Input.SetCasting(true);
+        skills.Cast=intent;skills.CastBaseWindup=baseWarning;skills.CastElapsed=0;skills.CastRemaining=warning;skills.CastRoom=player.room;skills.Input.SetCasting(true);
         if(warning>0){int warningLanes=intent==SkillIntent.SwordRain?RainLaneCount(player.room):1;skills.Warning=new SkillWarning(player,intent,maxSpikeAnchors.Value,spikeSpacing.Value,warningLanes);player.room.AddObject(skills.Warning);skillObjects.Add(skills.Warning);}
         if(warning<=0)ResolveSkill(player,faith,skills);
     }

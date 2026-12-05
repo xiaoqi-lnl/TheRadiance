@@ -134,20 +134,76 @@ internal static class FaceLaserPluginTests
         finally { reader.SetValue(null,oldReader); conflict.SetValue(null,oldConflict); release.SetValue(null,oldRelease); physical.SetValue(null,oldPhysical); }
     }
 
-    internal static void DarknessLaserUsesCapturedProfile()
+    internal static void DarknessLaserRecalculatesOnlyDarknessWindup()
     {
         var boundary=Plugin.Assembly.GetType("TheRadiance.FaceLaserInput",true);var reader=boundary.GetField("Reader",All);var old=reader.GetValue(null);bool down=true;
         reader.SetValue(null,new Func<KeyCode,bool>(key=>key==KeyCode.L&&down));
         try
         {
-            var f=new Fixture(20);var cfg=f.ConfigureDarkness();
+            var f=new Fixture(20);f.Player.room.game.GetStorySession.saveState.deathPersistentSaveData.karma=0;
+            var cfg=f.ConfigureDarkness();cfg.Bind("DarknessWeakness","StableSeconds",.25d).Value=0;
             f.Update(false,1);Near(20,f.Faith);Check(f.LaserPhase=="Telegraph","dark laser failed to prepare");
             down=false;cfg.Bind("DarknessWeakness","TestDarkness",-1d).Value=0;
-            for(int i=0;i<16;i++)f.Update(false,1);
-            Near(20,f.Faith);Check(f.LaserPhase=="Telegraph","dark laser fired before .44 seconds");
-            f.Update(false,1);Near(9.5,f.Faith);Check(f.LaserPhase=="Flash","captured dark laser did not fire once");
+            for(int i=0;i<6;i++)f.Update(false,1);
+            Near(20,f.Faith);Check(f.LaserPhase=="Telegraph","base telegraph was shortened or elapsed time restarted");
+            f.Update(false,1);Near(14,f.Faith);Check(f.LaserPhase=="Flash","laser did not commit once with the final immune profile");
+            object profile=f.SkillState.GetType().GetField("LaserWeakness",All).GetValue(f.SkillState);
+            Near(1,(double)profile.GetType().GetField("DamageMultiplier",All).GetValue(profile));
         }
         finally{reader.SetValue(null,old);}
+    }
+
+    internal static void DarknessEffectiveTierConsumersAndReleaseGuards()
+    {
+        var f=new Fixture(20);var save=f.Player.room.game.GetStorySession.saveState.deathPersistentSaveData;save.karma=6;
+        var cfg=f.ConfigureDarkness();var system=Plugin.GetField("darkness",All).GetValue(f.PluginInstance);var type=system.GetType();
+        var profileMethod=type.GetMethod("Profile",All);var movement=type.GetMethod("MovementMultiplier",All);var status=type.GetMethod("Status",All);var tick=type.GetMethod("TickPaid",All);
+        var flightType=Plugin.Assembly.GetType("TheRadiance.FlightState",true);var flight=Activator.CreateInstance(flightType,true);
+        flightType.GetMethod("UpdateToggle",All).Invoke(flight,new object[]{true,true,true,true,true});
+        Action<double> paidTick=dt=>tick.Invoke(system,new object[]{f.Player,dt,true,false,flight,f.FaithState});
+        Func<int> effective=()=>{object p=profileMethod.Invoke(system,new object[]{f.Player});return (int)p.GetType().GetField("Tier",All).GetValue(p);};
+        Func<string> statusText=()=>(string)status.Invoke(system,new object[]{f.Player});
+        paidTick(1.5);Near(2,effective());Near(.85,(double)movement.Invoke(system,new object[]{f.Player}));
+        object tierTwo=profileMethod.Invoke(system,new object[]{f.Player});Type profileType=tierTwo.GetType();
+        Near(1.4,(double)profileType.GetField("CostMultiplier",All).GetValue(tierTwo));Near(.75,(double)profileType.GetField("DamageMultiplier",All).GetValue(tierTwo));
+        Near(.16,(double)profileType.GetField("AddedWindup",All).GetValue(tierTwo));Near(3,(double)profileType.GetField("FlightSeconds",All).GetValue(tierTwo));
+        Check(!(bool)type.GetMethod("ControlsInterrupted",All).Invoke(system,new object[]{f.Player}),"mapped tier two retained tier-three interruption");
+        Check(statusText().Contains("DARK 3→2"),"HUD omitted environment-to-effective mapping");Near(20,f.Faith);
+
+        save.karma=5;flightType.GetMethod("Cancel",All).Invoke(flight,null);paidTick(.025);
+        Near(3,effective());Near(.65,(double)movement.Invoke(system,new object[]{f.Player}));
+        Check(statusText().Contains("DARK 3")&&statusText().Contains("FLIGHT 0.6s"),"7→6 did not restore tier-three profile while preserving spent flight budget");
+        cfg.Bind("DarknessWeakness","Tier3InterruptInterval",8d).Value=.5;
+        paidTick(.475);Check((bool)type.GetMethod("ControlsInterrupted",All).Invoke(system,new object[]{f.Player}),"tier three did not enter its control interruption");
+
+        var held=new Player.InputPackage();held.jmp=true;held.thrw=true;Set(f.Player,"input",new[]{held,held});
+        type.GetMethod("ObserveThrow",All).Invoke(system,new object[]{f.Player,true,false});
+        type.GetMethod("FilterInput",All).Invoke(system,new object[]{f.Player,true,false});
+        var stateTable=type.GetField("states",All).GetValue(system);
+        var playerState=stateTable.GetType().GetMethod("GetOrCreateValue").Invoke(stateTable,new object[]{f.Player.abstractCreature});
+        var controls=playerState.GetType().GetField("Controls",All).GetValue(playerState);
+        Check((bool)controls.GetType().GetProperty("JumpBlocked",All).GetValue(controls)&&(bool)controls.GetType().GetProperty("ThrowBlocked",All).GetValue(controls),"interruption did not latch held keys");
+
+        save.karma=6;paidTick(.025);Near(2,effective());
+        Check(!(bool)type.GetMethod("ControlsInterrupted",All).Invoke(system,new object[]{f.Player}),"7级仍继承三级输入打断");
+        Check(!(bool)controls.GetType().GetProperty("JumpBlocked",All).GetValue(controls)&&!(bool)controls.GetType().GetProperty("ThrowBlocked",All).GetValue(controls),"tier-three interruption locks were not cleared");
+        Check((bool)controls.GetType().GetProperty("JumpReleaseRequired",All).GetValue(controls)&&(bool)controls.GetType().GetProperty("ThrowReleaseRequired",All).GetValue(controls),"clearing interruption lost real-release protection");
+        Set(f.Player,"input",new[]{held,held});type.GetMethod("ObserveThrow",All).Invoke(system,new object[]{f.Player,true,false});type.GetMethod("FilterInput",All).Invoke(system,new object[]{f.Player,true,false});
+        Check(!f.Player.input[0].jmp&&!f.Player.input[0].thrw,"held keys generated a synthetic press when immunity returned");
+        var released=new Player.InputPackage();Set(f.Player,"input",new[]{released,released});
+        type.GetMethod("ObserveThrow",All).Invoke(system,new object[]{f.Player,false,true});type.GetMethod("FilterInput",All).Invoke(system,new object[]{f.Player,false,true});
+        var pressed=new Player.InputPackage();pressed.jmp=true;pressed.thrw=true;Set(f.Player,"input",new[]{pressed,pressed});
+        type.GetMethod("ObserveThrow",All).Invoke(system,new object[]{f.Player,true,false});type.GetMethod("FilterInput",All).Invoke(system,new object[]{f.Player,true,false});
+        Check(f.Player.input[0].jmp&&f.Player.input[0].thrw,"fresh physical presses remained blocked after release");
+
+        cfg.Bind("DarknessWeakness","Tier0Movement",1d).Value=.2;
+        save.karma=9;flightType.GetMethod("UpdateToggle",All).Invoke(flight,new object[]{true,true,true,true,true});double faithBefore=f.Faith;
+        paidTick(1);Near(0,effective());Check(statusText().Contains("DARK 3 IMMUNE"),"10级 did not display immunity");Near(1,(double)movement.Invoke(system,new object[]{f.Player}));Near(faithBefore,f.Faith);
+        object normal=profileMethod.Invoke(system,new object[]{f.Player});Type normalType=normal.GetType();
+        Near(1,(double)normalType.GetField("CostMultiplier",All).GetValue(normal));Near(1,(double)normalType.GetField("DamageMultiplier",All).GetValue(normal));
+        Near(0,(double)normalType.GetField("AddedWindup",All).GetValue(normal));Near(0,(double)normalType.GetField("FlightSeconds",All).GetValue(normal));
+        save.karma=8;paidTick(.025);Near(2,effective());
+        Check(statusText().Contains("DARK 3→2")&&statusText().Contains("FLIGHT 1.5s"),"10→9 did not restore tier-two effects and the pre-immunity flight fraction");Near(faithBefore,f.Faith);
     }
 
     internal static void SkillLearningAirMeditationUsesCurrentTier()
@@ -216,7 +272,7 @@ internal static class FaceLaserPluginTests
         reader.SetValue(null,new Func<KeyCode,bool>(key=>key==KeyCode.L));
         try
         {
-            var f=new Fixture(20);var cfg=f.ConfigureDarkness();cfg.Bind("DarknessWeakness","Tier3InterruptInterval",8d).Value=.5;
+            var f=new Fixture(20);f.Player.room.game.GetStorySession.saveState.deathPersistentSaveData.karma=0;var cfg=f.ConfigureDarkness();cfg.Bind("DarknessWeakness","Tier3InterruptInterval",8d).Value=.5;
             f.StartDarkFlight();f.Update(false,1);Check(f.LaserPhase=="Telegraph","precondition: no laser preparation");
             bool interrupted=false;for(int i=0;i<29;i++){f.Update(false,1);interrupted|=f.DarkInterrupted;}
             Check(interrupted,"tier3 did not interrupt actual PlayerUpdate");Near(20,f.Faith);
@@ -231,7 +287,7 @@ internal static class FaceLaserPluginTests
         var boundary=Plugin.Assembly.GetType("TheRadiance.FaceLaserInput",true);var reader=boundary.GetField("Reader",All);var old=reader.GetValue(null);reader.SetValue(null,new Func<KeyCode,bool>(_=>false));
         try
         {
-            var f=new Fixture(20);var cfg=f.ConfigureDarkness();cfg.Bind("DarknessWeakness","Tier3InterruptInterval",8d).Value=.5;
+            var f=new Fixture(20);f.Player.room.game.GetStorySession.saveState.deathPersistentSaveData.karma=0;var cfg=f.ConfigureDarkness();cfg.Bind("DarknessWeakness","Tier3InterruptInterval",8d).Value=.5;
             f.AddSwordTarget();for(int i=0;i<14;i++)f.Update(false,0);
             for(int i=0;i<5;i++)f.Update(true,0);
             cfg.Bind("DarknessWeakness","Tier3InterruptInterval",8d).Value=30;

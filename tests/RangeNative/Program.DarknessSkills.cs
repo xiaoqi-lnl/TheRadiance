@@ -18,7 +18,7 @@ internal static partial class Program
     }
     private static void DarknessQueuedOrbNative()
     {
-        var f=new Fixture();ClearTiles(f.Room);f.Owner.SlugCatClass=new SlugcatStats.Name("Radiance");f.InstallSwordCallbacks();
+        var f=new Fixture();f.Owner.room.game.GetStorySession.saveState.deathPersistentSaveData.karma=0;ClearTiles(f.Room);f.Owner.SlugCatClass=new SlugcatStats.Name("Radiance");f.InstallSwordCallbacks();
         var target=Creature(f.Room,180,100);f.Room.abstractRoom.creatures.Add(target.abstractCreature);
         var plugin=Bare<TheRadiance.Plugin>();InitSkillDispatchPlugin(plugin,f);ConfigureDarkSkills(plugin);var env=DarkSystem(f,out var cfg);Set(plugin,"darkness",env);
         var state=Activator.CreateInstance(Plugin.GetType("TheRadiance.SkillPlayerState",true),true);var faith=NewFaith(20);
@@ -28,8 +28,10 @@ internal static partial class Program
         cfg.Bind("DarknessWeakness","TestDarkness",-1d).Value=0;
         var flying=Activator.CreateInstance(Plugin.GetType("TheRadiance.FlightState",true),true);
         for(int i=0;i<12;i++)env.GetType().GetMethod("Tick",Hidden).Invoke(env,new[]{(object)f.Owner,.025d,true,false,flying});
+        bool ready=(bool)state.GetType().GetMethod("AdvanceCast",Hidden).Invoke(state,new[]{(object)0d,TrialProfile(0)});
+        True(ready,"immunity did not remove only the remaining darkness windup");Near(0,(double)state.GetType().GetField("CastRemaining",Hidden).GetValue(state));
         typeof(TheRadiance.Plugin).GetMethod("ResolveSkill",Hidden).Invoke(plugin,new[]{(object)f.Owner,faith,state});
-        Near(9.5,FaithLeft(faith));var orb=f.Room.updateList.First(o=>o.GetType().Name=="HomingOrb");Near(5.5,(float)orb.GetType().GetField("damage",Hidden).GetValue(orb));
+        Near(14,FaithLeft(faith));var orb=f.Room.updateList.First(o=>o.GetType().Name=="HomingOrb");Near(10,(float)orb.GetType().GetField("damage",Hidden).GetValue(orb));
     }
     private static void DarknessAreaSkillsNative()
     {
@@ -53,9 +55,17 @@ internal static partial class Program
         TeleportTick(system,f.Owner,faith,true,true,true,new Vector2(1,0));DrawMarker(TeleportMarker(f.Room),f.Room);
         TeleportTick(system,f.Owner,faith,true,true,false,new Vector2(1,0));Near(100,f.Owner.mainBodyChunk.pos.x);Near(20,FaithLeft(faith));
         Set(system,"WeaknessProfile",ProfileProvider(0));
+        TeleportTick(system,f.Owner,faith,true,true,false,Vector2.zero);
+        Near(220,f.Owner.mainBodyChunk.pos.x);Near(15,FaithLeft(faith));
         for(int i=0;i<9;i++)TeleportTick(system,f.Owner,faith,true,true,false,Vector2.zero);
-        Near(100,f.Owner.mainBodyChunk.pos.x);Near(20,FaithLeft(faith));
-        TeleportTick(system,f.Owner,faith,true,true,false,Vector2.zero);Near(220,f.Owner.mainBodyChunk.pos.x);Near(11.25,FaithLeft(faith));Equal(1,CountSkillAudioName("PlayerAppear"));
+        Near(220,f.Owner.mainBodyChunk.pos.x);Near(15,FaithLeft(faith));Equal(1,CountSkillAudioName("PlayerAppear"));
+
+        var releaseFixture=new Fixture();OpenRoom(releaseFixture.Room);Pair(releaseFixture.Owner);
+        object releaseSystem=NewTeleportSystem(),releaseFaith=NewFaith(20);Set(releaseSystem,"WeaknessProfile",ProfileProvider(3));
+        TeleportTick(releaseSystem,releaseFixture.Owner,releaseFaith,true,true,true,Vector2.right);DrawMarker(TeleportMarker(releaseFixture.Room),releaseFixture.Room);
+        Set(releaseSystem,"WeaknessProfile",ProfileProvider(0));
+        TeleportTick(releaseSystem,releaseFixture.Owner,releaseFaith,true,true,false,Vector2.right);
+        Near(220,releaseFixture.Owner.mainBodyChunk.pos.x);Near(15,FaithLeft(releaseFaith));
     }
     private static void DarknessPlagueNative()
     {

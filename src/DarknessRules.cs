@@ -62,22 +62,48 @@ internal sealed class DarknessPreparation
 {
     internal bool Active {get;private set;}
     internal DarknessProfile Profile {get;private set;}=DarknessProfile.Normal;
-    private double remaining;
-    internal void Begin(DarknessProfile profile){Profile=profile;remaining=profile.AddedWindup;Active=true;}
+    private double remaining,elapsed;
+    internal void Begin(DarknessProfile profile){Profile=profile;elapsed=0;remaining=profile.AddedWindup;Active=true;}
+    internal void Update(DarknessProfile profile)
+    { if(!Active)return;Profile=profile;remaining=Math.Max(0,profile.AddedWindup-elapsed); }
     internal bool Advance(double dt,bool active)
-    { if(!Active||!active)return false;remaining-=Math.Max(0,dt);return remaining<=1e-9; }
-    internal void Reset(){Active=false;remaining=0;}
+    {
+        if(!Active||!active)return false;
+        elapsed+=Math.Max(0,dt);remaining=Math.Max(0,Profile.AddedWindup-elapsed);
+        return remaining<=1e-9;
+    }
+    internal void Reset(){Active=false;remaining=elapsed=0;Profile=DarknessProfile.Normal;}
 }
 
 internal sealed class DarknessInputLatch
 {
     internal bool JumpBlocked {get;private set;}
     internal bool ThrowBlocked {get;private set;}
+    internal bool JumpReleaseRequired {get;private set;}
+    internal bool ThrowReleaseRequired {get;private set;}
+    internal bool ShouldBlockJump=>JumpBlocked||JumpReleaseRequired;
+    internal bool ShouldBlockThrow=>ThrowBlocked||ThrowReleaseRequired;
+    private bool jumpDown,throwDown;
     internal void ObserveJump(bool interrupted,bool down,bool released)
-    {if(released)JumpBlocked=false;else if(interrupted&&down)JumpBlocked=true;}
+    {
+        jumpDown=down;
+        if(released){JumpBlocked=false;JumpReleaseRequired=false;}
+        else if(interrupted&&down)JumpBlocked=true;
+    }
     internal void ObserveThrow(bool interrupted,bool down,bool released)
-    {if(released)ThrowBlocked=false;else if(interrupted&&down)ThrowBlocked=true;}
-    internal void Reset(){JumpBlocked=ThrowBlocked=false;}
+    {
+        throwDown=down;
+        if(released){ThrowBlocked=false;ThrowReleaseRequired=false;}
+        else if(interrupted&&down)ThrowBlocked=true;
+    }
+    internal void ClearExpiredInterruption()
+    {
+        if(JumpBlocked&&jumpDown)JumpReleaseRequired=true;
+        if(ThrowBlocked&&throwDown)ThrowReleaseRequired=true;
+        JumpBlocked=ThrowBlocked=false;
+    }
+    internal void Reset()
+    {JumpBlocked=ThrowBlocked=JumpReleaseRequired=ThrowReleaseRequired=jumpDown=throwDown=false;}
 }
 
 internal sealed class DarknessTremor
@@ -102,6 +128,15 @@ internal sealed class DarknessTremor
 
 internal static class DarknessRules
 {
+    internal static int EffectiveTier(int environmentTier,int divineTier)
+    {
+        int environment=Math.Max(0,Math.Min(3,environmentTier));
+        if(divineTier<1||divineTier>10)return environment;
+        if(divineTier>=10)return 0;
+        if(divineTier>=7)return environment>=3?2:0;
+        if(divineTier>=4)return environment==1?0:environment;
+        return environment;
+    }
     internal static double Movement(int tier)=>tier>=3?.65:tier==2?.85:1;
     internal static double Effective(double ambient,double exposure)=>Clamp(ambient)*(1-Clamp(exposure));
     internal static double Exposure(double distance,double radius,double lightness,bool excluded)
