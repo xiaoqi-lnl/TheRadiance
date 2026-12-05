@@ -1,0 +1,328 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using UnityEngine;
+
+namespace TheRadiance;
+
+// A real meditation edge, independent of the number of cameras and of the
+// transient FaithState reset during inactive/paused Player.Update.
+internal sealed class MeditationEdge
+{
+    private bool meditating;
+    internal bool WantsPresentation { get; private set; }
+
+    internal bool Observe(bool frozen, bool realMeditation, int tier)
+    {
+        if (frozen) return false;
+        bool start = realMeditation && !meditating && tier == 10;
+        meditating = realMeditation;
+        WantsPresentation = meditating && tier == 10;
+        return start;
+    }
+}
+
+// Simulation clock: smoothstep of linear progress permits reversal without
+// a second layer or an alpha jump. Room identity is part of the lease.
+internal sealed class MeditationViewport
+{
+    internal const int FeatherLimit = 24;
+    internal const float MaxAlpha = 0.18f;
+    internal float Progress { get; private set; }
+    internal float Alpha => MaxAlpha * Progress * Progress * (3f - 2f * Progress);
+    internal object Room { get; private set; }
+
+    internal bool Step(object room, bool related, bool wanted, bool paused)
+    {
+        bool reset = !ReferenceEquals(Room, room) || room == null || !related;
+        if (reset) Progress = 0f;
+        Room = related ? room : null;
+        if (Room == null || paused) return reset;
+        Progress = wanted ? Math.Min(1f, Progress + 1f / 24f)
+                          : Math.Max(0f, Progress - 1f / 32f);
+        // Avoid an extra tick from float roundoff at either endpoint.
+        if (Progress < 0.000001f) Progress = 0f;
+        if (Progress > 0.999999f) Progress = 1f;
+        return reset;
+    }
+
+    internal static bool Visible(bool sameRoom, bool alive, bool wanted,
+        float x, float y, float width, float height) =>
+        sameRoom && alive && wanted && x >= 0f && y >= 0f && x <= width && y <= height;
+}
+
+internal sealed class MeditationPresentation
+{
+    internal const string FeatherPath = "illustrations/radiance-meditation-feather.png";
+    private const string FeatherAtlas = "theradiance_meditation_feather_v1";
+    private readonly Action<string> warn;
+    private readonly Dictionary<Player, MeditationEdge> players = new();
+    private readonly Dictionary<RoomCamera, Overlay> cameras = new();
+    private RainWorldGame session;
+    private FAtlasElement feather;
+    private bool attemptedFeather, renderFailed;
+
+    internal MeditationPresentation(Action<string> warn) { this.warn = warn; }
+
+    private void EnsureSession(RainWorldGame game)
+    {
+        if (ReferenceEquals(session, game)) return;
+        Clear();
+        session = game;
+    }
+
+    internal void Observe(Player player, Room room, bool frozen, bool realMeditation, int tier)
+    {
+        if (room == null)
+        {
+            if (players.TryGetValue(player, out MeditationEdge old)) old.Observe(false, false, 0);
+            return;
+        }
+        if (room.game == null || !room.game.IsStorySession) return;
+        EnsureSession(room.game);
+        if (!players.TryGetValue(player, out MeditationEdge edge))
+            players.Add(player, edge = new MeditationEdge());
+        if (edge.Observe(frozen && !player.dead, realMeditation && !player.dead, tier))
+            SkillAudio.Play(SkillSoundEvent.MeditationStart, room, player.mainBodyChunk.pos);
+    }
+
+    internal void Update(RainWorldGame game)
+    {
+        if (!game.IsStorySession) { ClearSession(game); return; }
+        EnsureSession(game);
+        var realized = new HashSet<Player>();
+        if (game.Players != null)
+            foreach (AbstractCreature abstractPlayer in game.Players)
+                if (abstractPlayer?.realizedCreature is Player player) realized.Add(player);
+        foreach (Player player in players.Keys.ToArray())
+            if (!realized.Contains(player)) players.Remove(player);
+
+        bool paused = SwordMath.IsSimulationPaused(game.pauseMenu != null, game.pauseUpdate, game.GamePaused);
+        if (renderFailed) return;
+        try
+        {
+            var current = new HashSet<RoomCamera>();
+            if (game.cameras != null)
+                foreach (RoomCamera camera in game.cameras)
+                {
+                    if (camera == null || !current.Add(camera)) continue;
+                    UpdateCamera(camera, paused);
+                }
+            foreach (RoomCamera camera in cameras.Keys.ToArray())
+                if (!current.Contains(camera)) Remove(camera);
+        }
+        catch (Exception error)
+        {
+            // A missing/incompatible presentation seam cannot interrupt gameplay.
+            renderFailed = true;
+            foreach (RoomCamera camera in cameras.Keys.ToArray()) Remove(camera);
+            warn?.Invoke("Meditation screen presentation unavailable: " + error.Message);
+        }
+    }
+
+    private void UpdateCamera(RoomCamera camera, bool paused)
+    {
+        Room room = camera.room;
+        bool related = false, wanted = false;
+        Vector2 size = camera.sSize;
+        if (room != null)
+            foreach (var item in players)
+            {
+                Player player = item.Key;
+                if (!ReferenceEquals(player.room, room)) continue;
+                related = true;
+                if (player.dead || !item.Value.WantsPresentation || player.bodyChunks == null) continue;
+                foreach (BodyChunk chunk in player.bodyChunks)
+                {
+                    if (chunk == null) continue;
+                    Vector2 point = chunk.pos - camera.pos;
+                    if (MeditationViewport.Visible(true, true, true, point.x, point.y, size.x, size.y))
+                    { wanted = true; break; }
+                }
+                if (wanted) break;
+            }
+
+        if (cameras.TryGetValue(camera, out Overlay overlay) &&
+            (!related || !ReferenceEquals(overlay.Room, room)))
+        {
+            Remove(camera);
+            overlay = null;
+        }
+        if (room == null || !related || size.x <= 0f || size.y <= 0f) return;
+        if (overlay == null)
+        {
+            if (!wanted || paused) return;
+            // The native HUD layer is a sibling of the world layers; insert our
+            // private container immediately behind it, never inside a world shader.
+            FContainer hud = camera.ReturnFContainer("HUD");
+            if (hud?.container == null) return;
+            overlay = new Overlay(room, GetFeather());
+            cameras.Add(camera, overlay);
+        }
+        FContainer hudLayer = camera.ReturnFContainer("HUD");
+        if (hudLayer?.container == null) { Remove(camera); return; }
+        overlay.Place(hudLayer);
+        overlay.Tick(size, wanted, paused);
+        if (overlay.Opacity == 0f && !wanted) Remove(camera);
+    }
+
+    private FAtlasElement GetFeather()
+    {
+        if (attemptedFeather) return feather;
+        attemptedFeather = true;
+        Texture2D decoded = null;
+        try
+        {
+            string path = AssetManager.ResolveFilePath(FeatherPath);
+            if (!File.Exists(path)) throw new FileNotFoundException(FeatherPath);
+            FAtlas atlas;
+            if (Futile.atlasManager.DoesContainAtlas(FeatherAtlas))
+                atlas = Futile.atlasManager.GetAtlasWithName(FeatherAtlas);
+            else
+            {
+                decoded = new Texture2D(1, 1, TextureFormat.ARGB32, false);
+                if (!ImageConversion.LoadImage(decoded, File.ReadAllBytes(path)) ||
+                    !PlagueRingArt.HasVisiblePixels(decoded.GetPixels32()))
+                    throw new InvalidDataException("Invalid or fully transparent feather PNG.");
+                decoded.filterMode = FilterMode.Bilinear;
+                decoded.wrapMode = TextureWrapMode.Clamp;
+                atlas = Futile.atlasManager.LoadAtlasFromTexture(FeatherAtlas, decoded, false);
+                decoded = null; // atlas owns the shared texture
+            }
+            if (atlas.elements.Count != 1 || atlas.elements[0].sourceSize.x <= 0 ||
+                atlas.elements[0].sourceSize.y <= 0) throw new InvalidDataException("Invalid feather dimensions.");
+            feather = atlas.elements[0];
+        }
+        catch (Exception error)
+        {
+            warn?.Invoke("Meditation feather unavailable; filter remains enabled. Waiting for user PNG: " + error.Message);
+        }
+        finally { if (!ReferenceEquals(decoded, null)) UnityEngine.Object.Destroy(decoded); }
+        return feather;
+    }
+
+    private void Remove(RoomCamera camera)
+    {
+        if (!cameras.TryGetValue(camera, out Overlay overlay)) return;
+        cameras.Remove(camera);
+        overlay.Dispose();
+    }
+
+    internal void ClearSession(RainWorldGame game)
+    { if (ReferenceEquals(session, game)) Clear(); }
+
+    internal void Clear()
+    {
+        foreach (RoomCamera camera in cameras.Keys.ToArray()) Remove(camera);
+        players.Clear();
+        session = null;
+        renderFailed = false;
+    }
+
+    private sealed class Overlay
+    {
+        private sealed class Feather
+        {
+            internal FSprite Sprite;
+            internal float X, Y, Speed, Phase, Rotation, Spin;
+        }
+
+        private readonly FContainer layer = new();
+        private readonly FSprite filter = new("Futile_White") { color = new Color(244f/255f,160f/255f,74f/255f) };
+        private readonly FAtlasElement art;
+        private readonly MeditationViewport fade = new();
+        private readonly List<Feather> feathers = new();
+        private readonly System.Random random = new();
+        private int spawnTicks;
+        private float previousHeight;
+        internal Room Room { get; }
+        internal float Opacity => fade.Alpha;
+
+        internal Overlay(Room room, FAtlasElement art)
+        {
+            Room = room;
+            this.art = art;
+            filter.alpha = 0f;
+            layer.AddChild(filter);
+        }
+
+        internal void Place(FContainer hud)
+        {
+            if (layer.container != hud.container)
+            {
+                layer.RemoveFromContainer();
+                hud.container.AddChild(layer);
+            }
+            // Reassert ordering if another mod/native code moved the HUD.
+            if (layer.container.GetChildIndex(layer) != layer.container.GetChildIndex(hud) - 1)
+                layer.MoveBehindOtherNode(hud);
+        }
+
+        internal void Tick(Vector2 size, bool wanted, bool paused)
+        {
+            fade.Step(Room, true, wanted, paused);
+            filter.x = size.x * .5f;
+            filter.y = size.y * .5f;
+            filter.width = size.x;
+            filter.height = size.y;
+            filter.alpha = fade.Alpha;
+            if (art == null) return;
+
+            if (previousHeight > 0f && previousHeight != size.y)
+                foreach (Feather item in feathers) item.Y *= size.y / previousHeight;
+            previousHeight = size.y;
+
+            if (!paused)
+            {
+                if (!wanted) spawnTicks = 0;
+                else if (++spawnTicks >= 8)
+                {
+                    spawnTicks = 0;
+                    if (feathers.Count < MeditationViewport.FeatherLimit) Spawn(size.y);
+                }
+                for (int i = feathers.Count - 1; i >= 0; i--)
+                {
+                    Feather item = feathers[i];
+                    item.Y -= item.Speed / 40f;
+                    item.Phase += 1f / 40f;
+                    item.Rotation += item.Spin / 40f;
+                    if (item.Y < -40f)
+                    { item.Sprite.RemoveFromContainer(); feathers.RemoveAt(i); }
+                }
+            }
+            foreach (Feather item in feathers)
+            {
+                item.Sprite.x = item.X * size.x + 9f * (float)Math.Sin(item.Phase * 1.3f);
+                item.Sprite.y = item.Y;
+                item.Sprite.rotation = item.Rotation + 8f * (float)Math.Sin(item.Phase);
+                item.Sprite.alpha = .75f * (fade.Alpha / MeditationViewport.MaxAlpha);
+            }
+        }
+
+        private float Random(float min, float max) => min + (max - min) * (float)random.NextDouble();
+
+        private void Spawn(float height)
+        {
+            var sprite = new FSprite(art.name)
+            {
+                scale = Random(20f, 38f) / Math.Max(art.sourceSize.x, art.sourceSize.y),
+                alpha = 0f
+            };
+            layer.AddChild(sprite);
+            feathers.Add(new Feather {
+                Sprite = sprite, X = Random(0f, 1f), Y = height + 18f,
+                Speed = Random(20f, 45f), Phase = Random(0f, 6.28f),
+                Rotation = Random(-25f, 25f), Spin = Random(-12f, 12f)
+            });
+        }
+
+        internal void Dispose()
+        {
+            foreach (Feather item in feathers) item.Sprite.RemoveFromContainer();
+            feathers.Clear();
+            filter.RemoveFromContainer();
+            layer.RemoveFromContainer();
+        }
+    }
+}
