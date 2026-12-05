@@ -216,6 +216,9 @@ public static class SkillAudio
             DispatchIfReady(SkillSoundEvent.MeditationStart, modRoot, loader, position, masterVolume?.Value ?? 1f,
                 (id, pos, vol, pitch) =>
                 {
+                    // DispatchIfReady has already validated and cached the actual native clip plan.
+                    var expected = MeditationClips(loader);
+                    if (expected.Count == 0) return;
                     var before = new List<object>();
                     foreach (object sound in sounds) before.Add(sound);
                     try
@@ -227,7 +230,7 @@ public static class SkillAudio
                     {
                         // Capture even if routing threw after it created the native sound.
                         // DispatchIfReady consumes that exception and must not replay it.
-                        playback = MeditationNative.Capture(sounds, before);
+                        playback = MeditationNative.Capture(sounds, before, expected);
                     }
                 }, warning, clip => clip.loadState);
         }
@@ -236,6 +239,23 @@ public static class SkillAudio
             WarnOnce("meditation-native-playback", warning, "Optional meditation start sound unavailable: " + ex.Message);
         }
         return playback;
+    }
+
+    private static HashSet<AudioClip> MeditationClips(SoundLoader loader)
+    {
+        var clips = new HashSet<AudioClip>();
+        if (loader == null || !LoaderPlanCache.TryGetValue(loader, out var plans)) return clips;
+        NativePlan plan;
+        lock (plans)
+            if (!plans.Events.TryGetValue(SkillSoundEvent.MeditationStart, out plan)) return clips;
+        var data = Native.AllAudio.GetValue(loader) as Array;
+        if (data == null) return clips;
+        foreach (int index in plan.AudioIndices)
+            if (index >= 0 && index < data.Length && data.GetValue(index) is object item &&
+                Native.AudioClips.GetValue(item) is Array candidates)
+                foreach (object candidate in candidates)
+                    if (candidate is AudioClip clip && clip != null) clips.Add(clip);
+        return clips;
     }
 
     private static class MeditationNative
@@ -348,20 +368,26 @@ public static class SkillAudio
                 this.sounds = sounds;
                 this.handle = handle;
                 source = ReadSource(handle);
-                if (source != null) clip = source.clip;
+                try { if (source != null) clip = source.clip; }
+                catch (Exception) { /* Use the native handle when clip access is unavailable. */ }
             }
 
             // A paused native voice remains in the active collection. Unlike isPlaying alone,
             // a nonzero cursor does not mistake an individually paused AudioSource for completion.
             // Native removal is authoritative even if the source was returned to its pool.
+            internal bool HasKnownClip => clip != null;
+            internal bool Matches(HashSet<AudioClip> expected) => clip != null && expected.Contains(clip);
+
             internal bool Active()
             {
                 if (!Contains(sounds, handle)) return false;
                 if (ReferenceEquals(source, null)) return true;
-                if (source == null || !ReferenceEquals(ReadSource(handle), source) ||
-                    (clip != null && source.clip != clip)) return false;
                 try
                 {
+                    if (source == null) return false;
+                    AudioSource current = ReadSource(handle);
+                    if ((!ReferenceEquals(current, null) && !ReferenceEquals(current, source)) ||
+                        (clip != null && source.clip != clip)) return false;
                     int cursor = source.timeSamples;
                     if (cursor > 0) advanced = true;
                     if (advanced && cursor == 0 && !source.isPlaying && !AudioListener.pause) return false;
@@ -375,7 +401,7 @@ public static class SkillAudio
                 try
                 {
                     if (!Active()) return;
-                    if (source != null) source.Stop();
+                    if (source != null && ReferenceEquals(ReadSource(handle), source)) source.Stop();
                     else DestroyMethod?.Invoke(handle, null);
                 }
                 catch (Exception ex)
@@ -385,16 +411,23 @@ public static class SkillAudio
             }
         }
 
-        internal static Tuple<Func<bool>, Action> Capture(IList sounds, List<object> before)
+        internal static Tuple<Func<bool>, Action> Capture(IList sounds, List<object> before, HashSet<AudioClip> expected)
         {
             var voices = new List<Voice>();
+            var unknown = new List<Voice>();
             foreach (object sound in sounds)
             {
                 if (sound == null || !ObjectType.IsInstanceOfType(sound) ||
                     before.Exists(item => ReferenceEquals(item, sound))) continue;
                 var voice = new Voice(sounds, sound);
-                if (voice.Active()) voices.Add(voice);
+                if (!voice.Active()) continue;
+                if (voice.Matches(expected)) voices.Add(voice);
+                else if (!voice.HasKnownClip) unknown.Add(voice);
             }
+            // A single native handle created by this synchronous one-shot dispatch is
+            // usable even on versions that expose its lifetime but not its AudioClip.
+            // Never take ownership of a voice with a different known clip.
+            if (voices.Count == 0 && unknown.Count == 1) voices.Add(unknown[0]);
             if (voices.Count == 0) return null;
             return Tuple.Create<Func<bool>, Action>(
                 () => voices.Exists(voice => voice.Active()),
