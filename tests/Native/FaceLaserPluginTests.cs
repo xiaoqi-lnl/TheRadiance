@@ -18,6 +18,44 @@ internal static class FaceLaserPluginTests
     private static readonly Type LaserState = Plugin.Assembly.GetType("TheRadiance.FaceLaserState", true);
     private static readonly Type SwordState = Plugin.Assembly.GetType("TheRadiance.SwordAttackState", true);
 
+    internal static void DamageDiagnosticSnapshotsAreBounded()
+    {
+        var input=Plugin.Assembly.GetType("TheRadiance.FaceLaserInput",true);
+        var reader=input.GetField("Reader",All);var oldReader=reader.GetValue(null);
+        var conflict=input.GetField("ThrowConflictReader",All);var oldConflict=conflict.GetValue(null);
+        var physical=Plugin.GetProperty("PhysicalThrowOverride",All);var oldPhysical=physical.GetValue(null);
+        bool laserHeld=false,throwHeld=false;
+        var messages=new List<string>();var log=new ManualLogSource("DamageDiagTests");
+        log.LogEvent+=(_,e)=>{string message=e.Data.ToString();if(message.StartsWith("[DamageDiag]"))messages.Add(message);};
+        reader.SetValue(null,new Func<KeyCode,bool>(key=>key==KeyCode.L&&laserHeld));
+        physical.SetValue(null,new Func<Player,bool>(_=>throwHeld));
+        try
+        {
+            string directory=System.IO.Path.GetFullPath("artifacts/damage-downrank/fixture");
+            var f=new Fixture(100,configDirectory:directory);Set(f.PluginInstance,"Logger",log);
+            var save=f.Player.room.game.GetStorySession.saveState;
+            var hooks=Plugin.Assembly.GetType("TheRadiance.DivineProgression",true);
+            On.SaveState.orig_SessionEnded nativeDeath=(_,__,___,____)=>{};
+            hooks.GetMethod("SessionEnded",All).Invoke(null,new object[]{nativeDeath,save,f.Player.room.game,false,false});
+            f.Update(false,0);f.Update(false,0);
+            Check(messages.Count==1,"expected exactly one initial diagnostic");
+            Check(messages[0].Contains("event=spawn")&&messages[0].Contains("rawKarma=9")&&messages[0].Contains("deathTerminal=8")&&messages[0].Contains("tier=9")&&messages[0].Contains("learnedStage=10")&&messages[0].Contains("hudRaw=unknown"),"initial snapshot omitted or confused rank authorities: "+messages[0]);
+            laserHeld=true;f.Update(false,1);laserHeld=false;
+            for(int i=0;i<55;i++)f.Update(false,1);
+            laserHeld=true;f.Update(false,1);laserHeld=false;
+            for(int i=0;i<10;i++)f.Update(false,1);
+            Check(f.LaserPhase=="Flash","second laser did not fire in bounded diagnostic fixture");
+            f.AddSwordTarget();for(int i=0;i<10;i++)f.Update(false,0);
+            throwHeld=true;for(int i=0;i<35;i++)f.Update(true,0);
+            Check(f.SwordCount>=4,"repeated successful volleys were not exercised");
+            Check(messages.Count==3,"diagnostic repeated per frame, cast, or volley shot: "+messages.Count);
+            string laser=messages.Find(m=>m.Contains("event=laser"));
+            string sword=messages.Find(m=>m.Contains("event=sword"));
+            Check(laser!=null&&laser.Contains("configured=10")&&laser.Contains("selectedBase=10")&&laser.Contains("darknessMultiplier=1")&&laser.Contains("inputDamage=10")&&laser.Contains("finalDamage=10"),"laser values were not actual current-tier fire values");
+            Check(sword!=null&&sword.Contains("selectedBase=10")&&sword.Contains("darknessMultiplier=1")&&sword.Contains("inputDamage=10")&&sword.Contains("finalDamage=18.888"),"sword diagnostic did not capture actual post-growth launch damage");
+        }
+        finally{reader.SetValue(null,oldReader);conflict.SetValue(null,oldConflict);physical.SetValue(null,oldPhysical);log.Dispose();}
+    }
     internal static void LaserInputGraceThroughPlayerUpdate()
     {
         var boundary=Plugin.Assembly.GetType("TheRadiance.FaceLaserInput",true);

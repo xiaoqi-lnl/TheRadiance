@@ -61,6 +61,9 @@ internal static class DivineProgression
         return true;
     }
 
+    internal static int? DiagnosticDeathTerminalKarma(DeathPersistentSaveData data) =>
+        deathContexts.TryGetValue(data, out DeathContext context) ? context.TerminalKarma : (int?)null;
+
     private static bool IsRadianceSave(SaveState save) => save != null && save.saveStateNumber != null
         && save.saveStateNumber.value == "Radiance";
 

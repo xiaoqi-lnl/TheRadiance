@@ -217,6 +217,7 @@ public sealed class Plugin : BaseUnityPlugin
 
     private void OnDisable()
     {
+        DamageDiagnostics.Clear();
         karmaArtwork?.Dispose();
         karmaArtwork = null;
         DarknessMovement.Detach();
@@ -339,6 +340,7 @@ public sealed class Plugin : BaseUnityPlugin
         FlightState flight = flightStates.GetValue(self.abstractCreature, _ => new FlightState());
         if (HasFlightSupport(self)) flight.Cancel();
         orig(self, eu);
+        DamageDiagnostics.Record(self,DamageDiagnosticEvent.Spawn,Logger);
         bool supportedAfterNative = HasFlightSupport(self);
         if (self.dead || supportedAfterNative) flight.Cancel();
 
@@ -471,7 +473,12 @@ public sealed class Plugin : BaseUnityPlugin
             visualLaser.AdvanceVisual((float)SimulationStep,attackActive,FaceLaserHeadOrigin(self,laserDirection));
         if(laserProgress==FaceLaserAction.Fire && faceLaserEffects.TryGetValue(self.abstractCreature,out FaceLaser activeLaser))
         {
-            activeLaser.Fire(FaceLaserHeadOrigin(self,laserDirection),skills.LaserWeakness.Damage(SkillDamageRules.ConfiguredAttackBase(self,faceLaserDamage.Value)),faceLaserWidth.Value,plague);
+            float configured=faceLaserDamage.Value;
+            float selectedBase=SkillDamageRules.ConfiguredAttackBase(self,configured);
+            float damage=skills.LaserWeakness.Damage(selectedBase);
+            activeLaser.Fire(FaceLaserHeadOrigin(self,laserDirection),damage,faceLaserWidth.Value,plague);
+            DamageDiagnostics.Record(self,DamageDiagnosticEvent.Laser,Logger,configured,selectedBase,
+                skills.LaserWeakness.DamageMultiplier,damage,damage);
             if(faith.Remaining<=0)self.Die();
         }
         else if(((wasTelegraphing && !laserState.IsActive && laserState.Phase==FaceLaserPhase.Ready)
@@ -504,8 +511,15 @@ public sealed class Plugin : BaseUnityPlugin
         bool eligible=attacking&&canAttack&&attack.Ready&&target!=null&&faith.Remaining>=profile.Cost(swordCost.Value);
         bool ready=darkness==null||darkness.PrepareSword(self,SimulationStep,eligible,out profile);
         if(!ready&&eligible)return false;
+        float configured=swordDamage.Value;
+        float selectedBase=SkillDamageRules.ConfiguredAttackBase(self,configured);
+        float inputDamage=profile.Damage(selectedBase);
         bool fired=TryFireVolleyWithSound(self,room,target,attacking,canAttack,attack,faith,profile.Cost(swordCost.Value),
-            profile.Damage(SkillDamageRules.ConfiguredAttackBase(self,swordDamage.Value)),swordCooldown.Value,launch);
+            inputDamage,swordCooldown.Value,(shotTarget,damage,speed,offset)=>{
+                launch(shotTarget,damage,speed,offset);
+                DamageDiagnostics.Record(self,DamageDiagnosticEvent.Sword,Logger,configured,selectedBase,
+                    profile.DamageMultiplier,inputDamage,damage);
+            });
         darkness?.SwordFinished(self);
         return fired;
     }

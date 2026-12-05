@@ -13,6 +13,7 @@ internal static class Program
     private static int Main(string[] args)
     {
         var cases = new (string Name, Action Test)[] {
+            ("DamageDiag snapshots capture current rank and actual damage once per session event", FaceLaserPluginTests.DamageDiagnosticSnapshotsAreBounded),
             ("Beam attachment cancels flight before native physics", FlightBeamTests.CancelBeforeNativeUpdate),
             ("Beam body and animation states count as flight support", FlightBeamTests.SupportStates),
             ("Beam departure jump requires a fresh airborne press for flight", FlightBeamTests.JumpOffNeedsNewPress),
