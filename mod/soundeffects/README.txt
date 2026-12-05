@@ -24,4 +24,4 @@ Edit the corresponding [ADD] row in modify/soundeffects/sounds.txt to change a m
 
 No WAV files are included in this package; the skills keep their existing sound or silence until users provide audio.
 
-B: LaserHit plays once per eligible creature struck by a fired laser. MeditationStart is registered only; batch C owns the trigger. Both WAVs are user-provided and currently missing from the public repository. Ground spikes and sword rain use the built-in Spear_Stick_In_Creature sound on accepted hits, independent of custom WAVs.
+B: LaserHit plays once per eligible creature struck by a fired laser. MeditationStart plays once per player when real meditation begins at current tier 10. Holding, pausing/resuming, or upgrading during meditation does not replay it; missing WAV is silent. Both WAVs are user-provided and currently missing from the public repository. Ground spikes and sword rain use the built-in Spear_Stick_In_Creature sound on accepted hits, independent of custom WAVs.

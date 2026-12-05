@@ -17,3 +17,6 @@ mod/soundeffects/*.wav
 mod/soundeffects/*.ogg
 mod/soundeffects/theradiance-teleport.wav
 mod/soundeffects/theradiance-appear.wav
+
+# Optional private full-tier meditation feather.
+mod/illustrations/radiance-meditation-feather.png

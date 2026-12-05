@@ -15,7 +15,7 @@ if (!$SkipBuild) {
 }
 $metadataPath = Join-Path $mod 'modinfo.json'
 $dllPath = Join-Path $mod 'newest\plugins\TheRadiance.dll'
-$paths = @($metadataPath,$dllPath,(Join-Path $mod 'slugbase\radiance.json'),(Join-Path $mod 'modify\soundeffects\sounds.txt'),(Join-Path $mod 'soundeffects\README.txt'),(Join-Path $mod 'illustrations\radiance_feather.png'))
+$paths = @($metadataPath,$dllPath,(Join-Path $mod 'slugbase\radiance.json'),(Join-Path $mod 'modify\soundeffects\sounds.txt'),(Join-Path $mod 'soundeffects\README.txt'),(Join-Path $mod 'illustrations\radiance_feather.png'),(Join-Path $mod 'illustrations\README.txt'))
 foreach ($path in $paths) { if (!(Test-Path -LiteralPath $path -PathType Leaf)) { throw "Required package input missing: $path" } }
 $metadata = Get-Content -LiteralPath $metadataPath -Raw | ConvertFrom-Json
 if ($metadata.version -ne '0.6.5') { throw "modinfo version must be 0.6.5; found '$($metadata.version)'" }
@@ -42,6 +42,7 @@ Copy-Item -LiteralPath (Join-Path $mod 'slugbase\radiance.json') -Destination (J
 Copy-Item -LiteralPath (Join-Path $mod 'modify\soundeffects\sounds.txt') -Destination (Join-Path $packageRoot 'modify\soundeffects')
 Copy-Item -LiteralPath (Join-Path $mod 'soundeffects\README.txt') -Destination (Join-Path $packageRoot 'soundeffects')
 Copy-Item -LiteralPath (Join-Path $mod 'illustrations\radiance_feather.png') -Destination (Join-Path $packageRoot 'illustrations')
+Copy-Item -LiteralPath (Join-Path $mod 'illustrations\README.txt') -Destination (Join-Path $packageRoot 'illustrations')
 foreach ($skinName in $skinManifest) { Copy-Item -LiteralPath (Join-Path $skinDir $skinName) -Destination (Join-Path $packageRoot 'dressmyslugcat\radiance') }
 if (Test-Path -LiteralPath $zipPath) { Remove-Item -LiteralPath $zipPath -Force }
 Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $zipPath -CompressionLevel Optimal

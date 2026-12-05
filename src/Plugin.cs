@@ -25,6 +25,7 @@ public sealed class Plugin : BaseUnityPlugin
     private readonly ConditionalWeakTable<AbstractCreature, FaithState> states = new();
     private readonly Dictionary<FoodMeter, FLabel> labels = new();
     private DarknessSystem darkness;
+    private MeditationPresentation meditationPresentation;
     private DarknessProfile WeaknessFor(Player player) => darkness?.Profile(player) ?? DarknessProfile.Normal;
     private ConfigEntry<double> initialFaith;
     private ConfigEntry<double> passiveDecay;
@@ -69,6 +70,7 @@ public sealed class Plugin : BaseUnityPlugin
     {
         darkness = new DarknessSystem(Config, IsRadiance);
         SkillAudio.Attach(Config, SkillAudio.ModRootFromPluginLocation(Info.Location), message => Logger.LogWarning(message));
+        meditationPresentation = new MeditationPresentation(message => Logger.LogWarning(message));
         On.RainWorld.OnModsInit += DmsModsInit;
         initialFaith = Config.Bind("Faith", "InitialFaith", 100d,
             new ConfigDescription("Starting faith each cycle (0-100).", new AcceptableValueRange<double>(0, 100)));
@@ -217,6 +219,8 @@ public sealed class Plugin : BaseUnityPlugin
 
     private void OnDisable()
     {
+        meditationPresentation?.Clear();
+        meditationPresentation = null;
         DamageDiagnostics.Clear();
         karmaArtwork?.Dispose();
         karmaArtwork = null;
@@ -500,6 +504,8 @@ public sealed class Plugin : BaseUnityPlugin
             && input.Intent!=SkillIntent.FaceLaser && FaceLaserInput.IsDown(meditationKey.Value) && self.Consious && (!moving || airborneMeditation)
             && !self.inShortcut && !self.enteringShortCut.HasValue && self.grabbedBy.Count==0;
         bool depleted=faith.Tick(SimulationStep,active,meditate,meditationRecovery.Value);
+        meditationPresentation?.Observe(self, room, room != null && simulationFrozen,
+            faith.IsMeditating, hasTier ? currentTier : 0);
         if(wasMeditating!=faith.IsMeditating)Logger.LogInfo($"Meditation {(faith.IsMeditating?"started":"stopped")}: faith={faith.Remaining:F2}.");
         MirrorFood(self,faith);UpdateMeditationLight(self,faith.IsMeditating);
         plague.PlayerTick(self,faith.IsMeditating,canAttack && !input.BlockMeditation && !laserState.IsActive);
@@ -712,10 +718,12 @@ public sealed class Plugin : BaseUnityPlugin
                     skills.Input.ObserveFrozen(l,i,throwing,release);
                 }
         orig(self);
+        meditationPresentation?.Update(self);
     }
 
     private void RainWorldGameShutDownProcess(On.RainWorldGame.orig_ShutDownProcess orig, RainWorldGame self)
     {
+        meditationPresentation?.ClearSession(self);
         foreach (FaceLaser laser in activeFaceLasers.Where(laser => laser.BelongsTo(self)).ToArray())
             ReleaseFaceLaser(laser);
         foreach(UpdatableAndDeletable item in skillObjects.ToArray())

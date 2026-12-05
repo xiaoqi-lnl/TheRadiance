@@ -29,6 +29,8 @@ internal static class Program
             ("Face laser priority, exact spend, cooldown and true throw release run through Plugin.PlayerUpdate", FaceLaserPluginTests.ValidIntentAndLowFaithBlockSwordThroughPlayerUpdate),
             ("Curved feather mesh preserves artwork geometry", FeatherGraphicsTests.Run),
             ("Meditation closed-eye draw uses production graphics hook and restores native state", MeditationEyesTests.Run),
+            ("C meditation presentation: real edge, pause, rank, independent views and room reset", MeditationPresentationTests.Run),
+            ("C meditation presentation: actual PlayerUpdate edge and audio request boundary", FaceLaserPluginTests.MeditationPresentationThroughPlayerUpdate),
 #if HAS_DMS
             ("DMS default registration preserves choices through the real DMS merge", DmsDefaultSkinBindingTests.Run),
 #endif

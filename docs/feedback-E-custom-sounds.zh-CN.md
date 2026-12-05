@@ -19,7 +19,7 @@
 | 传送有效预瞄（每次独立手势首次变有效） | `theradiance-teleport.wav` | 静音 |
 | 传送成功后现身 | `theradiance-appear.wav` | 静音 |
 | 激光合法命中（每生物一次） | `theradiance-laserhit.wav` | 静音 |
-| 冥想开始（B 仅注册，C 接入触发） | `theradiance-meditationstart.wav` | 静音 |
+| 满级真实冥想开始（每玩家一次） | `theradiance-meditationstart.wav` | 静音 |
 
 这两个别名对应用户原件：`radiance_teleport.wav` → `theradiance-teleport.wav`（传送消失前摇），`mage_lord_onscreen_appear.wav` → `theradiance-appear.wav`（传送成功后现身）。安装脚本将原件复制为别名，原件保留原名与原位；包中不包含它们。传送前摇只在同一手势首次出现安全目标、可用冷却且资金充足时请求一次，不等待 WAV 播完，不增加传送时长、费用或输入步骤。目标在同一手势中暂时失效再有效不会重复叠播；取消后重新按下可开始新手势。传送成功声只在实际位移成功后请求一次，失败/取消不补播；开局首次入镜不播放声音。
 
@@ -48,4 +48,4 @@ if (!SkillAudio.Play(SkillSoundEvent.SwordVolley, room, self.mainBodyChunk.pos))
 
 本模块只接受位置和事件，不加载常驻 AudioSource、不做循环或热重载。音频测试的合成音及用户 WAV 的临时别名副本只写入忽略的 `artifacts/feedback-E-native-tests`；正式原件保持原名、原位，任何 WAV 都不进入公开包。
 
-B 批：激光仍播放释放音；合法命中按生物去重，在伤害前捕获命中块位置，伤害后请求一次 `LaserHit`。地刺／剑雨在真实命中后请求原版 `SoundID.Spear_Stick_In_Creature`（0.6 音量、1 音高），不经过自定义 WAV 检查；光球、飞剑、瘟疫不增加此声。两项新增 WAV 均未提供；冥想开始事件仅注册，触发留给 C。现有 build.ps1 与 package-friends.ps1 已显式打包声音映射、素材 README 和本说明，无需增加私有 WAV 到清单。
+B 批：激光仍播放释放音；合法命中按生物去重，在伤害前捕获命中块位置，伤害后请求一次 `LaserHit`。地刺／剑雨在真实命中后请求原版 `SoundID.Spear_Stick_In_Creature`（0.6 音量、1 音高），不经过自定义 WAV 检查；光球、飞剑、瘟疫不增加此声。两项新增 WAV 均未提供；C 批在真实冥想开始且当前10级时每玩家派发一次 `MeditationStart`；持续冥想、暂停恢复和9→10冥想中升级不补播，缺WAV静音。现有 build.ps1 与 package-friends.ps1 已显式打包声音映射、素材 README 和本说明，无需增加私有 WAV 到清单。

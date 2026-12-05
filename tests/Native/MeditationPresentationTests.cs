@@ -1,0 +1,74 @@
+using System;
+using System.Reflection;
+
+internal static class MeditationPresentationTests
+{
+    private const BindingFlags All = BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
+    private static Type Find(string name) => typeof(TheRadiance.Plugin).Assembly.GetType("TheRadiance." + name, true);
+    private static object New(string name) => Activator.CreateInstance(Find(name), true);
+    private static object Call(object target, string name, params object[] args) => target.GetType().GetMethod(name, All).Invoke(target, args);
+    private static object Get(object target, string name) => target.GetType().GetProperty(name, All).GetValue(target);
+    private static void Equal(object expected, object actual)
+    { if (!Equals(expected, actual)) throw new Exception($"expected {expected}, got {actual}"); }
+    private static void Near(float expected, float actual)
+    { if (Math.Abs(expected - actual) > .00001f) throw new Exception($"expected {expected}, got {actual}"); }
+    private static bool Edge(object state, bool paused, bool meditating, int tier) => (bool)Call(state, "Observe", paused, meditating, tier);
+    private static float Alpha(object view) => (float)Get(view, "Alpha");
+    private static void Step(object view, object room, bool related, bool wanted, bool paused, int ticks = 1)
+    { for (int i = 0; i < ticks; i++) Call(view, "Step", room, related, wanted, paused); }
+
+    internal static void Run()
+    {
+        object a = New("MeditationEdge"), b = New("MeditationEdge");
+        Equal(true, Edge(a, false, true, 10));
+        Equal(false, Edge(a, false, true, 10));
+        Equal(false, Edge(a, true, false, 10)); // FaithState transient clear
+        Equal(true, Get(a, "WantsPresentation"));
+        Equal(false, Edge(a, false, true, 10));
+        Equal(false, Edge(a, false, false, 10));
+        Equal(true, Edge(a, false, true, 10));
+        Equal(false, Edge(b, false, true, 9));
+        Equal(false, Edge(b, false, true, 10)); // upgrade while meditating
+        Equal(true, Get(b, "WantsPresentation"));
+        Equal(false, Edge(b, false, true, 9));
+        Equal(false, Get(b, "WantsPresentation"));
+        Equal(false, Edge(b, false, false, 9));
+        Equal(true, Edge(b, false, true, 10)); // independent player
+        Equal(true, Edge(New("MeditationEdge"), false, true, 10)); // new session state
+
+        object room = new(), otherRoom = new(), view1 = New("MeditationViewport"), view2 = New("MeditationViewport");
+        bool wanted = (bool)Get(a, "WantsPresentation") || (bool)Get(b, "WantsPresentation");
+        Step(view1, room, true, wanted, false, 12);
+        Near(.09f, Alpha(view1)); // two players: one fade, not two
+        Near(0f, Alpha(view2));
+        Step(view1, room, true, false, true, 80);
+        Near(.09f, Alpha(view1));
+        Step(view1, room, true, wanted, false, 12);
+        Near(.18f, Alpha(view1));
+        Step(view2, room, true, wanted, false, 24);
+        Near(.18f, Alpha(view2));
+        Step(view1, room, true, false, false, 16);
+        Near(.09f, Alpha(view1));
+        Near(.18f, Alpha(view2));
+        Step(view1, room, true, true, false);
+        if (Alpha(view1) <= .09f || Alpha(view1) >= .18f) throw new Exception("reversal jumped");
+        Step(view1, room, true, false, false, 32);
+        Near(0f, Alpha(view1));
+        Step(view2, otherRoom, true, false, true);
+        Near(0f, Alpha(view2)); // room switch even during pause
+        Step(view1, room, true, true, false, 24);
+        Step(view1, room, false, false, true);
+        Near(0f, Alpha(view1)); // unrelated room
+        Equal(null, Get(view1, "Room"));
+
+        var visible = Find("MeditationViewport").GetMethod("Visible", All);
+        bool Check(bool same, bool alive, bool active, float x) =>
+            (bool)visible.Invoke(null, new object[] { same, alive, active, x, 20f, 100f, 100f });
+        Equal(true, Check(true, true, true, 50f));
+        Equal(false, Check(false, true, true, 50f));
+        Equal(false, Check(true, false, true, 50f));
+        Equal(false, Check(true, true, false, 50f));
+        Equal(false, Check(true, true, true, 101f));
+        Equal(24, Find("MeditationViewport").GetField("FeatherLimit", All).GetRawConstantValue());
+    }
+}
