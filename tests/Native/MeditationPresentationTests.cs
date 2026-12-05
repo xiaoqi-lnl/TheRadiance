@@ -36,6 +36,36 @@ internal static class MeditationPresentationTests
         Equal(true, Edge(b, false, true, 10)); // independent player
         Equal(true, Edge(New("MeditationEdge"), false, true, 10)); // new session state
 
+        // Same production occupancy object, with controllable native completion.
+        object audio = New("MeditationAudioOccupancy"), playerA = new(), playerB = new();
+        bool busyA = true, busyB = true;
+        int startsA = 0, startsB = 0, stopped = 0;
+        Func<Tuple<Func<bool>, Action>> startA = () => {
+            startsA++; return Tuple.Create<Func<bool>, Action>(() => busyA, () => { busyA = false; stopped++; });
+        };
+        Func<Tuple<Func<bool>, Action>> startB = () => {
+            startsB++; return Tuple.Create<Func<bool>, Action>(() => busyB, () => { busyB = false; stopped++; });
+        };
+        Equal(true, Call(audio, "TryStart", playerA, startA));
+        Equal(false, Call(audio, "TryStart", playerA, startA));
+        Equal(true, Call(audio, "TryStart", playerB, startB));
+        Equal(1, startsA); Equal(1, startsB);
+        Call(audio, "Sweep"); // paused native playback is still busy
+        Equal(false, Call(audio, "TryStart", playerA, startA));
+        busyA = false;
+        Call(audio, "Sweep"); // actual completion, even without simulation time
+        Equal(1, startsA);
+        Equal(false, Call(audio, "TryStart", playerB, startB));
+        Func<Tuple<Func<bool>, Action>> missing = () => null;
+        Equal(false, Call(audio, "TryStart", playerA, missing));
+        busyA = true;
+        Equal(true, Call(audio, "TryStart", playerA, startA));
+        Equal(2, startsA);
+        Call(audio, "Clear");
+        Equal(2, stopped);
+        busyA = true;
+        Equal(true, Call(audio, "TryStart", playerA, startA));
+
         object room = new(), otherRoom = new(), view1 = New("MeditationViewport"), view2 = New("MeditationViewport");
         bool wanted = (bool)Get(a, "WantsPresentation") || (bool)Get(b, "WantsPresentation");
         Step(view1, room, true, wanted, false, 12);

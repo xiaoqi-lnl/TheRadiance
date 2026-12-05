@@ -52,22 +52,53 @@ internal sealed class MeditationViewport
         sameRoom && alive && wanted && x >= 0f && y >= 0f && x <= width && y <= height;
 }
 
+// Audio lifetime is deliberately independent of the meditation edge and camera layers.
+// The key is the abstract player identity, which survives room changes/re-realization.
+internal sealed class MeditationAudioOccupancy
+{
+    private readonly Dictionary<object, Tuple<Func<bool>, Action>> active = new();
+
+    internal bool TryStart(object player, Func<Tuple<Func<bool>, Action>> start)
+    {
+        if (active.TryGetValue(player, out var previous) && previous.Item1()) return false;
+        active.Remove(player);
+        var playback = start();
+        if (playback == null) return false;
+        active[player] = playback;
+        return true;
+    }
+
+    internal void Sweep()
+    {
+        foreach (var pair in active.ToArray())
+            if (!pair.Value.Item1()) active.Remove(pair.Key);
+    }
+
+    internal void Clear()
+    {
+        foreach (var playback in active.Values)
+            playback.Item2();
+        active.Clear();
+    }
+}
+
 internal sealed class MeditationPresentation
 {
     internal const string FeatherPath = "illustrations/radiance-meditation-feather.png";
     private const string FeatherAtlas = "theradiance_meditation_feather_v1";
     private readonly Action<string> warn;
-    private readonly Action<Room, Vector2> playStart;
+    private readonly Func<Room, Vector2, Tuple<Func<bool>, Action>> playStart;
+    private readonly MeditationAudioOccupancy audio = new();
     private readonly Dictionary<Player, MeditationEdge> players = new();
     private readonly Dictionary<RoomCamera, Overlay> cameras = new();
     private RainWorldGame session;
     private FAtlasElement feather;
     private bool attemptedFeather, renderFailed;
 
-    internal MeditationPresentation(Action<string> warn, Action<Room, Vector2> playStart = null)
+    internal MeditationPresentation(Action<string> warn, Func<Room, Vector2, Tuple<Func<bool>, Action>> playStart = null)
     {
         this.warn = warn;
-        this.playStart = playStart ?? ((room, position) => SkillAudio.Play(SkillSoundEvent.MeditationStart, room, position));
+        this.playStart = playStart ?? SkillAudio.StartMeditation;
     }
 
     private void EnsureSession(RainWorldGame game)
@@ -89,13 +120,14 @@ internal sealed class MeditationPresentation
         if (!players.TryGetValue(player, out MeditationEdge edge))
             players.Add(player, edge = new MeditationEdge());
         if (edge.Observe(frozen && !player.dead, realMeditation && !player.dead, tier))
-            playStart(room, player.mainBodyChunk.pos);
+            audio.TryStart((object)player.abstractCreature ?? player, () => playStart(room, player.mainBodyChunk.pos));
     }
 
     internal void Update(RainWorldGame game)
     {
         if (!game.IsStorySession) { ClearSession(game); return; }
         EnsureSession(game);
+        audio.Sweep(); // Native playback completion, not the simulation clock.
         var realized = new HashSet<Player>();
         if (game.Players != null)
             foreach (AbstractCreature abstractPlayer in game.Players)
@@ -221,6 +253,7 @@ internal sealed class MeditationPresentation
     {
         foreach (RoomCamera camera in cameras.Keys.ToArray()) Remove(camera);
         players.Clear();
+        audio.Clear();
         session = null;
         renderFailed = false;
     }
