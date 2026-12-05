@@ -109,7 +109,14 @@ internal sealed class TeleportSystem
             }
             return false;
         }
-        bool requested = input == TeleportInput.Cast && session.Room == room && session.HasDrawn && session.DrawnValid;
+        bool requested = input == TeleportInput.Cast && session.Room == room && session.HasDrawn;
+        if(requested)
+        {
+            session.Weakness=WeaknessProfile?.Invoke(player)??DarknessProfile.Normal;session.HasWeakness=true;
+            session.DrawnValid=ValidDestination(room,player,session.Drawn,effectiveRange)&&session.State.Ready
+                &&faith.Remaining>0&&faith.Remaining>=session.Weakness.Cost(cost);
+            requested=session.DrawnValid;
+        }
         if(requested && session.Weakness.AddedWindup>0)
         {
             session.Preparing=true;session.PrepareElapsed=0;session.PrepareRemaining=session.Weakness.AddedWindup;session.Destination=session.Drawn;

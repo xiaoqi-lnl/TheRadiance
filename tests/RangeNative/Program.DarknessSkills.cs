@@ -59,6 +59,13 @@ internal static partial class Program
         Near(220,f.Owner.mainBodyChunk.pos.x);Near(15,FaithLeft(faith));
         for(int i=0;i<9;i++)TeleportTick(system,f.Owner,faith,true,true,false,Vector2.zero);
         Near(220,f.Owner.mainBodyChunk.pos.x);Near(15,FaithLeft(faith));Equal(1,CountSkillAudioName("PlayerAppear"));
+
+        var releaseFixture=new Fixture();OpenRoom(releaseFixture.Room);Pair(releaseFixture.Owner);
+        object releaseSystem=NewTeleportSystem(),releaseFaith=NewFaith(20);Set(releaseSystem,"WeaknessProfile",ProfileProvider(3));
+        TeleportTick(releaseSystem,releaseFixture.Owner,releaseFaith,true,true,true,Vector2.right);DrawMarker(TeleportMarker(releaseFixture.Room),releaseFixture.Room);
+        Set(releaseSystem,"WeaknessProfile",ProfileProvider(0));
+        TeleportTick(releaseSystem,releaseFixture.Owner,releaseFaith,true,true,false,Vector2.right);
+        Near(220,releaseFixture.Owner.mainBodyChunk.pos.x);Near(15,FaithLeft(releaseFaith));
     }
     private static void DarknessPlagueNative()
     {
