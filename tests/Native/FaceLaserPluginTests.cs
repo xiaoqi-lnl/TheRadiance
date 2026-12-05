@@ -61,7 +61,7 @@ internal static class FaceLaserPluginTests
             Near(210,customCalls[0].Position.x);Near(100,customCalls[0].Position.y);
             var cloudType=cloud.GetType();
             var particles=(Array)cloudType.GetField("particles",All).GetValue(cloud);
-            Check(particles.Length==32&&particles.Length<=48,"laser particle count outside budget");
+            Check(particles.Length==64,"laser particle count must be exactly 64");
             float min=float.MaxValue,max=float.MinValue;
             foreach(object particle in particles)
             {
