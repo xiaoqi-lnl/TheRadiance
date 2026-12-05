@@ -20,6 +20,7 @@ internal sealed class FaceLaser : CosmeticSprite
     private readonly float flashSeconds;
     private bool fired;
     private bool finished;
+    internal Action<UpdatableAndDeletable> TrackParticles;
 
     internal FaceLaser(Player owner, int x, int y) : this(owner, x, y, 0.15f) { }
 
@@ -35,10 +36,12 @@ internal sealed class FaceLaser : CosmeticSprite
     {
         if (fired || owner.room == null) return;
         fired = true;
-        SkillAudio.Play(SkillSoundEvent.LaserFire, owner.room, lockedOrigin);
+        Room firingRoom = owner.room;
+        SkillAudio.Play(SkillSoundEvent.LaserFire, firingRoom, lockedOrigin);
         origin = lockedOrigin;
         beamWidth = Mathf.Max(1f, width);
-        length = RoomRayLength(owner.room, origin, direction) * FiredLengthMultiplier;
+        float visibleLength = RoomRayLength(firingRoom, origin, direction);
+        length = visibleLength * FiredLengthMultiplier;
         var hit = new HashSet<Creature>();
         foreach (AbstractCreature abs in owner.room.abstractRoom.creatures)
         {
@@ -52,10 +55,17 @@ internal sealed class FaceLaser : CosmeticSprite
                 { hitChunk = chunk; break; }
             if (hitChunk == null) continue;
             hit.Add(creature);
+            Vector2 hitPosition = hitChunk.pos;
             plague.ExplicitSkillHit(creature, owner);
             creature.SetKillTag(owner.abstractCreature);
             creature.Violence(null, null, hitChunk, null, Creature.DamageType.Blunt, damage, 0f);
+            SkillAudio.PlayLaserHit(firingRoom, hitPosition);
         }
+        // The beam extends beyond the room for rendering; only its in-room span is visible.
+        // Spawn once on Fire, even for an empty shot, independent of camera drawing.
+        var particles = new LaserGoldParticles(owner, origin, direction, visibleLength);
+        firingRoom.AddObject(particles);
+        TrackParticles?.Invoke(particles);
     }
 
     internal void Cancel() { finished = true; Destroy(); }

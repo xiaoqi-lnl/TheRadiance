@@ -17,7 +17,9 @@ internal static class Program
         (SkillSoundEvent.SpikesRelease, "theradiance_spike", "theradiance-spike.wav"),
         (SkillSoundEvent.SwordRainRelease, "theradiance_rain", "theradiance-rain.wav"),
         (SkillSoundEvent.TeleportWindup, "theradiance_teleport", "theradiance-teleport.wav"),
-        (SkillSoundEvent.PlayerAppear, "theradiance_appear", "theradiance-appear.wav")
+        (SkillSoundEvent.PlayerAppear, "theradiance_appear", "theradiance-appear.wav"),
+        (SkillSoundEvent.LaserHit, "theradiance_laserhit", "theradiance-laserhit.wav"),
+        (SkillSoundEvent.MeditationStart, "theradiance_meditationstart", "theradiance-meditationstart.wav")
     };
     private static int passed;
     private static int failed;
@@ -28,8 +30,11 @@ internal static class Program
         public List<AudioClip> Clips;
     }
 
-    private static int Main()
+    private static string filter;
+
+    private static int Main(string[] args)
     {
+        filter = args.Length > 0 ? args[0] : null;
         var repo = RepoRoot();
         var root = Path.Combine(repo, "artifacts", "feedback-E-native-tests");
         if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
@@ -244,7 +249,26 @@ internal static class Program
             False(SkillAudio.EnsureNativeHookInstalledForTests(() => installs++));
             Equal(1, installs);
         });
-        Test("Eight native SoundIDs and default file mappings match the event contract", () => {
+        Test("B combat audio events map, dispatch once and degrade once when WAV is absent", () => {
+            foreach (var item in Cases)
+            {
+                if (item.Event != SkillSoundEvent.LaserHit && item.Event != SkillSoundEvent.MeditationStart) continue;
+                Equal(item.Id, SkillAudio.SoundIdFor(item.Event).value);
+                Equal(Path.GetFileNameWithoutExtension(item.File), ReadMappedNames(validRoot,item.Event)[0]);
+                var fixture = CreateLoaderFixture(validRoot,item.Event);
+                int calls=0,warnings=0;
+                var position=new Vector2(23,41);
+                True(SkillAudio.DispatchIfReady(item.Event,validRoot,fixture.Loader,position,1f,
+                    (id,pos,vol,pitch)=>{Equal(item.Id,id.value);Equal(position,pos);calls++;},
+                    _=>warnings++,_=>AudioDataLoadState.Loaded));
+                Equal(1,calls);Equal(0,warnings);
+                for(int i=0;i<2;i++)
+                    False(Dispatch(item.Event,missingRoot,fixture.Loader,
+                        (_,_,_,_)=>calls++,_=>warnings++,_=>AudioDataLoadState.Loaded));
+                Equal(1,calls);Equal(1,warnings);
+            }
+        });
+        Test("Ten native SoundIDs and default file mappings match the event contract", () => {
             string definition = File.ReadAllText(Path.Combine(repo, "mod", "modify", "soundeffects", "sounds.txt"));
             foreach (var item in Cases)
             {
@@ -277,7 +301,7 @@ internal static class Program
         });
 
         Console.WriteLine($"SkillAudioNative: {passed} passed, {failed} failed.");
-        return failed == 0 ? 0 : 1;
+        return failed == 0 && passed > 0 ? 0 : 1;
     }
 
     private static bool Dispatch(SkillSoundEvent evt, string root, SoundLoader loader,
@@ -389,6 +413,7 @@ internal static class Program
 
     private static void Test(string name, Action body)
     {
+        if (!string.IsNullOrEmpty(filter) && name.IndexOf(filter,StringComparison.OrdinalIgnoreCase)<0) return;
         try { body(); passed++; Console.WriteLine("PASS " + name); }
         catch (Exception ex) { failed++; Console.Error.WriteLine("FAIL " + name + ": " + ex); }
     }

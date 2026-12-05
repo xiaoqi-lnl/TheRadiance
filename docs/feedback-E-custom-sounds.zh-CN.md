@@ -18,6 +18,8 @@
 | 剑雨实际释放 | `theradiance-rain.wav` | 静音 |
 | 传送有效预瞄（每次独立手势首次变有效） | `theradiance-teleport.wav` | 静音 |
 | 传送成功后现身 | `theradiance-appear.wav` | 静音 |
+| 激光合法命中（每生物一次） | `theradiance-laserhit.wav` | 静音 |
+| 冥想开始（B 仅注册，C 接入触发） | `theradiance-meditationstart.wav` | 静音 |
 
 这两个别名对应用户原件：`radiance_teleport.wav` → `theradiance-teleport.wav`（传送消失前摇），`mage_lord_onscreen_appear.wav` → `theradiance-appear.wav`（传送成功后现身）。安装脚本将原件复制为别名，原件保留原名与原位；包中不包含它们。传送前摇只在同一手势首次出现安全目标、可用冷却且资金充足时请求一次，不等待 WAV 播完，不增加传送时长、费用或输入步骤。目标在同一手势中暂时失效再有效不会重复叠播；取消后重新按下可开始新手势。传送成功声只在实际位移成功后请求一次，失败/取消不补播；开局首次入镜不播放声音。
 
@@ -27,7 +29,7 @@
 
 ## 音量与映射
 
-八个原生 SoundID 和文件映射在 `modify\soundeffects\sounds.txt`，每项 `vol=0.25` 是保守的游戏内 SFX 音量；该音量仍乘以游戏的 Sound Effects 全局音量。自定义音效行还固定 `pitch=1`、`dopplerFac=0`、`ignoreEffects=1`：原生 SoundLoader 以固定 1 倍音高解析、关闭 Doppler；`ignoreEffects=1` 会同时绕过 VirtualMicrophone 的游戏 timeSpeed 音高变化和 SoundObject 的低通滤波，因此这八种自定义声在水下也不会变闷。用户选择彻底锁定原音高与原音色，接受这八种自定义声不受水下低通滤波影响；其他游戏声音不变。`[SkillAudio] Volume`（0–1，默认 1）再作为整体乘数。要单独调一个事件，改它对应行的 `vol`；要更换对应文件，改冒号右侧的 WAV 基名，并同步让右侧名字和 `soundeffects` 中实际 WAV 一致。保留 `[ADD]`，它会追加到游戏/其他 MOD 的声音表，不覆盖全局表。本接口当前只接受标准 PCM16 WAV。
+十个原生 SoundID 和文件映射在 `modify\soundeffects\sounds.txt`，每项 `vol=0.25` 是保守的游戏内 SFX 音量；该音量仍乘以游戏的 Sound Effects 全局音量。自定义音效行还固定 `pitch=1`、`dopplerFac=0`、`ignoreEffects=1`：原生 SoundLoader 以固定 1 倍音高解析、关闭 Doppler；`ignoreEffects=1` 会同时绕过 VirtualMicrophone 的游戏 timeSpeed 音高变化和 SoundObject 的低通滤波，因此这十种自定义声在水下也不会变闷。用户选择彻底锁定原音高与原音色，接受这十种自定义声不受水下低通滤波影响；其他游戏声音不变。`[SkillAudio] Volume`（0–1，默认 1）再作为整体乘数。要单独调一个事件，改它对应行的 `vol`；要更换对应文件，改冒号右侧的 WAV 基名，并同步让右侧名字和 `soundeffects` 中实际 WAV 一致。保留 `[ADD]`，它会追加到游戏/其他 MOD 的声音表，不覆盖全局表。本接口当前只接受标准 PCM16 WAV。
 
 定义文件只有 sound ID 和声音基名，没有素材时 SoundLoader 会跳过不可用 trigger；接口先检查严格的 PCM16 WAV 结构，再检查原生 `SoundLoader.loadingDone` 与该 SoundID 的 `workingTriggers` 位，最后只通过一次 `Room.PlaySound` 请求派发；不会先调用会抽取随机音量/音调的 `GetSoundData`，也不会重复调用 `ShouldSoundPlay` 以免消耗额外随机状态。剑齐射调用方只在 `SkillAudio.Play(...)` 返回 false 时播放原来的投掷声，不能无条件同时播。
 
@@ -42,6 +44,8 @@ if (!SkillAudio.Play(SkillSoundEvent.SwordVolley, room, self.mainBodyChunk.pos))
 
 `Plugin.OnEnable` 已在其他初始化与 `OnModsInit` 订阅之前调用 `SkillAudio.Attach`。实际插件位于 `...\the-radiance\newest\plugins\TheRadiance.dll`；从 `Info.Location` 推导模组根目录时先取 `Path.GetDirectoryName(Info.Location)`，再向上两级（`plugins` → `newest` → `the-radiance`）。不能等到第一次出招或 `OnModsInit` 后才注册 SoundID。当前原生调用链是 `ProcessManager.CleanSlate -> InitSoundLoader -> new SoundLoader`，随后 RoomCamera 创建 VirtualMicrophone 并读取该 loader；插件启用时注册早于进入游戏创建 SoundLoader。模块注册幂等。
 
-`SkillSoundEvent` 的八项为 `SwordVolley`、`LaserFire`、`OrbLaunch`、`OrbExplosion`、`SpikesRelease`、`SwordRainRelease`、`TeleportWindup`、`PlayerAppear`。飞剑齐射在一次成功 volley 后派发，替代当前投掷声；`SkillAudio.Play` 返回 false 时仅回退到原声 `.6f, 1.4f`。激光在实际 Fire 锁存后派发；光球、地刺、剑雨在费用成功且对象加入房间后派发；光球爆炸只在幂等爆炸完成路径派发。传送前摇在首次有效预瞄时派发，现身声只在实际传送成功后派发；开局首次入镜不发声。取消、目标丢失、费用不足、冷却中及死亡/换房销毁不派发。不要从 Draw、相机回调、雨 lane 或每把飞剑重复调用。`Room.PlaySound(id, position, volume, pitch)` 是 Rain World 的原生定位音效入口；它会按游戏的虚拟麦克风/相机混音契约路由，本模块每个事件每个成功边界只请求一次。
+`SkillSoundEvent` 的十项为 `SwordVolley`、`LaserFire`、`OrbLaunch`、`OrbExplosion`、`SpikesRelease`、`SwordRainRelease`、`TeleportWindup`、`PlayerAppear`、`LaserHit`、`MeditationStart`。飞剑齐射在一次成功 volley 后派发，替代当前投掷声；`SkillAudio.Play` 返回 false 时仅回退到原声 `.6f, 1.4f`。激光在实际 Fire 锁存后派发；光球、地刺、剑雨在费用成功且对象加入房间后派发；光球爆炸只在幂等爆炸完成路径派发。传送前摇在首次有效预瞄时派发，现身声只在实际传送成功后派发；开局首次入镜不发声。取消、目标丢失、费用不足、冷却中及死亡/换房销毁不派发。不要从 Draw、相机回调、雨 lane 或每把飞剑重复调用。`Room.PlaySound(id, position, volume, pitch)` 是 Rain World 的原生定位音效入口；它会按游戏的虚拟麦克风/相机混音契约路由，本模块每个事件每个成功边界只请求一次。
 
 本模块只接受位置和事件，不加载常驻 AudioSource、不做循环或热重载。音频测试的合成音及用户 WAV 的临时别名副本只写入忽略的 `artifacts/feedback-E-native-tests`；正式原件保持原名、原位，任何 WAV 都不进入公开包。
+
+B 批：激光仍播放释放音；合法命中按生物去重，在伤害前捕获命中块位置，伤害后请求一次 `LaserHit`。地刺／剑雨在真实命中后请求原版 `SoundID.Spear_Stick_In_Creature`（0.6 音量、1 音高），不经过自定义 WAV 检查；光球、飞剑、瘟疫不增加此声。两项新增 WAV 均未提供；冥想开始事件仅注册，触发留给 C。现有 build.ps1 与 package-friends.ps1 已显式打包声音映射、素材 README 和本说明，无需增加私有 WAV 到清单。

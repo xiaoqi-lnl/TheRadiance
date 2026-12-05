@@ -18,6 +18,114 @@ internal static class FaceLaserPluginTests
     private static readonly Type LaserState = Plugin.Assembly.GetType("TheRadiance.FaceLaserState", true);
     private static readonly Type SwordState = Plugin.Assembly.GetType("TheRadiance.SwordAttackState", true);
 
+    internal static void CombatFeedbackHitsAndParticles()
+    {
+        var audio=typeof(TheRadiance.SkillAudio);
+        var custom=audio.GetField("CustomHitRequest",All);
+        var native=audio.GetField("NativeHitRequest",All);
+        object oldCustom=custom.GetValue(null),oldNative=native.GetValue(null);
+        var customCalls=new List<(TheRadiance.SkillSoundEvent Event,Room Room,Vector2 Position)>();
+        var nativeCalls=new List<(SoundID Id,Room Room,Vector2 Position,float Volume,float Pitch)>();
+        custom.SetValue(null,new Action<TheRadiance.SkillSoundEvent,Room,Vector2>((evt,room,pos)=>customCalls.Add((evt,room,pos))));
+        native.SetValue(null,new Action<SoundID,Room,Vector2,float,float>((id,room,pos,volume,pitch)=>nativeCalls.Add((id,room,pos,volume,pitch))));
+        try
+        {
+            object Plague(Fixture f)=>Plugin.GetField("plague",All).GetValue(f.PluginInstance);
+            object Effect(string name,params object[] args)=>Activator.CreateInstance(Plugin.Assembly.GetType("TheRadiance."+name,true),All,null,args,null);
+            FeedbackProbeCreature Target(Fixture f)
+            {
+                var c=f.AddTarget(210);
+                Set(c,"bodyChunks",new[]{new BodyChunk(c,0,new Vector2(210,100),5f,1f),new BodyChunk(c,1,new Vector2(211,101),5f,1f)});
+                return c;
+            }
+            UpdatableAndDeletable Fire(Fixture f, out UpdatableAndDeletable cloud, bool twice=false, float damage=.01f)
+            {
+                var laser=(UpdatableAndDeletable)Effect("FaceLaser",f.Player,1,0);
+                f.Player.room.AddObject(laser);
+                UpdatableAndDeletable captured=null;
+                int spawned=0;
+                laser.GetType().GetField("TrackParticles",All).SetValue(laser,new Action<UpdatableAndDeletable>(item=>{captured=item;spawned++;}));
+                var fire=laser.GetType().GetMethod("Fire",All);
+                object[] args={new Vector2(100,100),damage,8f,Plague(f)};
+                fire.Invoke(laser,args);
+                if(twice)fire.Invoke(laser,args);
+                Check(spawned==1,"one fired laser must create one particle cloud");
+                cloud=captured;
+                return laser;
+            }
+
+            var lf=new Fixture(20);var target=Target(lf);
+            Fire(lf,out var cloud,true);
+            Check(target.AcceptedHits==1&&customCalls.Count==1&&nativeCalls.Count==0,"laser hit feedback duplicated or missing");
+            Check(customCalls[0].Event==TheRadiance.SkillSoundEvent.LaserHit&&customCalls[0].Room==lf.Player.room,"incorrect laser event/room");
+            Near(210,customCalls[0].Position.x);Near(100,customCalls[0].Position.y);
+            var cloudType=cloud.GetType();
+            var particles=(Array)cloudType.GetField("particles",All).GetValue(cloud);
+            Check(particles.Length==32&&particles.Length<=48,"laser particle count outside budget");
+            float min=float.MaxValue,max=float.MinValue;
+            foreach(object particle in particles)
+            {
+                Vector2 start=(Vector2)particle.GetType().GetField("Start",All).GetValue(particle);
+                float transverse=Math.Abs(start.y-100);
+                Check(transverse>=3&&transverse<=12&&start.x>=100&&start.x<=600,"particle off visible ray");
+                min=Math.Min(min,start.x);max=Math.Max(max,start.x);
+                int life=(int)particle.GetType().GetField("Life",All).GetValue(particle);
+                Check(life>=10&&life<=22,"particle lifetime outside budget");
+            }
+            Check(min<125&&max>575,"particles did not cover near and far ends");
+            var age=cloudType.GetField("age",All);
+            Set(lf.Player.room.game,"paused",true);cloud.Update(false);
+            Check((int)age.GetValue(cloud)==0,"paused particles advanced");
+            Set(lf.Player.room.game,"paused",false);cloud.Update(false);
+            Check((int)age.GetValue(cloud)==1,"active particles did not advance");
+            for(int i=1;i<22;i++)cloud.Update(false);
+            Check(cloud.slatedForDeletetion,"particle cloud outlived its maximum lifetime");
+
+            var empty=new Fixture(20);var protectedTarget=Target(empty);
+            Set(protectedTarget,"canBeHitByWeapons",false);
+            var warning=(UpdatableAndDeletable)Effect("FaceLaser",empty.Player,1,0);
+            empty.Player.room.AddObject(warning);
+            warning.GetType().GetField("TrackParticles",All).SetValue(warning,new Action<UpdatableAndDeletable>(_=>{throw new Exception("warning/cancel spawned particles");}));
+            warning.GetType().GetMethod("Cancel",All).Invoke(warning,null);
+            Check(customCalls.Count==1&&nativeCalls.Count==0,"warning/cancel emitted hit audio");
+            Fire(empty,out var emptyCloud);
+            Check(emptyCloud!=null&&protectedTarget.AcceptedHits==0&&customCalls.Count==1&&nativeCalls.Count==0,"empty/protected laser emitted hit audio or lacked particles");
+
+            var sf=new Fixture(20);var spikeTarget=Target(sf);
+            var spikes=(UpdatableAndDeletable)Effect("GroundSpikesEffect",sf.Player,.01f,30,20f,130f,2,Plague(sf));
+            sf.Player.room.AddObject(spikes);
+            spikes.Update(false);spikes.Update(false);
+            Check(spikeTarget.AcceptedHits==1&&nativeCalls.Count==1,"spike hit feedback duplicated or missing");
+
+            var rf=new Fixture(20);var rainTarget=Target(rf);
+            var rain=(UpdatableAndDeletable)Effect("SwordRainEffect",rf.Player,.01f,10,20f,.1d,Plague(rf));
+            rf.Player.room.AddObject(rain);
+            for(int i=0;i<4;i++)rain.Update(false);
+            Check(rainTarget.AcceptedHits==1&&nativeCalls.Count==2&&customCalls.Count==1,"rain hit feedback duplicated or missing");
+            for(int i=0;i<nativeCalls.Count;i++)
+            {
+                var call=nativeCalls[i];
+                Check(call.Id==SoundID.Spear_Stick_In_Creature&&call.Room==(i==0?sf.Player.room:rf.Player.room),"incorrect native hit sound/room");
+                Near(210,call.Position.x);Near(100,call.Position.y);
+                Near(.6,call.Volume);Near(1,call.Pitch);
+            }
+
+            // Capture the pre-damage position even when lethal Violence moves the body;
+            // a failed audio request must not prevent a later target on the same beam.
+            var fatal=new Fixture(20);var first=Target(fatal);var second=fatal.AddTarget(350);
+            first.MoveChunkOnDeath=true;
+            custom.SetValue(null,new Action<TheRadiance.SkillSoundEvent,Room,Vector2>((evt,room,pos)=>{
+                customCalls.Add((evt,room,pos));throw new InvalidOperationException("test-only audio dispatch failure");
+            }));
+            Fire(fatal,out var fatalCloud,damage:1f);
+            Check(first.dead&&second.dead&&first.AcceptedHits==1&&second.AcceptedHits==1,"audio failure prevented lethal damage or another target hit");
+            Check(customCalls.Count==3&&fatalCloud!=null,"lethal hits did not request one sound each");
+            Near(210,customCalls[1].Position.x);Near(100,customCalls[1].Position.y);
+            Near(350,customCalls[2].Position.x);Near(100,customCalls[2].Position.y);
+        }
+        finally { custom.SetValue(null,oldCustom);native.SetValue(null,oldNative); }
+    }
+
     internal static void DamageDiagnosticSnapshotsAreBounded()
     {
         var input=Plugin.Assembly.GetType("TheRadiance.FaceLaserInput",true);
@@ -1086,7 +1194,8 @@ internal sealed class FeedbackProbeCreature : Creature
 {
     private FeedbackProbeCreature() : base(null, null) { }
     internal int AcceptedHits;
-    public override void Die() { dead=true; }
+    internal bool MoveChunkOnDeath;
+    public override void Die() { dead=true; if(MoveChunkOnDeath)mainBodyChunk.pos+=new Vector2(1000,1000); }
     public override void Violence(BodyChunk source, Vector2? momentum, BodyChunk hitChunk,
         PhysicalObject.Appendage.Pos appendage, DamageType type, float damage, float stun)
     {

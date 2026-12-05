@@ -6,3 +6,5 @@
 [ADD]theradiance_rain/vol=0.25/pitch=1/dopplerFac=0/ignoreEffects=1 : theradiance-rain
 [ADD]theradiance_teleport/vol=0.25/pitch=1/dopplerFac=0/ignoreEffects=1 : theradiance-teleport
 [ADD]theradiance_appear/vol=0.25/pitch=1/dopplerFac=0/ignoreEffects=1 : theradiance-appear
+[ADD]theradiance_laserhit/vol=0.25/pitch=1/dopplerFac=0/ignoreEffects=1 : theradiance-laserhit
+[ADD]theradiance_meditationstart/vol=0.25/pitch=1/dopplerFac=0/ignoreEffects=1 : theradiance-meditationstart

@@ -25,6 +25,7 @@ internal static class Program
             ("Darkness current-tier mapping updates all consumers, flight budget and release guards", FaceLaserPluginTests.DarknessEffectiveTierConsumersAndReleaseGuards),
             ("Skill learning gates airborne movement meditation through PlayerUpdate", FaceLaserPluginTests.SkillLearningAirMeditationUsesCurrentTier),
             ("L grace PlayerUpdate selection, permission recheck and exact spend", FaceLaserPluginTests.LaserInputGraceThroughPlayerUpdate),
+            ("B combat feedback: actual laser/spikes/rain hit audio, deduplication, empty shot and particle lifecycle", FaceLaserPluginTests.CombatFeedbackHitsAndParticles),
             ("Face laser priority, exact spend, cooldown and true throw release run through Plugin.PlayerUpdate", FaceLaserPluginTests.ValidIntentAndLowFaithBlockSwordThroughPlayerUpdate),
             ("Curved feather mesh preserves artwork geometry", FeatherGraphicsTests.Run),
             ("Meditation closed-eye draw uses production graphics hook and restores native state", MeditationEyesTests.Run),

@@ -477,6 +477,7 @@ public sealed class Plugin : BaseUnityPlugin
             float configured=faceLaserDamage.Value;
             float selectedBase=SkillDamageRules.ConfiguredAttackBase(self,configured);
             float damage=skills.LaserWeakness.Damage(selectedBase);
+            activeLaser.TrackParticles = item => skillObjects.Add(item);
             activeLaser.Fire(FaceLaserHeadOrigin(self,laserDirection),damage,faceLaserWidth.Value,plague);
             DamageDiagnostics.Record(self,DamageDiagnosticEvent.Laser,Logger,configured,selectedBase,
                 skills.LaserWeakness.DamageMultiplier,damage,damage);

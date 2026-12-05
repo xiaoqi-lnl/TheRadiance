@@ -233,3 +233,7 @@ DMS仍可调整骨架的长度/宽度；羽片跟随当前骨架，但PNG显示�
 桌面新增“雨世界（直接启动）”快捷方式，直接运行已安装的 RainWorld.exe；它省去 Steam 库点击步骤，但不会省去 MOD 初始化，且游戏仍可能要求 Steam 客户端运行。
 
 参考：https://slimecubed.github.io/slugbase/articles/features.html 和 https://slimecubed.github.io/slugbase/articles/custom-features.html
+
+## 战斗反馈（B 批）
+
+激光正式释放时沿房间内可见光束生成 32 枚金色粒子（#FFD36A，10–22 模拟帧寿命）；预警／取消不生成，空发也有粒子。合法命中按同次施放每生物一次播放 `LaserHit`，保留释放声。地刺和剑雨合法命中使用原版矛刺入声（0.6 音量、1 音高），不改变伤害或技能轨迹。`MeditationStart` 音频事件已注册，冥想触发留给 C。`theradiance-laserhit.wav` 与 `theradiance-meditationstart.wav` 均需用户提供合法素材，公开包只含映射和说明。
