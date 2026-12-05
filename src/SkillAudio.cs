@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
@@ -177,6 +178,227 @@ public static class SkillAudio
         {
             WarnOnce("preflight:" + soundEvent, warning, "Optional skill sound check failed; using existing sound behavior: " + ex.Message);
             return false;
+        }
+    }
+
+    // This narrow adapter follows the actual native one-shot handles. Room.PlaySound's
+    // consumed-request bool is deliberately not used as the playback state.
+    internal static Tuple<Func<bool>, Action> StartMeditation(RWRoom room, Vector2 position)
+    {
+        if (room == null || !attached || enabled?.Value == false || modRoot == null ||
+            (masterVolume?.Value ?? 1f) <= 0f) return null;
+        Tuple<Func<bool>, Action> playback = null;
+        try
+        {
+            SoundLoader loader = room.game?.soundLoader;
+            RoomCamera selected = null;
+            int listeners = 0;
+            if (room.game?.cameras != null)
+                foreach (RoomCamera camera in room.game.cameras)
+                {
+                    if (camera == null || camera.room != room || camera.virtualMicrophone == null) continue;
+                    listeners++;
+                    Vector2 point = position - camera.pos;
+                    bool visible = point.x >= 0f && point.y >= 0f &&
+                        point.x <= camera.sSize.x && point.y <= camera.sSize.y;
+                    if (selected == null || visible) selected = camera;
+                }
+            if (selected == null) return null;
+            VirtualMicrophone microphone = selected.virtualMicrophone;
+            IList sounds = MeditationNative.ActiveSounds(microphone);
+            // Do not dispatch an untrackable sound, and do not fan out to multiple listeners.
+            if (sounds == null || !MeditationNative.CanRelease || (listeners > 1 && !MeditationNative.CanPlaySingle))
+            {
+                WarnOnce("meditation-native-handles", warning,
+                    "Meditation start audio cannot obtain native playback handles; this event remains silent.");
+                return null;
+            }
+            DispatchIfReady(SkillSoundEvent.MeditationStart, modRoot, loader, position, masterVolume?.Value ?? 1f,
+                (id, pos, vol, pitch) =>
+                {
+                    var before = new List<object>();
+                    foreach (object sound in sounds) before.Add(sound);
+                    try
+                    {
+                        if (listeners == 1) room.PlaySound(id, pos, vol, pitch);
+                        else MeditationNative.PlaySingle(microphone, id, pos, vol, pitch);
+                    }
+                    finally
+                    {
+                        // Capture even if routing threw after it created the native sound.
+                        // DispatchIfReady consumes that exception and must not replay it.
+                        playback = MeditationNative.Capture(sounds, before);
+                    }
+                }, warning, clip => clip.loadState);
+        }
+        catch (Exception ex)
+        {
+            WarnOnce("meditation-native-playback", warning, "Optional meditation start sound unavailable: " + ex.Message);
+        }
+        return playback;
+    }
+
+    private static class MeditationNative
+    {
+        private const BindingFlags Instance = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+        private static readonly Type ObjectType = typeof(VirtualMicrophone).GetNestedType("SoundObject", BindingFlags.Public | BindingFlags.NonPublic);
+        private static readonly FieldInfo SoundsField = FindSoundsField();
+        private static readonly MemberInfo SourceMember = FindSourceMember();
+        private static readonly MethodInfo DestroyMethod = ObjectType?.GetMethod("Destroy", Instance, null, Type.EmptyTypes, null);
+        private static readonly MethodInfo SinglePlay = FindSinglePlay();
+
+        private static FieldInfo FindSoundsField()
+        {
+            if (ObjectType == null) return null;
+            FieldInfo named = typeof(VirtualMicrophone).GetField("soundObjects", Instance);
+            if (named != null && typeof(IList).IsAssignableFrom(named.FieldType)) return named;
+            FieldInfo found = null;
+            foreach (FieldInfo field in typeof(VirtualMicrophone).GetFields(Instance))
+            {
+                Type type = field.FieldType;
+                if (!typeof(IList).IsAssignableFrom(type) || !type.IsGenericType ||
+                    type.GetGenericArguments().Length != 1 || type.GetGenericArguments()[0] != ObjectType) continue;
+                if (found != null) return null;
+                found = field;
+            }
+            return found;
+        }
+
+        private static MemberInfo FindSourceMember()
+        {
+            if (ObjectType == null) return null;
+            FieldInfo named = ObjectType.GetField("audioSource", Instance);
+            if (named != null && typeof(AudioSource).IsAssignableFrom(named.FieldType)) return named;
+            PropertyInfo property = ObjectType.GetProperty("audioSource", Instance);
+            if (property != null && property.CanRead && property.GetIndexParameters().Length == 0 &&
+                typeof(AudioSource).IsAssignableFrom(property.PropertyType)) return property;
+            MemberInfo found = null;
+            foreach (FieldInfo field in ObjectType.GetFields(Instance))
+                if (typeof(AudioSource).IsAssignableFrom(field.FieldType))
+                {
+                    if (found != null) return null;
+                    found = field;
+                }
+            foreach (PropertyInfo candidate in ObjectType.GetProperties(Instance))
+                if (candidate.CanRead && candidate.GetIndexParameters().Length == 0 &&
+                    typeof(AudioSource).IsAssignableFrom(candidate.PropertyType))
+                {
+                    if (found != null) return null;
+                    found = candidate;
+                }
+            return found;
+        }
+
+        private static MethodInfo FindSinglePlay()
+        {
+            MethodInfo found = null;
+            foreach (MethodInfo method in typeof(VirtualMicrophone).GetMethods(Instance))
+            {
+                if (method.Name != "PlaySound") continue;
+                var p = method.GetParameters();
+                if (p.Length < 4 || p[0].ParameterType != typeof(RWSoundID) || p[1].ParameterType != typeof(Vector2) ||
+                    p[2].ParameterType != typeof(float) || p[3].ParameterType != typeof(float)) continue;
+                bool optional = true;
+                for (int i = 4; i < p.Length; i++) optional &= p[i].IsOptional;
+                if (optional && (found == null || p.Length < found.GetParameters().Length)) found = method;
+            }
+            return found;
+        }
+
+        internal static bool CanRelease => SourceMember != null || DestroyMethod != null;
+        internal static bool CanPlaySingle => SinglePlay != null;
+        internal static IList ActiveSounds(VirtualMicrophone microphone) => SoundsField?.GetValue(microphone) as IList;
+
+        internal static void PlaySingle(VirtualMicrophone microphone, RWSoundID id, Vector2 position, float volume, float pitch)
+        {
+            var args = new object[SinglePlay.GetParameters().Length];
+            args[0] = id; args[1] = position; args[2] = volume; args[3] = pitch;
+            for (int i = 4; i < args.Length; i++) args[i] = Type.Missing;
+            SinglePlay.Invoke(microphone, args);
+        }
+
+        private static AudioSource ReadSource(object sound)
+        {
+            try
+            {
+                if (SourceMember is FieldInfo field) return field.GetValue(sound) as AudioSource;
+                if (SourceMember is PropertyInfo property) return property.GetValue(sound, null) as AudioSource;
+            }
+            catch (Exception) { /* Native object lifetime remains the fallback. */ }
+            return null;
+        }
+
+        private static bool Contains(IList list, object target)
+        {
+            foreach (object item in list)
+                if (ReferenceEquals(item, target)) return true;
+            return false;
+        }
+
+        private sealed class Voice
+        {
+            private readonly IList sounds;
+            private readonly object handle;
+            private readonly AudioSource source;
+            private readonly AudioClip clip;
+            private bool advanced;
+
+            internal Voice(IList sounds, object handle)
+            {
+                this.sounds = sounds;
+                this.handle = handle;
+                source = ReadSource(handle);
+                if (source != null) clip = source.clip;
+            }
+
+            // A paused native voice remains in the active collection. Unlike isPlaying alone,
+            // a nonzero cursor does not mistake an individually paused AudioSource for completion.
+            // Native removal is authoritative even if the source was returned to its pool.
+            internal bool Active()
+            {
+                if (!Contains(sounds, handle)) return false;
+                if (ReferenceEquals(source, null)) return true;
+                if (source == null || !ReferenceEquals(ReadSource(handle), source) ||
+                    (clip != null && source.clip != clip)) return false;
+                try
+                {
+                    int cursor = source.timeSamples;
+                    if (cursor > 0) advanced = true;
+                    if (advanced && cursor == 0 && !source.isPlaying && !AudioListener.pause) return false;
+                }
+                catch (Exception) { /* Use the native handle lifetime if cursor access is unavailable. */ }
+                return true;
+            }
+
+            internal void Stop()
+            {
+                try
+                {
+                    if (!Active()) return;
+                    if (source != null) source.Stop();
+                    else DestroyMethod?.Invoke(handle, null);
+                }
+                catch (Exception ex)
+                {
+                    WarnOnce("meditation-native-stop", warning, "Optional meditation start sound cleanup failed: " + ex.Message);
+                }
+            }
+        }
+
+        internal static Tuple<Func<bool>, Action> Capture(IList sounds, List<object> before)
+        {
+            var voices = new List<Voice>();
+            foreach (object sound in sounds)
+            {
+                if (sound == null || !ObjectType.IsInstanceOfType(sound) ||
+                    before.Exists(item => ReferenceEquals(item, sound))) continue;
+                var voice = new Voice(sounds, sound);
+                if (voice.Active()) voices.Add(voice);
+            }
+            if (voices.Count == 0) return null;
+            return Tuple.Create<Func<bool>, Action>(
+                () => voices.Exists(voice => voice.Active()),
+                () => { foreach (Voice voice in voices) voice.Stop(); });
         }
     }
 
