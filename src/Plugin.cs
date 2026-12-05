@@ -316,8 +316,42 @@ public sealed class Plugin : BaseUnityPlugin
     private static bool IsRadiance(Player player) => player != null && player.SlugCatClass.value == CharacterId;
     internal static bool IsRadianceSave(SaveState state) => state?.saveStateNumber.value == CharacterId;
 
-    private FaithState StateFor(Player player) => states.GetValue(player.abstractCreature,
-        _ => new FaithState(initialFaith.Value, passiveDecay.Value));
+    private FaithState StateFor(Player player) => StateFor(player,
+        player?.room?.game ?? FaithCarryover.GameFromWorld(player?.abstractCreature?.world));
+
+    private FaithState StateFor(Player player, RainWorldGame game)
+    {
+        if (player == null || player.abstractCreature == null)
+            return new FaithState(initialFaith.Value, passiveDecay.Value);
+
+        if (IsRadiance(player) && game != null && game.IsStorySession
+            && game.StoryCharacter != null && game.StoryCharacter.value == CharacterId)
+        {
+            SaveState save = game.GetStorySession?.saveState;
+            if (save != null && player.playerState != null && player.playerState.playerNumber >= 0)
+            {
+                FaithState carried = FaithCarryover.GetState(game, save, player.playerState.playerNumber, passiveDecay.Value);
+                if (states.TryGetValue(player.abstractCreature, out FaithState cached))
+                {
+                    if (!ReferenceEquals(cached, carried))
+                    {
+                        states.Remove(player.abstractCreature);
+                        states.Add(player.abstractCreature, carried);
+                    }
+                }
+                else states.Add(player.abstractCreature, carried);
+                return carried;
+            }
+
+            // A Radiance story must never fall back to InitialFaith=100 while its save/slot is initializing.
+            return states.GetValue(player.abstractCreature,
+                _ => FaithState.FromExact(FaithCarryoverRules.FirstCycleFaith, passiveDecay.Value));
+        }
+
+        // Arena Radiance and every other character keep the existing config-based initialization.
+        return states.GetValue(player.abstractCreature,
+            _ => new FaithState(initialFaith.Value, passiveDecay.Value));
+    }
 
     private double RecoverFaith(Player player, double amount)
     {
@@ -332,7 +366,7 @@ public sealed class Plugin : BaseUnityPlugin
     {
         orig(self, creature, world);
         if (!IsRadiance(self)) return;
-        FaithState state = StateFor(self);
+        FaithState state = StateFor(self, FaithCarryover.GameFromWorld(world));
         MirrorFood(self, state);
         Logger.LogInfo($"Radiance initialized: faith={state.Remaining:F2}, decay={passiveDecay.Value:F2}/s.");
     }

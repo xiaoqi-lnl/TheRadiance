@@ -22,7 +22,21 @@ internal sealed class FaithState
     }
 
     internal double Remaining => (double)remaining;
+    internal decimal ExactRemaining => remaining;
     internal bool IsMeditating { get; private set; }
+
+    private FaithState(decimal initial, double decayPerSecond, bool exact)
+    {
+        if (initial < 0m || initial > Maximum)
+            throw new ArgumentOutOfRangeException(nameof(initial));
+        if (double.IsNaN(decayPerSecond) || double.IsInfinity(decayPerSecond) || decayPerSecond < 0)
+            throw new ArgumentOutOfRangeException(nameof(decayPerSecond));
+        remaining = initial;
+        this.decayPerSecond = (decimal)decayPerSecond;
+    }
+
+    internal static FaithState FromExact(decimal initial, double decayPerSecond) =>
+        new FaithState(initial, decayPerSecond, true);
     private int QuarterPips => (int)(remaining * 40m / Maximum);
     internal int WholeFood => QuarterPips / 4;
     internal int QuarterFood => QuarterPips % 4;

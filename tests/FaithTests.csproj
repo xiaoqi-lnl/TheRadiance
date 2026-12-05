@@ -4,6 +4,7 @@
     <Compile Include="..\src\DivineProgressionRules.cs" Link="DivineProgressionRules.cs" Condition="Exists('..\src\DivineProgressionRules.cs')" />
     <Compile Include="..\src\SkillLearningRules.cs" Link="SkillLearningRules.cs" Condition="Exists('..\src\SkillLearningRules.cs')" />
     <Compile Include="..\src\FaithState.cs" Link="FaithState.cs" Condition="Exists('..\src\FaithState.cs')" />
+    <Compile Include="..\src\FaithCarryoverRules.cs" Link="FaithCarryoverRules.cs" Condition="Exists('..\src\FaithCarryoverRules.cs')" />
     <Compile Include="..\src\JumpTuning.cs" Link="JumpTuning.cs" />
     <Compile Include="..\src\SwordAttackState.cs" Link="SwordAttackState.cs" />
     <Compile Include="..\src\SwordMath.cs" Link="SwordMath.cs" />
