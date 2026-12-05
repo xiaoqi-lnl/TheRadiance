@@ -104,9 +104,13 @@ internal static class MeditationPresentationTests
 
         Type fury = Find("FuryFlowGeometry");
         Equal(21, fury.GetField("FragmentCount", All).GetRawConstantValue());
-        Equal(63, fury.GetField("PathCount", All).GetRawConstantValue());
+        Equal(63, fury.GetField("LongPathCount", All).GetRawConstantValue());
+        Equal(32, fury.GetField("EdgeStripeCount", All).GetRawConstantValue());
+        Equal(10, fury.GetField("TopBottomStripeCount", All).GetRawConstantValue());
+        Equal(6, fury.GetField("SideStripeCount", All).GetRawConstantValue());
+        Equal(95, fury.GetField("PathCount", All).GetRawConstantValue());
         var triangles = (Array)fury.GetMethod("CreateTriangles", All).Invoke(null, null);
-        Equal(7560, triangles.Length);
+        Equal(11400, triangles.Length);
         var covered = fury.GetMethod("IsCovered", All);
         bool Coverage(float x, float y) => (bool)covered.Invoke(null, new object[] { 1600f, 900f, x, y });
         Equal(false, Coverage(.5f, .5f)); // Fury leaves a broad transparent center.
@@ -135,6 +139,56 @@ internal static class MeditationPresentationTests
         }
         Near(.09f, fadedPeak);
         Equal(true, keepsSoftProfile); // Fade scales vertex opacity without flattening its soft edge.
+
+        buildPath.Invoke(null, new object[] { 0, 1600f, 900f, 3.5f, vertices, colors });
+        Near(621.1411f, ((Vector2)vertices.GetValue(83)).x);
+        Near(465.77728f, ((Vector2)vertices.GetValue(83)).y); // Existing long flow remains unchanged.
+
+        bool EdgePathsStayWithinBands(float width, float height, float time)
+        {
+            int first = (int)fury.GetField("LongPathCount", All).GetRawConstantValue();
+            int total = (int)fury.GetField("PathCount", All).GetRawConstantValue();
+            for (int path = first; path < total; path++)
+            {
+                buildPath.Invoke(null, new object[] { path, width, height, time, vertices, colors });
+                int stripe = path - first;
+                bool top = stripe < 10;
+                bool bottom = stripe >= 10 && stripe < 20;
+                bool left = stripe >= 20 && stripe < 26;
+                float minNormal = float.MaxValue, maxNormal = float.MinValue;
+                foreach (Vector2 point in vertices)
+                {
+                    float normal = top ? height - point.y : bottom ? point.y : left ? point.x : width - point.x;
+                    minNormal = Math.Min(minNormal, normal);
+                    maxNormal = Math.Max(maxNormal, normal);
+                    if (top)
+                    {
+                        if (point.y < height * .9f || point.y > height || point.x < 0f || point.x > width)
+                            throw new Exception($"top stripe {stripe} escaped its edge band at {width}x{height}, time {time}: {point}");
+                    }
+                    else if (bottom)
+                    {
+                        if (point.y < 0f || point.y > height * .1f || point.x < 0f || point.x > width)
+                            throw new Exception($"bottom stripe {stripe} escaped its edge band at {width}x{height}, time {time}: {point}");
+                    }
+                    else if (point.x < 0f || point.x > width || point.y < 0f || point.y > height)
+                        throw new Exception($"edge stripe {stripe} escaped screen at {width}x{height}, time {time}: {point}");
+                    if (left && point.x > width * .1f)
+                        throw new Exception($"left stripe {stripe} crossed its inner band edge at {width}x{height}, time {time}: {point}");
+                    if (!left && !top && !bottom && point.x < width * .9f)
+                        throw new Exception($"right stripe {stripe} crossed its inner band edge at {width}x{height}, time {time}: {point}");
+                }
+                float extent = top || bottom ? height : width;
+                if (minNormal < 0f || maxNormal > extent * .1f || maxNormal - minNormal < extent * .03f)
+                    throw new Exception($"edge stripe {stripe} span {maxNormal - minNormal} outside 3%-10% at {width}x{height}, time {time}");
+            }
+            return true;
+        }
+
+        Equal(true, EdgePathsStayWithinBands(1600f, 900f, 0f));
+        Equal(true, EdgePathsStayWithinBands(1600f, 900f, 3.5f));
+        Equal(true, EdgePathsStayWithinBands(1200f, 900f, 1.25f));
+        Equal(true, EdgePathsStayWithinBands(1200f, 900f, 4.75f));
 
         Type plume = Find("MeditationFeatherDynamics");
         Equal(24, plume.GetField("TotalLimit", All).GetRawConstantValue());

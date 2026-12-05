@@ -9,7 +9,11 @@ internal static class FuryFlowGeometry
 {
     internal const int FragmentCount = 21;
     internal const int BranchesPerFragment = 3;
-    internal const int PathCount = FragmentCount * BranchesPerFragment;
+    internal const int LongPathCount = FragmentCount * BranchesPerFragment;
+    internal const int EdgeStripeCount = 32;
+    internal const int TopBottomStripeCount = 10;
+    internal const int SideStripeCount = 6;
+    internal const int PathCount = LongPathCount + EdgeStripeCount;
     internal const int Segments = 20;
     internal const int VerticesPerPath = (Segments + 1) * 4;
     internal const float MaxAlpha = .18f;
@@ -95,6 +99,15 @@ internal static class FuryFlowGeometry
             colors == null || colors.Length < vertexOffset + VerticesPerPath)
             throw new ArgumentException("Fury flow path buffers have an unexpected size.");
 
+        if (pathIndex < LongPathCount)
+            BuildLongPath(pathIndex, width, height, time, vertices, colors, vertexOffset);
+        else
+            BuildEdgeStripe(pathIndex - LongPathCount, width, height, time, vertices, colors, vertexOffset);
+    }
+
+    private static void BuildLongPath(int pathIndex, float width, float height, float time,
+        Vector2[] vertices, Color[] colors, int vertexOffset)
+    {
         int fragment = pathIndex / BranchesPerFragment;
         int branch = pathIndex % BranchesPerFragment;
         Pose pose = Poses[fragment];
@@ -144,6 +157,72 @@ internal static class FuryFlowGeometry
             colors[v] = new Color(244f / 255f, 160f / 255f, 74f / 255f, 0f);
             colors[v + 1] = new Color(244f / 255f, 160f / 255f, 74f / 255f, baseAlpha * .68f);
             colors[v + 2] = new Color(244f / 255f, 160f / 255f, 74f / 255f, baseAlpha);
+            colors[v + 3] = new Color(244f / 255f, 160f / 255f, 74f / 255f, 0f);
+        }
+    }
+
+    private static void BuildEdgeStripe(int stripeIndex, float width, float height, float time,
+        Vector2[] vertices, Color[] colors, int vertexOffset)
+    {
+        bool top = stripeIndex < TopBottomStripeCount;
+        bool bottom = stripeIndex >= TopBottomStripeCount && stripeIndex < 2 * TopBottomStripeCount;
+        bool left = stripeIndex >= 2 * TopBottomStripeCount &&
+            stripeIndex < 2 * TopBottomStripeCount + SideStripeCount;
+        int ordinal = top ? stripeIndex : bottom ? stripeIndex - TopBottomStripeCount :
+            left ? stripeIndex - 2 * TopBottomStripeCount : stripeIndex - 2 * TopBottomStripeCount - SideStripeCount;
+        float normalExtent = top || bottom ? height : width;
+        float tangentExtent = top || bottom ? width : height;
+        float seed = Mathf.Abs(Mathf.Sin((stripeIndex + 7) * 19.193f));
+        float along = (ordinal + .5f) / (top || bottom ? TopBottomStripeCount : SideStripeCount);
+        float length = normalExtent * (.04f + .05f * seed);
+        float startInset = normalExtent * .005f;
+        float halfWidth = Mathf.Min(width, height) * (.002f + .0015f * seed);
+        float bend = tangentExtent * (.002f + .004f * (1f - seed));
+        float normalRipple = normalExtent * .002f;
+        float phase = seed * Mathf.PI * 2f + time * .7f;
+        float maxAlpha = MaxAlpha * .68f;
+
+        for (int step = 0; step <= Segments; step++)
+        {
+            float t = step / (float)Segments;
+            float arc = (float)Math.Sin(Math.PI * t);
+            float tangent = along * tangentExtent + bend * arc * (float)Math.Sin(t * (1.6f + seed) + phase);
+            float distance = startInset + length * t + normalRipple * arc * (float)Math.Sin(t * 2.4f + phase);
+            Vector2 center;
+            Vector2 across;
+            if (top)
+            {
+                center = new Vector2(tangent, height - distance);
+                across = Vector2.right;
+            }
+            else if (bottom)
+            {
+                center = new Vector2(tangent, distance);
+                across = Vector2.right;
+            }
+            else if (left)
+            {
+                center = new Vector2(distance, tangent);
+                across = Vector2.up;
+            }
+            else
+            {
+                center = new Vector2(width - distance, tangent);
+                across = Vector2.up;
+            }
+
+            float widthWave = .86f + .14f * Mathf.Sin(t * 4f + phase * .5f);
+            float w = halfWidth * widthWave;
+            int v = vertexOffset + step * 4;
+            vertices[v] = center - across * w;
+            vertices[v + 1] = center - across * (w * .42f);
+            vertices[v + 2] = center + across * (w * .42f);
+            vertices[v + 3] = center + across * w;
+
+            float ends = Mathf.SmoothStep(0f, 1f, t / .16f) * Mathf.SmoothStep(0f, 1f, (1f - t) / .24f);
+            colors[v] = new Color(244f / 255f, 160f / 255f, 74f / 255f, 0f);
+            colors[v + 1] = new Color(244f / 255f, 160f / 255f, 74f / 255f, maxAlpha * ends * .68f);
+            colors[v + 2] = new Color(244f / 255f, 160f / 255f, 74f / 255f, maxAlpha * ends);
             colors[v + 3] = new Color(244f / 255f, 160f / 255f, 74f / 255f, 0f);
         }
     }
