@@ -28,6 +28,20 @@ internal static partial class Program
         Equal(0,launches);Near(20,FaithLeft(faith));
         method.Invoke(plugin,new object[]{f.Owner,f.Room,target,true,true,attack,faith,launch});
         Equal(1,launches);Near(16.5,FaithLeft(faith));Near(5.5,hitDamage);
+
+        var live=new Fixture();ClearTiles(live.Room);live.Owner.room.game.GetStorySession.saveState.deathPersistentSaveData.karma=0;live.InstallSwordCallbacks();
+        var liveTarget=Creature(live.Room,180,100);live.Room.abstractRoom.creatures.Add(liveTarget.abstractCreature);
+        var livePlugin=Bare<TheRadiance.Plugin>();InitSkillDispatchPlugin(livePlugin,live);var liveSystem=DarkSystem(live,out var liveCfg);Set(livePlugin,"darkness",liveSystem);
+        SetConfig(livePlugin,"swordCost",2d);SetConfig(livePlugin,"swordDamage",10f);SetConfig(livePlugin,"swordCooldown",.4d);
+        var liveAttack=Activator.CreateInstance(Plugin.GetType("TheRadiance.SwordAttackState",true),true);var liveFaith=NewFaith(20);int liveLaunches=0;float liveDamage=0;
+        Action<PhysicalObject,float,float,float> liveLaunch=(_,d,_,_)=>{liveLaunches++;liveDamage=d;};
+        for(int i=0;i<4;i++)method.Invoke(livePlugin,new object[]{live.Owner,live.Room,liveTarget,true,true,liveAttack,liveFaith,liveLaunch});
+        Equal(0,liveLaunches);Near(20,FaithLeft(liveFaith));
+        liveCfg.Bind("DarknessWeakness","TestDarkness",-1d).Value=0;liveCfg.Bind("DarknessWeakness","StableSeconds",.25d).Value=0;
+        var liveFlight=Activator.CreateInstance(Plugin.GetType("TheRadiance.FlightState",true),true);
+        liveSystem.GetType().GetMethod("Tick",Hidden).Invoke(liveSystem,new[]{(object)live.Owner,.025d,true,false,liveFlight});
+        method.Invoke(livePlugin,new object[]{live.Owner,live.Room,liveTarget,true,true,liveAttack,liveFaith,liveLaunch});
+        Equal(1,liveLaunches);Near(18,FaithLeft(liveFaith));Near(10,liveDamage);
     }
     private static void DarknessSensorNative()
     {

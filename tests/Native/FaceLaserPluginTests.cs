@@ -164,6 +164,10 @@ internal static class FaceLaserPluginTests
         Func<int> effective=()=>{object p=profileMethod.Invoke(system,new object[]{f.Player});return (int)p.GetType().GetField("Tier",All).GetValue(p);};
         Func<string> statusText=()=>(string)status.Invoke(system,new object[]{f.Player});
         paidTick(1.5);Near(2,effective());Near(.85,(double)movement.Invoke(system,new object[]{f.Player}));
+        object tierTwo=profileMethod.Invoke(system,new object[]{f.Player});Type profileType=tierTwo.GetType();
+        Near(1.4,(double)profileType.GetField("CostMultiplier",All).GetValue(tierTwo));Near(.75,(double)profileType.GetField("DamageMultiplier",All).GetValue(tierTwo));
+        Near(.16,(double)profileType.GetField("AddedWindup",All).GetValue(tierTwo));Near(3,(double)profileType.GetField("FlightSeconds",All).GetValue(tierTwo));
+        Check(!(bool)type.GetMethod("ControlsInterrupted",All).Invoke(system,new object[]{f.Player}),"mapped tier two retained tier-three interruption");
         Check(statusText().Contains("DARK 3→2"),"HUD omitted environment-to-effective mapping");Near(20,f.Faith);
 
         save.karma=5;flightType.GetMethod("Cancel",All).Invoke(flight,null);paidTick(.025);
@@ -192,8 +196,12 @@ internal static class FaceLaserPluginTests
         type.GetMethod("ObserveThrow",All).Invoke(system,new object[]{f.Player,true,false});type.GetMethod("FilterInput",All).Invoke(system,new object[]{f.Player,true,false});
         Check(f.Player.input[0].jmp&&f.Player.input[0].thrw,"fresh physical presses remained blocked after release");
 
+        cfg.Bind("DarknessWeakness","Tier0Movement",1d).Value=.2;
         save.karma=9;flightType.GetMethod("UpdateToggle",All).Invoke(flight,new object[]{true,true,true,true,true});double faithBefore=f.Faith;
-        paidTick(1);Near(0,effective());Check(statusText().Contains("DARK 3 IMMUNE"),"10级 did not display immunity");Near(faithBefore,f.Faith);
+        paidTick(1);Near(0,effective());Check(statusText().Contains("DARK 3 IMMUNE"),"10级 did not display immunity");Near(1,(double)movement.Invoke(system,new object[]{f.Player}));Near(faithBefore,f.Faith);
+        object normal=profileMethod.Invoke(system,new object[]{f.Player});Type normalType=normal.GetType();
+        Near(1,(double)normalType.GetField("CostMultiplier",All).GetValue(normal));Near(1,(double)normalType.GetField("DamageMultiplier",All).GetValue(normal));
+        Near(0,(double)normalType.GetField("AddedWindup",All).GetValue(normal));Near(0,(double)normalType.GetField("FlightSeconds",All).GetValue(normal));
         save.karma=8;paidTick(.025);Near(2,effective());
         Check(statusText().Contains("DARK 3→2")&&statusText().Contains("FLIGHT 1.5s"),"10→9 did not restore tier-two effects and the pre-immunity flight fraction");Near(faithBefore,f.Faith);
     }
