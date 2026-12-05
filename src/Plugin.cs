@@ -381,17 +381,18 @@ public sealed class Plugin : BaseUnityPlugin
         bool throwReleaseObserved=FaceLaserInput.IsThrowReleased(self);
         darkness?.ObserveThrow(self,physicalThrow,throwReleaseObserved);
         if(interrupted)skills.Input.Cancel();
-        // Reject locked/cost/cooldown gestures on their physical edge. Orb target
-        // absence is different: the held stream waits without charging or cooling down.
+        // Resolve availability both on the physical edge and during the tiny L
+        // direction-choice window. This is not a cooldown/unlock input queue.
         bool lPress=skills.Input.IsNewLPress(physicalL),iPress=skills.Input.IsNewIPress(physicalI);
         bool newL=lPress&&!lConflict,newI=iPress&&!iConflict;
         bool directional=self.input[0].x!=0||self.input[0].y!=0||self.input[0].analogueDir.sqrMagnitude>=.01f;
-        bool laserAvailable=!newL||!directional||CanBeginSkillAtPress(SkillIntent.FaceLaser,self,faith,skills,laserState,canAttack);
-        bool orbAvailable=!newL||directional||CanBeginSkillAtPress(SkillIntent.Orb,self,faith,skills,laserState,canAttack);
+        bool selectingL=newL||skills.Input.DirectionPending;
+        bool laserAvailable=!selectingL||CanBeginSkillAtPress(SkillIntent.FaceLaser,self,faith,skills,laserState,canAttack);
+        bool orbAvailable=!selectingL||CanBeginSkillAtPress(SkillIntent.Orb,self,faith,skills,laserState,canAttack);
         bool spikesAvailable=!newI||self.input[0].y<=0||CanBeginSkillAtPress(SkillIntent.GroundSpikes,self,faith,skills,laserState,canAttack);
         bool rainAvailable=!newI||self.input[0].y>=0||CanBeginSkillAtPress(SkillIntent.SwordRain,self,faith,skills,laserState,canAttack);
         bool orbTarget=!skills.Input.OrbWaitingForTarget||NearestSkillTarget(self,self.mainBodyChunk.pos)!=null;
-        bool orbRepeatReady=skills.Input.Gesture==SkillGesture.Orb&&physicalL&&skills.OrbCooldown<=0
+        bool orbRepeatReady=skills.Input.Gesture==SkillGesture.Orb&&skills.Input.OrbPrimed&&physicalL&&skills.OrbCooldown<=0
             &&(!skills.Input.OrbWaitingForTarget||orbTarget);
         bool orbRepeatAvailable=!orbRepeatReady||CanBeginSkillAtPress(SkillIntent.Orb,self,faith,skills,laserState,canAttack);
         bool lockedFlyingSword=physicalThrow&&!SkillLearning.IsLearned(self,RadianceSkill.FlyingSword);
@@ -409,7 +410,7 @@ public sealed class Plugin : BaseUnityPlugin
         {
             string refused=lConflict?"SKILL: CONFLICT":castBusy?"SKILL: BUSY":!canAttack?"SKILL: LOCKED":
                 directional&&!laserAvailable?SkillBlockFeedback(SkillIntent.FaceLaser,self,faith,skills,laserState,canAttack):
-                !directional&&!orbAvailable?SkillBlockFeedback(SkillIntent.Orb,self,faith,skills,laserState,canAttack):null;
+                !directional&&!orbAvailable&&!laserAvailable?SkillBlockFeedback(SkillIntent.Orb,self,faith,skills,laserState,canAttack):null;
             if(refused!=null)skills.SetFeedback(refused);
             else skills.SetFeedback(null);
         }
@@ -426,12 +427,17 @@ public sealed class Plugin : BaseUnityPlugin
         if(orbRepeatReady&&!orbRepeatAvailable)
             skills.SetFeedback(SkillBlockFeedback(SkillIntent.Orb,self,faith,skills,laserState,canAttack));
         else if(orbRepeatReady&&orbRepeatAvailable&&orbTarget)skills.Input.ResumeOrbTarget();
+        if(!simulationFrozen&&skills.Input.DirectionPending&&physicalL&&(lConflict||castBusy||!canAttack))
+            skills.SetFeedback(lConflict?"SKILL: CONFLICT":castBusy?"SKILL: BUSY":"SKILL: LOCKED");
         skills.Input.SetCasting(castBusy || skills.Cast!=SkillIntent.None || laserState.IsActive);
         SkillInputResult input=simulationFrozen
             ? new SkillInputResult(SkillIntent.None,0,0,false,true,skills.Input.Gesture!=SkillGesture.None)
             : skills.Input.Step(physicalL,physicalI,physicalThrow,self.input[0].x,self.input[0].y,
                 self.input[0].analogueDir.x,self.input[0].analogueDir.y,SimulationStep,attackActive,!lConflict,!iConflict,
                 canAttack,canAttack,orbHoldSeconds.Value,throwReleaseObserved,laserAvailable,orbAvailable,spikesAvailable,rainAvailable,orbRepeatReady,orbRepeatAvailable);
+        if(input.RejectedIntent!=SkillIntent.None)
+            skills.SetFeedback(CanBeginSkillAtPress(input.RejectedIntent,self,faith,skills,laserState,canAttack)
+                ? "SKILL: RELEASE L" : SkillBlockFeedback(input.RejectedIntent,self,faith,skills,laserState,canAttack));
         skills.LastIntent=input.Intent;
         if(simulationFrozen)skills.Input.ObserveFrozen(physicalL,physicalI,physicalThrow,throwReleaseObserved);
         skills.OrbRoom=skills.Input.Gesture==SkillGesture.Orb?room:null;

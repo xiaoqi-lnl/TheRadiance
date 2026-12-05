@@ -7,13 +7,14 @@ internal enum SkillGesture { None, Laser, Orb, GroundSpikes, SwordRain, Consumed
 internal readonly struct SkillInputResult
 {
     internal SkillIntent Intent { get; }
+    internal SkillIntent RejectedIntent { get; }
     internal float DirectionX { get; }
     internal float DirectionY { get; }
     internal bool AllowSword { get; }
     internal bool BlockMeditation { get; }
     internal bool GestureActive { get; }
-    internal SkillInputResult(SkillIntent intent, float x, float y, bool sword, bool meditation, bool gesture)
-    { Intent=intent; DirectionX=x; DirectionY=y; AllowSword=sword; BlockMeditation=meditation; GestureActive=gesture; }
+    internal SkillInputResult(SkillIntent intent, float x, float y, bool sword, bool meditation, bool gesture, SkillIntent rejectedIntent = SkillIntent.None)
+    { RejectedIntent=rejectedIntent; Intent=intent; DirectionX=x; DirectionY=y; AllowSword=sword; BlockMeditation=meditation; GestureActive=gesture; }
 }
 
 /// <summary>Per-player gesture lock and priority arbiter. Feed actual physical key states, not masked InputPackage values.</summary>
@@ -25,10 +26,13 @@ internal sealed class SkillInputState
     private double heldSeconds;
     private float lockedX, lockedY;
     private bool casting, orbPrimed, orbWaitingForTarget;
+    private bool directionPending, pressLaserAvailable, pressOrbAvailable;
+    private const double DirectionGraceSeconds = .1;
 
     internal bool IsCasting => casting;
     internal bool OrbWaitingForTarget => orbWaitingForTarget;
     internal bool OrbPrimed => orbPrimed;
+    internal bool DirectionPending => gesture==SkillGesture.Orb && directionPending;
     internal bool ThrowSuppressed => suppressThrow;
     internal SkillGesture Gesture => gesture;
     internal bool IsNewLPress(bool held) => held && !previousL;
@@ -36,7 +40,7 @@ internal sealed class SkillInputState
     internal bool IsNewThrowPress(bool held) => held && !previousThrow;
     internal void SetCasting(bool value) => casting=value;
     internal void SuppressThrowUntilRelease() => suppressThrow=true;
-    internal void StopOrbStream() { if(gesture==SkillGesture.Orb) gesture=SkillGesture.Consumed; heldSeconds=0; orbPrimed=false; orbWaitingForTarget=false; }
+    internal void StopOrbStream() { if(gesture==SkillGesture.Orb) gesture=SkillGesture.Consumed; heldSeconds=0; orbPrimed=false; orbWaitingForTarget=false; directionPending=false; }
     internal void WaitForOrbTarget() { if(gesture==SkillGesture.Orb && orbPrimed) orbWaitingForTarget=true; }
     internal void ResumeOrbTarget() { orbWaitingForTarget=false; }
 
@@ -45,7 +49,7 @@ internal sealed class SkillInputState
     {
         bool throwPressed=throwHeld&&!previousThrow;
         if(throwPressed&&(casting||gesture!=SkillGesture.None))suppressThrow=true;
-        if (!lHeld) { if (gesture==SkillGesture.Orb) { gesture=SkillGesture.Consumed; heldSeconds=0; orbPrimed=false; orbWaitingForTarget=false; } else if (gesture==SkillGesture.Laser) gesture=SkillGesture.None; }
+        if (!lHeld) { if (gesture==SkillGesture.Orb) { gesture=SkillGesture.Consumed; heldSeconds=0; orbPrimed=false; orbWaitingForTarget=false; directionPending=false; } else if (gesture==SkillGesture.Laser) gesture=SkillGesture.None; }
         if (!iHeld && (gesture==SkillGesture.GroundSpikes || gesture==SkillGesture.SwordRain)) gesture=SkillGesture.None;
         if (!throwHeld && throwReleaseObserved) { suppressThrow=false; previousThrow=false; }
         else if (throwHeld) previousThrow=true;
@@ -54,7 +58,7 @@ internal sealed class SkillInputState
 
     internal void Cancel()
     {
-        if (gesture == SkillGesture.Orb) { gesture=SkillGesture.Consumed; orbPrimed=false; orbWaitingForTarget=false; }
+        if (gesture == SkillGesture.Orb) { gesture=SkillGesture.Consumed; orbPrimed=false; orbWaitingForTarget=false; directionPending=false; }
         casting=false;
         heldSeconds=0;
         suppressThrow=true;
@@ -75,23 +79,24 @@ internal sealed class SkillInputState
 
         if (!active || !canAct)
         {
-            if (gesture == SkillGesture.Orb) { gesture=SkillGesture.Consumed; orbPrimed=false; orbWaitingForTarget=false; }
+            if (gesture == SkillGesture.Orb) { gesture=SkillGesture.Consumed; orbPrimed=false; orbWaitingForTarget=false; directionPending=false; }
             if (gesture != SkillGesture.None) suppressThrow |= throwHeld;
             heldSeconds=0;
             return new SkillInputResult(SkillIntent.None,lockedX,lockedY,false,casting||gesture!=SkillGesture.None,gesture!=SkillGesture.None);
         }
 
-        SkillIntent intent=SkillIntent.None;
+        SkillIntent intent=SkillIntent.None, rejectedIntent=SkillIntent.None;
         bool gestureStarted=false;
         // A completed/rejected one-shot gesture owns only its own physical key.
         // A fresh edge on the other skill key can take over immediately; the
         // still-held key cannot repeat because its previous edge remains latched.
         if(gesture==SkillGesture.Orb && orbPrimed && iPressed && !casting && iAvailable && y!=0 && (y>0?spikesAvailable:rainAvailable))
-        { gesture=SkillGesture.None; heldSeconds=0; orbPrimed=false; orbWaitingForTarget=false; }
+        { gesture=SkillGesture.None; heldSeconds=0; orbPrimed=false; orbWaitingForTarget=false; directionPending=false; }
         if(!casting&&gesture!=SkillGesture.None&&gesture!=SkillGesture.Orb&&(lPressed||iPressed))
         {gesture=SkillGesture.None;heldSeconds=0;}
         if (casting)
         {
+            if (directionPending) StopOrbStream();
             if (throwPressed) suppressThrow=true;
             // The gesture's key edge remains latched in previousL/previousI. The
             // cast itself owns exclusivity; retaining a global gesture afterward
@@ -116,12 +121,13 @@ internal sealed class SkillInputState
             {
                 NormalizeDirection(x,y,analogX,analogY,out lockedX,out lockedY);
                 bool directional=lockedX!=0 || lockedY!=0;
-                bool allowed=directional?laserAvailable:orbAvailable;
+                bool allowed=directional?laserAvailable:laserAvailable||orbAvailable;
                 gesture=allowed?(directional?SkillGesture.Laser:SkillGesture.Orb):SkillGesture.Consumed;
                 suppressThrow |= throwHeld;
                 gestureStarted=true;
                 if (gesture==SkillGesture.Laser) intent=SkillIntent.FaceLaser;
-                else if(gesture==SkillGesture.Orb) { heldSeconds=0; orbPrimed=false; }
+                else if(gesture==SkillGesture.Orb)
+                { heldSeconds=0; orbPrimed=false; directionPending=true; pressLaserAvailable=laserAvailable; pressOrbAvailable=orbAvailable; }
             }
         }
 
@@ -131,9 +137,36 @@ internal sealed class SkillInputState
             else if (!lHeld && !lReleased) StopOrbStream();
             else if (!orbPrimed)
             {
-                heldSeconds += dt;
-                if (heldSeconds + 1e-9 >= orbHoldSeconds) { intent=SkillIntent.Orb; if(lHeld)orbPrimed=true;else{gesture=SkillGesture.Consumed;orbPrimed=false;} heldSeconds=0; }
-                else if(!lHeld) StopOrbStream();
+                if (directionPending)
+                {
+                    if (!lHeld) StopOrbStream();
+                    else
+                    {
+                        NormalizeDirection(x,y,analogX,analogY,out float dx,out float dy);
+                        // heldSeconds is the age at this input sample. At 40Hz the
+                        // fifth sample is +0.100s and still accepts direction.
+                        if (heldSeconds <= DirectionGraceSeconds+1e-9 && (dx!=0 || dy!=0))
+                        {
+                            directionPending=false;
+                            if (pressLaserAvailable && laserAvailable)
+                            { gesture=SkillGesture.Laser; lockedX=dx; lockedY=dy; intent=SkillIntent.FaceLaser; }
+                            else { gesture=SkillGesture.Consumed; rejectedIntent=SkillIntent.FaceLaser; }
+                        }
+                        else if (heldSeconds+dt > DirectionGraceSeconds+1e-9)
+                        {
+                            directionPending=false;
+                            if (!pressOrbAvailable || !orbAvailable)
+                            { gesture=SkillGesture.Consumed; rejectedIntent=SkillIntent.Orb; }
+                        }
+                    }
+                }
+                if (gesture==SkillGesture.Orb)
+                {
+                    // Keep the first Orb's clock anchored to the original L press.
+                    heldSeconds += dt;
+                    if (heldSeconds + 1e-9 >= orbHoldSeconds) { intent=SkillIntent.Orb; if(lHeld)orbPrimed=true;else{gesture=SkillGesture.Consumed;orbPrimed=false;} heldSeconds=0; }
+                    else if(!lHeld) StopOrbStream();
+                }
             }
             else if (!lHeld) StopOrbStream();
             else if (orbRepeatReady)
@@ -148,7 +181,7 @@ internal sealed class SkillInputState
 
         bool blocked=gestureStarted || gesture!=SkillGesture.None || casting || suppressThrow;
         bool allowSword=swordCanAct && !blocked && !(throwHeld && suppressThrow);
-        return new SkillInputResult(intent,lockedX,lockedY,allowSword,blocked||casting,gesture!=SkillGesture.None);
+        return new SkillInputResult(intent,lockedX,lockedY,allowSword,blocked||casting,gesture!=SkillGesture.None,rejectedIntent);
     }
 
     private static void NormalizeDirection(float x,float y,float ax,float ay,out float dx,out float dy)

@@ -22,6 +22,7 @@ internal static class Program
             ("Darkness tier3 cancels pending laser without dropping flight or queuing a held key", FaceLaserPluginTests.DarknessInterruptionCancelsCastWithoutDroppingFlight),
             ("Darkness laser keeps one captured fee and windup through PlayerUpdate", FaceLaserPluginTests.DarknessLaserUsesCapturedProfile),
             ("Skill learning gates airborne movement meditation through PlayerUpdate", FaceLaserPluginTests.SkillLearningAirMeditationUsesCurrentTier),
+            ("L grace PlayerUpdate selection, permission recheck and exact spend", FaceLaserPluginTests.LaserInputGraceThroughPlayerUpdate),
             ("Face laser priority, exact spend, cooldown and true throw release run through Plugin.PlayerUpdate", FaceLaserPluginTests.ValidIntentAndLowFaithBlockSwordThroughPlayerUpdate),
             ("Curved feather mesh preserves artwork geometry", FeatherGraphicsTests.Run),
             ("Meditation closed-eye draw uses production graphics hook and restores native state", MeditationEyesTests.Run),

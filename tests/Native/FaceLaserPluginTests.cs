@@ -18,6 +18,84 @@ internal static class FaceLaserPluginTests
     private static readonly Type LaserState = Plugin.Assembly.GetType("TheRadiance.FaceLaserState", true);
     private static readonly Type SwordState = Plugin.Assembly.GetType("TheRadiance.SwordAttackState", true);
 
+    internal static void LaserInputGraceThroughPlayerUpdate()
+    {
+        var boundary=Plugin.Assembly.GetType("TheRadiance.FaceLaserInput",true);
+        var reader=boundary.GetField("Reader",All); var oldReader=reader.GetValue(null);
+        var conflict=boundary.GetField("ThrowConflictReader",All); var oldConflict=conflict.GetValue(null);
+        var release=boundary.GetField("ThrowReleaseReader",All); var oldRelease=release.GetValue(null);
+        var physical=Plugin.GetProperty("PhysicalThrowOverride",All); var oldPhysical=physical.GetValue(null);
+        Fixture NewFixture(double faith) => new Fixture(faith,configDirectory:"artifacts/laser-input-grace");
+        bool down=true;
+        reader.SetValue(null,new Func<KeyCode,bool>(key=>key==KeyCode.L&&down));
+        physical.SetValue(null,new Func<Player,bool>(_=>false));
+        try
+        {
+            var valid=NewFixture(20);
+            valid.Update(false,0); Near(20,valid.Faith); Check(valid.LaserPhase=="Ready","L-first started a warning before direction");
+            valid.Update(false,1); Check(valid.LaserPhase=="Telegraph","late direction did not start actual laser warning");
+            for(int i=0;i<8;i++)valid.Update(false,-1);
+            Check(valid.LaserPhase=="Flash","late laser never reached its fire event"); Near(14,valid.Faith);
+            Check(valid.LaserDirectionX==1,"late Laser changed its locked direction");
+            for(int i=0;i<50;i++)valid.Update(false,1);
+            Near(14,valid.Faith); Check(valid.OrbCount==0,"late Laser became Orb or repeated while held");
+
+            down=false;
+            var alternative=NewFixture(20); alternative.Update(false,0);
+            Set(alternative.SkillState,"OrbCooldown",1d);
+            down=true; alternative.Update(false,0);
+            Check(alternative.SkillFeedback==null,"Orb-only cooldown prematurely refused a possible late Laser");
+            alternative.Update(false,1);
+            Check(alternative.LaserPhase=="Telegraph","Orb cooldown killed an otherwise available late Laser");
+
+            var expensiveOrb=NewFixture(20);
+            ((ConfigEntry<double>)Plugin.GetField("orbCost",All).GetValue(expensiveOrb.PluginInstance)).Value=30d;
+            expensiveOrb.Update(false,0); expensiveOrb.Update(false,0);
+            Check(expensiveOrb.SkillFeedback==null,"unprimed pending choice showed an Orb-only LOW FAITH refusal");
+            expensiveOrb.Update(false,1);
+            Check(expensiveOrb.LaserPhase=="Telegraph"&&expensiveOrb.SkillFeedback==null,"available late Laser inherited Orb-only refusal");
+
+            var locked=NewFixture(20); locked.Update(false,0);
+            var save=locked.Player.room.game.GetStorySession.saveState.deathPersistentSaveData;
+            save.karma=2; save.unrecognizedSaveStrings.Clear(); save.unrecognizedSaveStrings.Add("THERADIANCE_SKILL_LEARNING_V1<dpB>0");
+            locked.Update(false,1);
+            Check(locked.LaserPhase=="Ready","delayed Laser bypassed actual learned status");
+            Check(locked.SkillFeedback=="SKILL: 神力4级领悟","delayed learned-status refusal lost its feedback");
+            save.karma=9; save.unrecognizedSaveStrings.Clear(); save.unrecognizedSaveStrings.Add("THERADIANCE_SKILL_LEARNING_V1<dpB>10");
+            for(int i=0;i<20;i++)locked.Update(false,1);
+            Near(20,locked.Faith); Check(locked.LaserPhase=="Ready"&&locked.OrbCount==0,"rejected held press queued a cast after learning recovered");
+
+            var funds=NewFixture(20); funds.Update(false,0); Check(funds.SpendFaith(17),"could not lower pending balance");
+            funds.Update(false,1); Check(funds.LaserPhase=="Ready","delayed Laser bypassed actual funds");
+            Check(funds.SkillFeedback=="SKILL: LOW FAITH","delayed funds refusal lost its feedback"); Near(3,funds.Faith);
+
+            down=false;
+            var cooldown=NewFixture(20); cooldown.Update(false,1); down=true; cooldown.Update(false,1);
+            down=false; for(int i=0;i<16;i++)cooldown.Update(false,1);
+            Check(cooldown.LaserPhase=="Cooldown","test precondition: Laser cooldown absent");
+            down=true; cooldown.Update(false,0); cooldown.Update(false,1);
+            Check(cooldown.LaserPhase=="Cooldown","late direction bypassed Laser cooldown while Orb was available");
+            Check(cooldown.SkillFeedback=="SKILL: COOLDOWN","late Laser cooldown refusal lost feedback");
+            for(int i=0;i<50;i++)cooldown.Update(false,1);
+            Near(14,cooldown.Faith); Check(cooldown.OrbCount==0&&cooldown.LaserPhase=="Ready","cooldown refusal queued or fell back to Orb");
+
+            down=false;
+            var recovering=NewFixture(20); recovering.Update(false,0); Set(recovering.SkillState,"OrbCooldown",.05d);
+            down=true; for(int i=0;i<14;i++)recovering.Update(false,0);
+            Check(recovering.OrbCount==0&&recovering.SkillFeedback=="SKILL: RELEASE L","pending Orb buffered cooldown recovery or showed a false refusal reason");
+
+            var conflicting=NewFixture(20); conflicting.Update(false,0);
+            conflict.SetValue(null,new Func<Player,KeyCode,bool>((_,key)=>key==KeyCode.L)); conflicting.Update(false,1);
+            Check(conflicting.LaserPhase=="Ready"&&conflicting.SkillFeedback=="SKILL: CONFLICT","pending choice bypassed runtime key conflict or hid its refusal");
+            conflict.SetValue(null,new Func<Player,KeyCode,bool>((_,__)=>false)); conflicting.Update(false,1);
+            Check(conflicting.LaserPhase=="Ready","removing runtime conflict queued the held Laser");
+
+            var room=NewFixture(20); room.Update(false,0); room.ChangeRoom(); room.Update(false,1);
+            Near(20,room.Faith); Check(room.LaserPhase=="Ready","pending direction survived a room change");
+        }
+        finally { reader.SetValue(null,oldReader); conflict.SetValue(null,oldConflict); release.SetValue(null,oldRelease); physical.SetValue(null,oldPhysical); }
+    }
+
     internal static void DarknessLaserUsesCapturedProfile()
     {
         var boundary=Plugin.Assembly.GetType("TheRadiance.FaceLaserInput",true);var reader=boundary.GetField("Reader",All);var old=reader.GetValue(null);bool down=true;
@@ -654,7 +732,7 @@ internal static class FaceLaserPluginTests
         {
             get{var system=Plugin.GetField("darkness",All).GetValue(plugin);return (bool)system.GetType().GetMethod("ControlsInterrupted",All).Invoke(system,new object[]{player});}
         }
-        internal Fixture(double initialFaith, bool interceptDie = false)
+        internal Fixture(double initialFaith, bool interceptDie = false, string configDirectory = "artifacts")
         {
             player = interceptDie ? (Player)Program.Bare<DeathInterceptPlayer>() : Program.Bare<Player>();
             var inputReader=Plugin.Assembly.GetType("TheRadiance.FaceLaserInput",true);
@@ -688,8 +766,9 @@ internal static class FaceLaserPluginTests
             if (grabbedType != null) Set(player, "grabbedBy", Activator.CreateInstance(grabbedType));
             SetInput(throwHeld: false, directionX: 0);
 
-            System.IO.Directory.CreateDirectory("artifacts");
-            var config = new ConfigFile(System.IO.Path.Combine("artifacts", "face-laser-native-test.cfg"), false);
+            System.IO.Directory.CreateDirectory(configDirectory);
+            var config = new ConfigFile(System.IO.Path.Combine(configDirectory, "face-laser-native-test.cfg"), false);
+            if(configDirectory!="artifacts")config.SaveOnConfigSet=false;
             Set(plugin, "initialFaith", config.Bind("Faith", "InitialFaith", initialFaith));
             Set(plugin, "passiveDecay", config.Bind("Faith", "DecayPerSecond", 0d));
             Set(plugin, "meditationKey", config.Bind("Meditation", "Key", KeyCode.F));
@@ -748,6 +827,7 @@ internal static class FaceLaserPluginTests
             AddToTable("swordStates", abstractCreature, sword);
         }
 
+        internal object SkillState { get { object table=Plugin.GetField("skillStates",All).GetValue(plugin); return table.GetType().GetProperty("Item").GetValue(table,new object[]{player.abstractCreature}); } }
         internal double Faith => (double)faith.GetType().GetProperty("Remaining", All).GetValue(faith);
         internal object FaithState => faith;
         internal object PluginInstance => plugin;
@@ -755,6 +835,7 @@ internal static class FaceLaserPluginTests
         internal int DeathCalls => player is DeathInterceptPlayer test ? test.Calls : 0;
         internal bool IsDead => (bool)(typeof(Player).GetField("dead",All)?.GetValue(player) ?? typeof(Player).GetProperty("dead",All).GetValue(player));
         internal int ActiveLaserCount => (int)Plugin.GetField("activeFaceLasers",All).GetValue(plugin).GetType().GetProperty("Count").GetValue(Plugin.GetField("activeFaceLasers",All).GetValue(plugin));
+        internal int LaserDirectionX => (int)LaserState.GetProperty("DirectionX",All).GetValue(laser);
         internal string LaserPhase => laser.GetType().GetProperty("Phase", All).GetValue(laser).ToString();
         internal string SkillFeedback { get { object table=Plugin.GetField("skillStates",All).GetValue(plugin);object state=table.GetType().GetProperty("Item").GetValue(table,new object[]{player.abstractCreature});return (string)state.GetType().GetField("Feedback",All).GetValue(state); } }
         internal string OrbGesture { get { object table=Plugin.GetField("skillStates",All).GetValue(plugin); object state=table.GetType().GetProperty("Item").GetValue(table,new object[]{player.abstractCreature}); object input=state.GetType().GetField("Input",All).GetValue(state); return input.GetType().GetProperty("Gesture",All).GetValue(input).ToString(); } }
