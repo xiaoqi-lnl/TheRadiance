@@ -5,7 +5,7 @@ internal static partial class Program
 {
     private static void DarknessPaidFlightNative()
     {
-        var f=new Fixture();object system=DarkSystem(f,out var cfg),faith=NewFaith(20);
+        var f=new Fixture();f.Owner.room.game.GetStorySession.saveState.deathPersistentSaveData.karma=0;object system=DarkSystem(f,out var cfg),faith=NewFaith(20);
         var method=system.GetType().GetMethod("TickPaid",Hidden);True(method!=null,"paid production flight route missing");
         object fly=Activator.CreateInstance(Plugin.GetType("TheRadiance.FlightState",true),true);
         fly.GetType().GetMethod("UpdateToggle",Hidden).Invoke(fly,new object[]{true,true,true,true,true});
@@ -29,7 +29,7 @@ internal static partial class Program
     {
         foreach(double darkness in new[]{.4,.7,1d})
         {
-            var f=new Fixture();var system=DarkSystem(f,out var cfg,darkness);var type=system.GetType();
+            var f=new Fixture();f.Owner.room.game.GetStorySession.saveState.deathPersistentSaveData.karma=0;var system=DarkSystem(f,out var cfg,darkness);var type=system.GetType();
             var movement=type.GetMethod("MovementMultiplier",Hidden);True(movement!=null,"native movement tier multiplier missing");
             Near(darkness<.5?1:darkness<.8?.85:.65,(double)movement.Invoke(system,new object[]{f.Owner}));
             var gate=type.GetMethod("ControlsInterrupted",Hidden);True(gate!=null,"no independent non-stun control gate");
@@ -91,7 +91,7 @@ internal static partial class Program
     }
     private static void DarknessActualFlightControlNative()
     {
-        var f=new Fixture();f.Owner.SlugCatClass=new SlugcatStats.Name("Radiance");var system=DarkSystem(f,out var cfg);var type=system.GetType();
+        var f=new Fixture();f.Owner.SlugCatClass=new SlugcatStats.Name("Radiance");f.Owner.room.game.GetStorySession.saveState.deathPersistentSaveData.karma=0;var system=DarkSystem(f,out var cfg);var type=system.GetType();
         var plugin=Bare<TheRadiance.Plugin>();Set(plugin,"darkness",system);
         var pack=new Player.InputPackage();pack.x=1;pack.analogueDir=Vector2.right;Set(f.Owner,"input",new[]{pack,pack});Set(f.Owner,"gravity",.8f);Set(f.Room,"gravity",1f);
         SetConfig(plugin,"flightMaxSpeed",6f);SetConfig(plugin,"flightSteering",1f);SetConfig(plugin,"flightIdleDrag",.9f);SetConfig(plugin,"flightGravityScale",.22f);
@@ -112,7 +112,7 @@ internal static partial class Program
     }
     private static void DarknessJumpAndThrowLatchNative()
     {
-        var f=new Fixture();var system=DarkSystem(f,out var cfg);var type=system.GetType();cfg.Bind("DarknessWeakness","Tier3InterruptInterval",8d).Value=.5;
+        var f=new Fixture();f.Owner.room.game.GetStorySession.saveState.deathPersistentSaveData.karma=0;var system=DarkSystem(f,out var cfg);var type=system.GetType();cfg.Bind("DarknessWeakness","Tier3InterruptInterval",8d).Value=.5;
         var fly=Activator.CreateInstance(Plugin.GetType("TheRadiance.FlightState",true),true);
         while(!(bool)type.GetMethod("ControlsInterrupted",Hidden).Invoke(system,new object[]{f.Owner}))type.GetMethod("Tick",Hidden).Invoke(system,new[]{(object)f.Owner,.025d,true,false,fly});
         cfg.Bind("DarknessWeakness","Tier3InterruptInterval",8d).Value=30;

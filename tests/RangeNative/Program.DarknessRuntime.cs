@@ -17,7 +17,7 @@ internal static partial class Program
     }
     private static void DarknessSwordNative()
     {
-        var f=new Fixture();ClearTiles(f.Room);f.Owner.SlugCatClass=new SlugcatStats.Name("Radiance");f.InstallSwordCallbacks();
+        var f=new Fixture();ClearTiles(f.Room);f.Owner.SlugCatClass=new SlugcatStats.Name("Radiance");f.Owner.room.game.GetStorySession.saveState.deathPersistentSaveData.karma=0;f.InstallSwordCallbacks();
         var target=Creature(f.Room,180,100);f.Room.abstractRoom.creatures.Add(target.abstractCreature);
         var plugin=Bare<TheRadiance.Plugin>();InitSkillDispatchPlugin(plugin,f);var system=DarkSystem(f,out var cfg);Set(plugin,"darkness",system);
         SetConfig(plugin,"swordCost",2d);SetConfig(plugin,"swordDamage",10f);SetConfig(plugin,"swordCooldown",.4d);
@@ -31,7 +31,7 @@ internal static partial class Program
     }
     private static void DarknessSensorNative()
     {
-        var f=new Fixture();f.Owner.SlugCatClass=new SlugcatStats.Name("Radiance");
+        var f=new Fixture();f.Owner.SlugCatClass=new SlugcatStats.Name("Radiance");f.Owner.room.game.GetStorySession.saveState.deathPersistentSaveData.karma=0;
         object system=DarkSystem(f,out var cfg);var type=system.GetType();
         var profile=type.GetMethod("Profile",Hidden).Invoke(system,new object[]{f.Owner});Near(3,(int)profile.GetType().GetField("Tier",Hidden).GetValue(profile));
         var faith=Activator.CreateInstance(Plugin.GetType("TheRadiance.FaithState",true),Hidden,null,new object[]{90d,.8d},null);

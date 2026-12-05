@@ -18,7 +18,7 @@ internal static partial class Program
     }
     private static void DarknessQueuedOrbNative()
     {
-        var f=new Fixture();ClearTiles(f.Room);f.Owner.SlugCatClass=new SlugcatStats.Name("Radiance");f.InstallSwordCallbacks();
+        var f=new Fixture();f.Owner.room.game.GetStorySession.saveState.deathPersistentSaveData.karma=0;ClearTiles(f.Room);f.Owner.SlugCatClass=new SlugcatStats.Name("Radiance");f.InstallSwordCallbacks();
         var target=Creature(f.Room,180,100);f.Room.abstractRoom.creatures.Add(target.abstractCreature);
         var plugin=Bare<TheRadiance.Plugin>();InitSkillDispatchPlugin(plugin,f);ConfigureDarkSkills(plugin);var env=DarkSystem(f,out var cfg);Set(plugin,"darkness",env);
         var state=Activator.CreateInstance(Plugin.GetType("TheRadiance.SkillPlayerState",true),true);var faith=NewFaith(20);
