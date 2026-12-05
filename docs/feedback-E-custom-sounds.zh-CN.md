@@ -48,4 +48,4 @@ if (!SkillAudio.Play(SkillSoundEvent.SwordVolley, room, self.mainBodyChunk.pos))
 
 本模块只接受位置和事件，不加载常驻 AudioSource、不做循环或热重载。音频测试的合成音及用户 WAV 的临时别名副本只写入忽略的 `artifacts/feedback-E-native-tests`；正式原件保持原名、原位，任何 WAV 都不进入公开包。
 
-B 批：激光仍播放释放音；合法命中按生物去重，在伤害前捕获命中块位置，伤害后请求一次 `LaserHit`。地刺／剑雨在真实命中后请求原版 `SoundID.Spear_Stick_In_Creature`（0.6 音量、1 音高），不经过自定义 WAV 检查；光球、飞剑、瘟疫不增加此声。两项新增 WAV 均未提供；C 批在真实冥想开始且当前10级时每玩家派发一次 `MeditationStart`；持续冥想、暂停恢复和9→10冥想中升级不补播，缺WAV静音。本轮仅 MeditationStart 增加按玩家隔离的原生播放占用；松手、打断、掉级均不释放正在播放的占用，结束后仅新合法边沿可播。原生句柄不可用时仅该事件静音；适配待本地验证。现有 build.ps1 与 package-friends.ps1 已显式打包声音映射、素材 README 和本说明，无需增加私有 WAV 到清单。
+B 批：激光仍播放释放音；合法命中按生物去重，在伤害前捕获命中块位置，伤害后请求一次 `LaserHit`。地刺／剑雨在真实命中后请求原版 `SoundID.Spear_Stick_In_Creature`（0.6 音量、1 音高），不经过自定义 WAV 检查；光球、飞剑、瘟疫不增加此声。公开仓库不包含这两项私人 WAV；C 批在真实冥想开始且当前10级时每玩家派发一次 `MeditationStart`；持续冥想、暂停恢复和9→10冥想中升级不补播，缺WAV静音。本轮仅 MeditationStart 增加按玩家隔离的原生播放占用；松手、打断、掉级均不释放正在播放的占用，结束后仅新合法边沿可播。原生句柄不可用时仅该事件静音；适配成员与路由已对本机原生API核对，实际音源播放、暂停、完成及多镜头听感仍待专门实机验收。现有 build.ps1 与 package-friends.ps1 已显式打包声音映射、素材 README 和本说明，无需增加私有 WAV 到清单。

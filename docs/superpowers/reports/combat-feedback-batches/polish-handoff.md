@@ -1,39 +1,47 @@
-# 实机反馈修正交接：冥想与激光粒子（部分完成候选）
+# 实机反馈修正交接：柔边流纹、开场飘羽、冥想音频与激光粒子
 
-## 基线及边界
+## 基线、代码及发布范围
 
-- 默认分支 main，实际起始 HEAD：`8ccf10dc46852ca5eae5894948346e8046461a3a`，与任务书参考快照一致。
-- 工作分支：`codex/meditation-presentation-polish-20261205`。报告自身提交号以 PR HEAD 为准；报告前 HEAD 为 `9add2e570271c58edd39819b57065ca92e4efcb4`。
-- 已核对入库 A/B/C-handoff 和当前实现；根及 src 的 AGENTS.md 返回 404。
-- 当前会话为 GPT-6.2，无法切换为任务书指定的 Luna low 或调用独立 SOL6.1 high 审查；以下静态核对为同一实现者自查，不是独立审查。
+- PR #8：`codex/meditation-presentation-polish-20261205`，base `8ccf10dc46852ca5eae5894948346e8046461a3a`。
+- 原PR代码候选 `cfd3e47c28c1a00e5bbe74a2c9dd4df37fb33d19` 保留。本次追加已独立审查的3个本地视觉提交：
+  - `13150aa5888dab33e03a6763a6bedb188c99b2dd`：亡怒风格柔边流纹、GG_Radiance参数适配飘羽。
+  - `1466ef19b25cbc9771d69916fc13b50134fe4fd6`：修复原生TriangleMesh.alpha覆盖逐顶点透明度，保留软边。
+  - `e17e16a537c66eae7e01661d1d6da0bad2d63558`：32条外缘短纹。
+- 最终产品源码对应 `e17e16a`；后续本报告/README等提交仅更新文档，最终HEAD以PR为准，报告不伪造自身SHA。
+- 不包含独立的业力图标放大/去框提交，不修改输入、伤害、神力/领悟、信仰、感染及私有皮肤。不复制私人PNG/WAV或商业原版纹理到公开仓库。
 
 ## 四项状态
 
-| 项目 | 候选状态 |
+| 项目 | 目前状态 |
 | --- | --- |
-| 亡怒滤镜橙色空间遮罩 | 待参考：未取得清晰参考画面或原始遮罩，未修改 C 批均匀滤镜。 |
-| GG_Radiance 开场羽毛 | 待参考：未取得足以核对运动及分布的片段／场景参数，未修改 C 批羽毛演出与24片上限。 |
-| MeditationStart 防重叠 | 已写代码及定向测试，未编译／试听，原生句柄适配尚待核验。 |
-| 激光32→64 | 已修改唯一数量常量和旧32/48断言，静态差分确认其他参数未变；未执行原生测试。 |
+| 亡怒风格橙色滤镜 | 已实现并完成本地视觉验收。63条柔边长流纹保留中央空白；另加32条短纹，全部几何留在对应屏幕最外10%边带。 |
+| GG_Radiance开场飘羽 | 已按原始粒子参数适配双层预热、向下速度/重力、旋转、寿命透明度，保留24片预算及用户PNG比例/透明边；本地视觉验收通过。 |
+| MeditationStart防重叠 | 代码及定向边沿/占用检查通过；本机原生句柄API/路由已核对；真实音频播放/暂停/完成与多人多镜头听感未专门验收。 |
+| 激光32→64 | 数量常量与受影响定向案例通过；形状、颜色、大小、寿命、运动及命中规则不变。本报告不把视觉冥想验收扩展成激光密度验收。 |
 
-## 实现和接口
+## 实现与参考
 
-- `LaserGoldParticles.ParticleCount` 从32改为64；同一粒子数组、精灵分配及沿可见射线分层取样复用该常量。颜色、Futile_White、大小、寿命、透明度、旋转、运动和图层代码逐字保持。FaceLaser 本身未修改。
-- `MeditationAudioOccupancy` 使用独立的每玩家占用，优先采用 AbstractCreature 身份；仅原有满级真实开始边沿调用，退出／换房／掉阶不清空仍活动的占用；不补播、排队或重新触发已拒绝的边沿。实际完成时释放；会话清理调用自有播放的释放动作。原有冥想边沿、淡入淡出、HUD、滤镜、羽毛代码不变。
-- `SkillAudio.StartMeditation` 为窄接口，复用现有 DispatchIfReady、PCM16 和原生 clip plan；返回播放活动及停止动作，而不是将公开 Play 的 bool 解释为播放成功。音量0、缺素材、未加载、没有有效监听者均不创建占用。其他事件、公开枚举与 Play 保持原代码。
-- 原生适配策略：在同一房间选择一个监听者；单监听者沿用 Room.PlaySound，多监听者尝试原生位置播放重载，只派发一次。调用前后捕获原生 SoundObject 活动列表新增句柄，优先匹配实际加载 clip，单一不可读 clip 的新增原生句柄作为候选回退；异常后在 finally 捕获，不再派发。以活动句柄／AudioSource 播放游标判定结束，不以固定秒数或模拟 tick 计时；保留暂停时非零游标和原生句柄。仅在会话清理时停止自己捕获的声音。
-- **原生适配风险：** 当前未有合法游戏程序集核实 VirtualMicrophone 活动集合、音源成员、位置播放重载、同步创建及释放行为。若句柄／必要成员不可用，当前候选会对该事件降级静音并诊断，而不是猜测时长；这可能使有正确 WAV 的冥想起手声也静音。原生列表的生命周期、池化、多镜头单监听者路径、异常后新句柄归属、音源实际暂停以及退出清理必须在真实依赖环境验证，不能将本候选标记为完成或可部署。多摄像机路径选定监听者的决定是实现者作出的；尚未实机验证。
-- 更新 README、音频文档及素材说明；未提交 PNG/WAV 或商业原版资源。
+- 滤镜使用原创程序化几何，参考用户空洞骑士实机截图及 `resources.assets/_GameCameras/HudCamera/fury_effects_v2` 的21片布局。初期UnityPy紧密图集导出存在UV失真，不以硬边三角PNG作为视觉真值，也未公开该位图。
+- 橙色为#F4A04A、单纹峰值alpha不超过.18，.6秒淡入/.8秒淡出；每镜头独立、同镜头多人OR不叠加、HUD下方，暂停与换房/退出生命周期保持。
+- 原生TriangleMesh在customColor模式下的alpha setter会覆盖全体顶点alpha。因此每帧生成软边alpha后逐顶点乘淡入权重，不通过mesh.alpha抹平，也不逐帧累计衰减。
+- 32条短纹为上下各10、左右各6；法向长度为视口对应维度4%～9%，完整几何含宽度/弯曲均在外10%内。原63条长纹的位置、颜色、alpha及三角索引保持。
+- 羽毛参考 `level459 GG_Radiance/Boss Control/feather_particles` 前后景系统2491/2490及其羽毛材质，而不是Roar爆发粒子。保留原寿命/旋转/向下初速度/重力/透明度曲线；原37+37上限适配为12+12。跨引擎单位换算和默认Unity重力假设见 `docs/meditation-visual-reference.md`。
+- 私人羽毛文件仍为 `illustrations/radiance-meditation-feather.png`，本地用户图81×43 RGBA原样使用；缺图/损坏只取消羽毛，滤镜仍可用。素材不是云端构建前置，不随本PR发布。
+- MeditationAudioOccupancy独立于冥想状态，按玩家身份占用；仅当前10级真实开始边沿尝试播放。松手、打断、降阶不清仍活动音频；结束不补播；会话退出只停止自己捕获的声音。其他事件/公开Play契约不改。
+- StartMeditation选择一个有效监听者派发一次原生请求，捕获SoundObject/AudioSource句柄，按实际播放活动/游标跟踪，不猜时长。音量0、缺素材、未加载或成员不可用时安全静音；不将静音降级当作已成功播放。
 
-## 实际证据与必要检查
+## 有效验证证据（按候选区分，未重复无谓测试）
 
-- GitHub compare（报告前候选）：ahead 11 / behind 0，9个文本文件；不涉及 Plugin、技能命中／输入／伤害／解锁或 A 抗暗文件。
-- 已执行静态源码核对：激光源码只替换数量常量；Overlay 完全一致；MeditationEdge/MeditationViewport 完全一致；SkillAudio 原有公共及其他事件代码保持；生产边沿接入占用、会话清理、64断言、无补播测试、多玩家隔离测试存在。全部静态检查通过；不等同编译或测试运行。
-- 环境探测：无 dotnet、mono、csc；项目引用 Rain World／Unity／BepInEx 游戏程序集（当前无合法本机依赖）。未执行 Release 编译、Native runner 或实机验证；没有下载商业 DLL 或搭替代桩环境。
-- 已扩展既有 Native 的 C meditation presentation 组：实际 PlayerUpdate 的可控播放活动、停止重开拒绝、结束不补播、新边沿、降升阶、缺音、会话清理；独立的生产占用对象检查多玩家隔离及完成状态。现有 B combat feedback 精确64断言保留原有命中、暂停、创建及生命周期检查。可控播放状态只验证生产占用及接线，不验证真实音频适配。
-- 本地具备合法依赖时对同一候选执行一次 `dotnet build tests/Native/PlagueNativeTests.csproj -c Release`，使用现有 `tests/RunPlagueNativeTests.ps1 -Filter "C meditation presentation"` 与受影响的 B combat feedback 定向案例；按任务书不运行完整 build.ps1 或全套测试。在素材与用户授权齐备后，再进行短场景视听对照（尤其 native handle 获取、暂停与音频播放进度）。独立 SOL6.1 high 审查未执行。
-- 视觉项需要提供亡怒实际覆盖区／轮廓／过渡参考、无上辐光开场羽毛片段或原始粒子设置；只记录可证据化参数，保留羽毛 PNG 路径及24片预算。不宣称已复现原版，也不公开原版纹理。
+1. 原候选 `cfd3e47c`：本机真实游戏API Release编译0警告/0错误；C meditation presentation两案例2/2；B actual laser/spikes/rain hit audio指定案例1/1，含精确64粒子断言。GPT-6.1-SOL high只读独立审查无确认源码阻塞。
+2. 软边修复候选 `1466ef1`：Release Native构建0警告/0错误；指定 `C meditation presentation: real edge, pause, rank, independent views and room reset` 1/1通过；断言半淡入峰值.09且软边中间值仍存在。独立SOL6.1 high确认P1原生alpha接线问题已关闭。
+3. 外缘短纹候选 `e17e16a`：Release Native构建0警告/0错误、同一冥想指定案例1/1；两视口×两时刻检查全部新增几何边带/数量/覆盖；实际几何导出7980顶点、11400三角形，旧63路径与原快照一致；diff --check通过。独立SOL6.1 high无可行动问题，源码界限推导对任意动画相位成立。
+4. 根代理实际查看由产品顶点/alpha/索引生成的离线WebGL滤镜预览及产品状态生成的羽毛样本预览；这些不是游戏截图。此前静态原生反编译已核对VirtualMicrophone、SoundObject、AudioSource成员与创建/移除生命周期，但不等于实际音频运行。
 
-## 停止点
+上述构建使用现有 `tests/Native/PlagueNativeTests.csproj -c Release`，定向检查使用现有 `tests/RunPlagueNativeTests.ps1 -Filter ...`。同候选既有有效结果复用；没有跑全套build.ps1、全部Native/Range/Pure/Audio或新建替代平台。日志保留于本地对应审查/实现记录，不提交游戏依赖或构建产物。
 
-提交一个草稿 PR 供继续核验与补参考，不自动合并或部署。未启动游戏、写真实存档、修改 live 配置、改私有皮肤／素材、复制 DLL 或改 modinfo。本机后续部署仍应保留已有 checksum_override_version=true 修正。未验证或待参考事项独立记录，不继续无目的加测。
+## 实机验收与待测边界
+
+- 用户要求部署后，实际部署的是保留独立业力图标改动的集成提交 `4e6cb29cc27f2d0bc9b883163e81d0021b9aa9e0`。其视觉源码与本PR的 `e17e16a` 相同，差异仅为独立业力图标相关代码/测试。
+- 用户随后明确回复“没问题”，覆盖本轮柔边滤镜、开场羽毛、32条外缘短纹。这里记录该视觉功能已验收，不冒称另一个不含业力图标的独立DLL做过同一次实机运行。
+- 原生音频真实开始/暂停/完成、池化复用及多人多镜头听感仍待一次专门验收。已有C用例以可控播放活动替代最终发声委托，不能证明真实音频适配运行成功。激光密度的独立视觉验收也不在上述用户确认范围内。
+- 本次仅将已有视觉源码及更新文档补到PR；不再部署或启动游戏、不改真实配置/存档/皮肤。未来本地部署仍须保留现装 `checksum_override_version=true` 启动修复，由单一部署者在游戏退出后备份操作。
