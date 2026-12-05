@@ -6,6 +6,7 @@ namespace TheRadiance;
 internal sealed class PlagueEyes : CosmeticSprite
 {
     internal static readonly Color Orange = new(1f, 0.38f, 0.05f);
+    internal bool Heavy { get; set; }
     private readonly Creature creature;
     private int age;
 
@@ -17,8 +18,20 @@ internal sealed class PlagueEyes : CosmeticSprite
         if (SwordMath.IsSimulationPaused(room.game.pauseMenu != null, room.game.pauseUpdate, room.game.GamePaused)) return;
         lastPos = pos;
         pos = creature.VisionPoint;
-        if (++age % 20 == 0)
-            room.AddObject(new Spark(creature.mainBodyChunk.pos, Custom.RNV() * 0.8f + Vector2.up, Orange, null, 12, 25));
+        if (++age % (Heavy ? 5 : 10) == 0)
+        {
+            int count = Heavy ? 4 : 1;
+            for (int i = 0; i < count; i++)
+            {
+                BodyChunk chunk = creature.bodyChunks[(age / 5 + i) % creature.bodyChunks.Length];
+                float angle = age / 5 * 2.39996f + i * (2f * Mathf.PI / count);
+                Vector2 direction = new(Mathf.Cos(angle), Mathf.Sin(angle));
+                Vector2 origin = chunk.pos + direction * chunk.rad * 0.8f;
+                room.AddObject(new PlagueParticle(creature, origin,
+                    chunk.vel * 0.15f + direction * 0.8f + Vector2.up * 0.8f,
+                    Heavy ? 8f : 4f, Heavy ? 30 : 24, Heavy));
+            }
+        }
     }
 
     public override void InitiateSprites(RoomCamera.SpriteLeaser leaser, RoomCamera camera)
@@ -39,9 +52,62 @@ internal sealed class PlagueEyes : CosmeticSprite
         {
             leaser.sprites[i].x = head.x + (i == 0 ? -spread : spread);
             leaser.sprites[i].y = head.y;
-            leaser.sprites[i].width = leaser.sprites[i].height = 12f + 2f * Mathf.Sin((age + timeStacker) * 0.2f);
+            leaser.sprites[i].width = leaser.sprites[i].height = (Heavy ? 16f : 12f) + 2f * Mathf.Sin((age + timeStacker) * 0.2f);
+            leaser.sprites[i].color = Orange;
             leaser.sprites[i].alpha = 0.8f;
         }
+    }
+}
+
+// Per-host particles: no shared textures, native creature colors or gameplay state are changed.
+internal sealed class PlagueParticle : CosmeticSprite
+{
+    private readonly Creature host;
+    private readonly float size;
+    private readonly int lifetime;
+    private readonly bool circular;
+    private int age;
+
+    internal PlagueParticle(Creature host, Vector2 origin, Vector2 velocity, float size, int lifetime)
+        : this(host, origin, velocity, size, lifetime, false) { }
+
+    internal PlagueParticle(Creature host, Vector2 origin, Vector2 velocity, float size, int lifetime, bool circular)
+    {
+        this.host = host;
+        this.size = size;
+        this.lifetime = lifetime;
+        this.circular = circular;
+        pos = lastPos = origin;
+        vel = velocity;
+    }
+
+    public override void Update(bool eu)
+    {
+        if (host.dead || host.slatedForDeletetion || host.room != room) { Destroy(); return; }
+        if (SwordMath.IsSimulationPaused(room.game.pauseMenu != null, room.game.pauseUpdate, room.game.GamePaused)) return;
+        lastPos = pos;
+        pos += vel;
+        vel *= 0.98f;
+        if (++age >= lifetime) Destroy();
+    }
+
+    public override void InitiateSprites(RoomCamera.SpriteLeaser leaser, RoomCamera camera)
+    {
+        leaser.sprites = new[] { new FSprite(circular ? "Circle20" : "Futile_White") {
+            color = PlagueEyes.Orange, width = size, height = size
+        } };
+        AddToContainer(leaser, camera, null);
+    }
+
+    public override void DrawSprites(RoomCamera.SpriteLeaser leaser, RoomCamera camera, float timeStacker, Vector2 camPos)
+    {
+        base.DrawSprites(leaser, camera, timeStacker, camPos);
+        if (slatedForDeletetion || room != camera.room) return;
+        FSprite sprite = leaser.sprites[0];
+        Vector2 p = Vector2.Lerp(lastPos, pos, timeStacker) - camPos;
+        sprite.x = p.x;
+        sprite.y = p.y;
+        sprite.alpha = 0.9f * Mathf.Clamp01(1f - age / (float)lifetime);
     }
 }
 
@@ -85,33 +151,130 @@ internal sealed class FaithMote : CosmeticSprite
     }
 }
 
-internal sealed class PlagueBurst : CosmeticSprite
+internal class PlagueRing : CosmeticSprite
 {
-    private readonly float radius;
+    private const int Segments = 96;
+    private readonly float opacity;
+    private float radius;
+    private readonly int lifetime;
+    private readonly Player owner;
+    private readonly PlagueRingArt art;
+    private readonly Vector2[] offsets = new Vector2[Segments * 2];
+    private float imageSourceSize;
     private int age;
+    private float rotation, lastRotation;
 
-    internal PlagueBurst(Vector2 origin, float radius) { pos = lastPos = origin; this.radius = radius; }
+    internal PlagueRing(Player owner, float radius) : this(owner, radius, null) { }
+
+    internal PlagueRing(Player owner, float radius, PlagueRingArt art) : this(owner.mainBodyChunk.pos, radius, 1f, 0, art)
+    {
+        this.owner = owner;
+    }
+
+    internal float Radius => radius;
+    internal void SetRadius(float value)
+    {
+        if (Mathf.Abs(radius - value) < 0.001f) return;
+        radius = Mathf.Max(0f, value);
+        for (int i = 0; i < Segments; i++)
+        {
+            float angle = i * Mathf.PI * 2f / Segments;
+            Vector2 direction = new(Mathf.Cos(angle), Mathf.Sin(angle));
+            offsets[i * 2] = direction * Mathf.Max(0f, radius - 1.5f);
+            offsets[i * 2 + 1] = direction * radius;
+        }
+    }
+
+    protected PlagueRing(Vector2 origin, float radius, float opacity, int lifetime) : this(origin, radius, opacity, lifetime, null) { }
+
+    protected PlagueRing(Vector2 origin, float radius, float opacity, int lifetime, PlagueRingArt art)
+    {
+        pos = lastPos = origin;
+        this.opacity = opacity;
+        this.radius = radius;
+        this.lifetime = lifetime;
+        this.art = art;
+        for (int i = 0; i < Segments; i++)
+        {
+            float angle = i * Mathf.PI * 2f / Segments;
+            Vector2 direction = new(Mathf.Cos(angle), Mathf.Sin(angle));
+            offsets[i * 2] = direction * Mathf.Max(0f, radius - 1.5f);
+            offsets[i * 2 + 1] = direction * radius;
+        }
+    }
 
     public override void Update(bool eu)
     {
+        if (owner != null && (owner.dead || owner.room != room || owner.slatedForDeletetion)) { Destroy(); return; }
         if (SwordMath.IsSimulationPaused(room.game.pauseMenu != null, room.game.pauseUpdate, room.game.GamePaused)) return;
-        if (++age > 22) Destroy();
+        lastRotation = rotation;
+        rotation += (art?.RotationDegreesPerSecond ?? PlagueRingArt.DefaultRotation) / 40f;
+        if (owner != null) { lastPos = pos; pos = owner.mainBodyChunk.pos; }
+        if (lifetime > 0 && ++age >= lifetime) Destroy();
     }
 
     public override void InitiateSprites(RoomCamera.SpriteLeaser leaser, RoomCamera camera)
     {
-        leaser.sprites = new[] { new FSprite("Futile_White") { shader = camera.game.rainWorld.Shaders["FlatLight"], color = PlagueEyes.Orange } };
+        FAtlasElement image = art?.GetElement(lifetime > 0);
+        if (image != null)
+        {
+            imageSourceSize = image.sourceSize.x;
+            leaser.sprites = new FSprite[] { new PlagueRingRender.Image(image, camera.game.rainWorld.Shaders["Background"]) { color = Color.white, alpha = opacity,
+                scale = radius * 2f / imageSourceSize } };
+            AddToContainer(leaser, camera, null);
+            return;
+        }
+        var triangles = new TriangleMesh.Triangle[Segments * 2];
+        for (int i = 0; i < Segments; i++)
+        {
+            int a = i * 2;
+            int b = (i + 1) % Segments * 2;
+            triangles[a] = new TriangleMesh.Triangle(a, a + 1, b);
+            triangles[a + 1] = new TriangleMesh.Triangle(a + 1, b + 1, b);
+        }
+        leaser.sprites = new FSprite[] { new PlagueRingRender.Mesh(triangles, camera.game.rainWorld.Shaders["Background"]) {
+            color = owner == null ? PlagueEyes.Orange : new Color(1f, 0.72f, 0.25f), alpha = opacity
+        } };
         AddToContainer(leaser, camera, null);
+    }
+
+    public override void AddToContainer(RoomCamera.SpriteLeaser leaser, RoomCamera camera, FContainer container)
+    {
+        base.AddToContainer(leaser, camera, container ?? camera.ReturnFContainer("Foreground"));
+        // The masked overlay must render AFTER the terrain's shadow/creature grab.
+        // Its shader clips character silhouettes rather than joining their shadow pass.
+        if (container == null)
+            foreach (FSprite sprite in leaser.sprites) sprite.MoveInFrontOfOtherNode(camera.levelGraphic);
     }
 
     public override void DrawSprites(RoomCamera.SpriteLeaser leaser, RoomCamera camera, float timeStacker, Vector2 camPos)
     {
         base.DrawSprites(leaser, camera, timeStacker, camPos);
         if (slatedForDeletetion || room != camera.room) return;
-        float t = Mathf.Clamp01((age + timeStacker) / 22f);
-        leaser.sprites[0].x = pos.x - camPos.x;
-        leaser.sprites[0].y = pos.y - camPos.y;
-        leaser.sprites[0].width = leaser.sprites[0].height = Mathf.Lerp(12f, radius * 2f, t);
-        leaser.sprites[0].alpha = (1f - t) * 0.7f;
+        float t = SwordMath.IsSimulationPaused(room.game.pauseMenu != null, room.game.pauseUpdate, room.game.GamePaused) ? 1f : timeStacker;
+        Vector2 center = Vector2.Lerp(lastPos, pos, t) - camPos;
+        float angle = Mathf.Lerp(lastRotation, rotation, t);
+        FSprite sprite = leaser.sprites[0];
+        if (sprite is TriangleMesh mesh)
+        {
+            // Mesh vertices are already in camera space; rotate offsets around the infection center.
+            float cos = Mathf.Cos(-angle * Mathf.Deg2Rad), sin = Mathf.Sin(-angle * Mathf.Deg2Rad);
+            for (int i = 0; i < offsets.Length; i++)
+                mesh.MoveVertice(i, center + new Vector2(offsets[i].x * cos - offsets[i].y * sin,
+                    offsets[i].x * sin + offsets[i].y * cos));
+        }
+        else
+        {
+            sprite.x = center.x;
+            sprite.y = center.y;
+            sprite.rotation = angle;
+            sprite.scale = radius * 2f / imageSourceSize;
+        }
     }
+}
+
+internal sealed class PlagueBurst : PlagueRing
+{
+    internal PlagueBurst(Vector2 origin, float radius) : base(origin, radius, 0.4f, 22) { }
+    internal PlagueBurst(Vector2 origin, float radius, PlagueRingArt art) : base(origin, radius, 0.4f, 22, art) { }
 }

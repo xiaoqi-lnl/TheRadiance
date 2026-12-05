@@ -15,6 +15,8 @@ internal sealed class SwordAttackState
         if (active) cooldownRemaining = Math.Max(0, cooldownRemaining - seconds);
     }
 
+    internal void ClearFeedback() => Feedback = SwordFeedback.None;
+
     internal bool TryFire(bool held, bool canAct, bool hasTarget, FaithState faith, double cost, double cooldownSeconds)
     {
         Feedback = SwordFeedback.None;

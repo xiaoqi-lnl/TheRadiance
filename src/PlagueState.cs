@@ -3,6 +3,16 @@ namespace TheRadiance;
 
 internal sealed class PlagueState
 {
+    internal enum InfectionSeverity { Light, Heavy }
+    internal InfectionSeverity Severity { get; private set; } = InfectionSeverity.Light;
+    internal float DamageMultiplier => Severity == InfectionSeverity.Heavy ? 2f : 1f;
+    internal bool TryUpgradeToHeavy()
+    {
+        if (Severity == InfectionSeverity.Heavy) return false;
+        Severity = InfectionSeverity.Heavy;
+        return true;
+    }
+
     private decimal elapsed;
     private bool deathHandled;
     private double statelessDamage;

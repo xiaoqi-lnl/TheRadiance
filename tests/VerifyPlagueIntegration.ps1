@@ -5,17 +5,23 @@ $assembly = [Mono.Cecil.AssemblyDefinition]::ReadAssembly((Join-Path $root 'src\
 try {
     $sword = $assembly.MainModule.Types | Where-Object Name -eq 'FlyingSword'
     $hit = $sword.Methods | Where-Object Name -eq 'Hit'
-    $before = @($hit.Body.Instructions | Where-Object { $null -ne $_.Operand -and $_.Operand.ToString() -match 'FlyingSword::BeforeHit' })
-    $damage = @($hit.Body.Instructions | Where-Object { $null -ne $_.Operand -and $_.Operand.ToString() -match 'Creature::Violence' })
+    $callback = @($hit.Body.Instructions | Where-Object {
+        $_.OpCode.Name -eq 'ldftn' -and $_.Operand.Name -like '*ApplyHit*'
+    })
+    $scopeUse = @($hit.Body.Instructions | Where-Object { $null -ne $_.Operand -and $_.Operand.ToString() -match 'FlyingSword::HitScope' })
+    if ($callback.Count -ne 1 -or $scopeUse.Count -eq 0) { throw 'FlyingSword.Hit must execute the skill callback through its bounded hit scope.' }
+    $applyHit = $callback[0].Operand.Resolve()
+    $before = @($applyHit.Body.Instructions | Where-Object { $null -ne $_.Operand -and $_.Operand.ToString() -match 'FlyingSword::BeforeHit' })
+    $damage = @($applyHit.Body.Instructions | Where-Object { $null -ne $_.Operand -and $_.Operand.ToString() -match 'Creature::Violence' })
     if ($before.Count -ne 1 -or $damage.Count -ne 1 -or $before[0].Offset -ge $damage[0].Offset) {
-        throw 'Skill infection must be invoked in FlyingSword.Hit before any virtual native Violence override can kill the target.'
+        throw 'Skill infection must precede virtual native Violence, including overrides that kill the target.'
     }
-    'PASS native contract: skill marks infection before virtual damage'
+    'PASS native contract: scoped skill callback precedes virtual damage'
     $native = $assembly.MainModule.Types | Where-Object Name -eq 'PlagueNativePolicy'
     if (!$native) { throw 'Missing per-host native policy: shared static relationships and quantified identity are not isolated.' }
     $clone = $native.Methods | Where-Object Name -eq 'CloneTemplate'
     $cloneOps = @($clone.Body.Instructions | Where-Object { $null -ne $_.Operand } | ForEach-Object { $_.Operand.ToString() })
-    if (!($cloneOps -match 'CreatureTemplate::.ctor') -or !($cloneOps -match 'CreatureTemplate::quantified') -or !($cloneOps -match 'CreatureTemplate::relationships')) {
+    if (!($cloneOps -match 'PlagueNativePolicy::CloneMethod') -or !($cloneOps -match 'CreatureTemplate::quantified') -or !($cloneOps -match 'CreatureTemplate::relationships')) {
         throw 'Infected template must be a private copy with its own relationship table and preserved individual identity.'
     }
     'PASS native contract: per-host template isolation and quantified identity'
@@ -44,12 +50,47 @@ try {
         }
     }
     'PASS native contract: shock attribution and update handlers attach/detach symmetrically'
+    foreach ($pair in @(@('On.Lizard','ActAnimation','LizardActAnimation'), @('On.BigSpider','MoveTowards','SpiderMoveTowards'), @('On.Spider','ConsiderPrey','SpiderConsiderPrey'), @('On.Spider/Centipede','Update','SpiderCentipedeUpdate'))) {
+        foreach ($lifecycle in @(@($attach, 'add_'), @($detach, 'remove_'))) {
+            $instructions = $lifecycle[0].Body.Instructions
+            $calls = @($instructions | Where-Object { $null -ne $_.Operand -and $_.Operand.ToString().Contains($pair[0] + '::' + $lifecycle[1] + $pair[1] + '(') })
+            if ($calls.Count -ne 1) { throw ('Missing movement hook lifecycle: ' + $pair[0] + '.' + $pair[1]) }
+            $index = $instructions.IndexOf($calls[0])
+            if (!(@($instructions[($index-4)..($index-1)] | Where-Object { $_.OpCode.Name -eq 'ldftn' -and $_.Operand.Name -eq $pair[2] }))) {
+                throw ('Wrong movement handler: ' + $pair[0] + '.' + $pair[1])
+            }
+        }
+    }
+    'PASS native contract: movement and small-spider hooks attach and detach symmetrically'
     $apply = $system.Methods | Where-Object Name -eq 'ApplyRelationship'
     if (!($apply.Body.Instructions | Where-Object { $null -ne $_.Operand -and $_.Operand.ToString() -match 'taggedViolenceType' })) {
-        throw 'Infected scavengers need native lethal intent, not just an Attacks label.'
+        throw 'Heavy scavengers must clear native violent intent toward Radiance.'
     }
     $game = [Mono.Cecil.AssemblyDefinition]::ReadAssembly('D:\SteamLibrary\steamapps\common\Rain World\RainWorld_Data\Managed\Assembly-CSharp.dll')
     try {
+        $lizard = $game.MainModule.Types | Where-Object Name -eq 'Lizard'
+        $act = $lizard.Methods | Where-Object Name -eq 'Act'
+        $actOps = @($act.Body.Instructions | Where-Object { $null -ne $_.Operand } | ForEach-Object { $_.Operand.ToString() })
+        if (!($actOps -match 'Lizard::ActAnimation') -or !($actOps -match 'Lizard::FollowConnection')) {
+            throw 'Native Lizard Act no longer calls the animation speed and connection movement paths.'
+        }
+        $spider = $game.MainModule.Types | Where-Object Name -eq 'BigSpider'
+        $move = $spider.Methods | Where-Object Name -eq 'MoveTowards'
+        $moveOps = @($move.Body.Instructions | Where-Object { $null -ne $_.Operand } | ForEach-Object { $_.Operand.ToString() })
+        $moveCallers = @($spider.Methods | Where-Object { $_.HasBody -and ($_.Body.Instructions | Where-Object { $_.Operand -is [Mono.Cecil.MethodReference] -and $_.Operand.Name -eq 'MoveTowards' }) })
+        if (!($moveOps -match 'BigSpider::runSpeed') -or $moveCallers.Count -eq 0) {
+            throw 'Native BigSpider movement no longer consumes per-instance runSpeed.'
+        }
+        $smallSpider = $game.MainModule.Types | Where-Object Name -eq 'Spider'
+        $selector = $smallSpider.Methods | Where-Object Name -eq 'ConsiderPrey'
+        $selectorOps = @($selector.Body.Instructions | Where-Object { $null -ne $_.Operand } | ForEach-Object { $_.Operand.ToString() })
+        if (!($selectorOps -match 'CreatureTemplate::CreatureRelationship')) { throw 'Native small-spider prey selector changed.' }
+        $groupType = $smallSpider.NestedTypes | Where-Object Name -eq 'Centipede'
+        $groupUpdate = $groupType.Methods | Where-Object Name -eq 'Update'
+        $groupOps = @($groupUpdate.Body.Instructions | Where-Object { $null -ne $_.Operand } | ForEach-Object { $_.Operand.ToString() })
+        if (!($groupOps -match 'Centipede::Tighten') -or !($groupOps -match 'Centipede::ConsiderCreature')) {
+            throw 'Native small-spider group update contract changed.'
+        }
         $daddy = $game.MainModule.Types | Where-Object Name -eq 'DaddyLongLegs'
         $food = $daddy.Fields | Where-Object Name -eq 'eatObjects'
         $entry = $daddy.NestedTypes | Where-Object Name -eq 'EatObject'
@@ -65,7 +106,9 @@ try {
         if (!($nativeOps -match 'UnderwaterShock::poTagHolder') -or !($nativeOps -match 'Creature::Violence') -or
             !($nativeOps -match 'Creature/DamageType::Electric')) { throw 'Native shock damage/attribution contract changed.' }
     } finally { $game.Dispose() }
-    'PASS native contract: scavenger lethal intent and native swallow cleanup layout'
+    'PASS native contract: scavenger Radiance suppression and native swallow cleanup layout'
     'PASS native contract: shock constructor delegation and attributed electric damage'
+    'PASS native contract: game lizard and big spider movement consumers match adapters'
+    'PASS native contract: small-spider prey selection and group lifecycle match adapters'
 
 } finally { $assembly.Dispose() }

@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using System.Reflection;
+using System.Linq;
 using System.Runtime.Serialization;
 using UnityEngine;
 
@@ -12,6 +13,75 @@ internal static class Program
     private static int Main(string[] args)
     {
         var cases = new (string Name, Action Test)[] {
+            ("DamageDiag snapshots capture current rank and actual damage once per session event", FaceLaserPluginTests.DamageDiagnosticSnapshotsAreBounded),
+            ("Beam attachment cancels flight before native physics", FlightBeamTests.CancelBeforeNativeUpdate),
+            ("Beam body and animation states count as flight support", FlightBeamTests.SupportStates),
+            ("Beam departure jump requires a fresh airborne press for flight", FlightBeamTests.JumpOffNeedsNewPress),
+            ("Beam grab cancels flight and cannot immediately reopen it", FlightBeamTests.GrabCancelsFlight),
+            ("Beam tile brushing without attachment preserves flight", FlightBeamTests.BrushingDoesNotCancel),
+            ("Darkness interrupted sword stays consumed until real Throw release and fresh press", FaceLaserPluginTests.DarknessInterruptedSwordRequiresRealThrowRelease),
+            ("Darkness tier3 cancels pending laser without dropping flight or queuing a held key", FaceLaserPluginTests.DarknessInterruptionCancelsCastWithoutDroppingFlight),
+            ("Darkness laser keeps one captured fee and windup through PlayerUpdate", FaceLaserPluginTests.DarknessLaserUsesCapturedProfile),
+            ("Skill learning gates airborne movement meditation through PlayerUpdate", FaceLaserPluginTests.SkillLearningAirMeditationUsesCurrentTier),
+            ("L grace PlayerUpdate selection, permission recheck and exact spend", FaceLaserPluginTests.LaserInputGraceThroughPlayerUpdate),
+            ("Face laser priority, exact spend, cooldown and true throw release run through Plugin.PlayerUpdate", FaceLaserPluginTests.ValidIntentAndLowFaithBlockSwordThroughPlayerUpdate),
+            ("Curved feather mesh preserves artwork geometry", FeatherGraphicsTests.Run),
+            ("Meditation closed-eye draw uses production graphics hook and restores native state", MeditationEyesTests.Run),
+#if HAS_DMS
+            ("DMS default registration preserves choices through the real DMS merge", DmsDefaultSkinBindingTests.Run),
+#endif
+            ("Production IsTarget accepts a neutral and the plague callback preserves repeat eligibility", () => {
+                var f = new SwordTargetFixture();
+                True(f.IsTarget()); // Neutral, uninfected acquisition must be eligible.
+                f.SetSnapshot(true);
+                f.InstallCallback();
+                True(f.IsTarget()); // Same production IsTarget path used by lock, collision and final hit.
+                True(f.IsTarget()); // Subsequent sword remains eligible after infection changes relationships.
+                f.SetSnapshot(false);
+                False(f.IsTarget());
+            }),
+            ("Production IsTarget allows neutral without callback but protects players and dead", () => {
+                var f = new SwordTargetFixture();
+                False(f.IsTarget(f.Owner));
+                f.SetDead(true);
+                False(f.IsTarget());
+                f.SetDead(false);
+                True(f.IsTarget());
+            }),
+            ("Production IsTarget preserves weapon and ripple-layer filters before plague callback", () => {
+                var f = new SwordTargetFixture();
+                f.InstallCallback(alwaysTrue: true);
+                f.SetWeaponEligibility(false);
+                False(f.IsTarget());
+                f.SetWeaponEligibility(true);
+                f.SetRippleLayers(0, 1);
+                False(f.IsTarget());
+                f.SetRippleBothSides(true);
+                True(f.IsTarget());
+            }),
+            ("Production IsTarget preserves room, deletion and body-chunk filters", () => {
+                var f = new SwordTargetFixture();
+                f.InstallCallback(alwaysTrue: true);
+                f.SetRoomMismatch();
+                False(f.IsTarget());
+                f.SetRoomMatch();
+                f.SetDeleted(true);
+                False(f.IsTarget());
+                f.SetDeleted(false);
+                f.SetNoChunks();
+                False(f.IsTarget());
+            }),
+            ("Current companion protection precedes a stale positive infection snapshot", () => {
+                var f = new SwordTargetFixture();
+                f.SetSnapshot(true);
+                f.InstallCallback();
+                True(f.IsTarget());
+                f.SetRecognizedCompanion();
+                False(f.IsTarget());
+                False(f.ShouldTarget(true, true, false));
+                False(f.ShouldTarget(true, false, true));
+                False(f.ShouldTarget(true, null, true));
+            }),
             ("Infection-protected direct hit does not apply flight hit lock", () => {
                 var f = new Fixture();
                 var flight = new FlightProbe(f);
@@ -32,6 +102,11 @@ internal static class Program
                 flight.Hit(null, Creature.DamageType.Electric,
                     () => Equal(1, f.Hit(f.Owner, null, Creature.DamageType.Electric)));
                 Equal(1, flight.HitLocked ? 1 : 0);
+            }),
+            ("Light direct attacks and water shocks retain native damage", () => {
+                var f = new Fixture(heavy: false);
+                Equal(1, f.Hit(f.Owner, f.Attacker.mainBodyChunk, Creature.DamageType.Blunt));
+                f.ShockUpdate(f.Shock(f.Attacker), () => Equal(1, f.Hit(f.Owner, null, Creature.DamageType.Electric)));
             }),
             ("Direct infected attacks remain blocked only for Radiance", () => {
                 var f = new Fixture();
@@ -99,7 +174,7 @@ internal static class Program
                 Equal(1, f.Hit(f.Owner, null, Creature.DamageType.Electric));
             }),
             ("DOT damages a HealthState host across ripple layers and retains kill tag", () => {
-                var f = new Fixture();
+                var f = new Fixture(heavy: false);
                 f.Owner.abstractCreature.rippleLayer = 1;
                 f.Pulse();
                 Near(0.75f, ((HealthState)f.Attacker.State).health);
@@ -107,7 +182,7 @@ internal static class Program
                 Near(1, f.Recovered);
             }),
             ("DOT accumulates stateless poison across layers rather than empty rewards", () => {
-                var f = new Fixture(false);
+                var f = new Fixture(false, false);
                 f.Owner.abstractCreature.rippleLayer = 1;
                 f.Pulse(); f.Pulse();
                 Equal(2, f.Attacker.AcceptedHits);
@@ -116,7 +191,7 @@ internal static class Program
                 Near(2, f.Recovered);
             }),
             ("DOT works without a realized owner and preserves abstract attribution", () => {
-                var f = new Fixture();
+                var f = new Fixture(heavy: false);
                 f.Owner.abstractCreature.realizedCreature = null;
                 f.Pulse();
                 Near(0.75f, ((HealthState)f.Attacker.State).health);
@@ -124,13 +199,31 @@ internal static class Program
                 Near(0, f.Recovered);
             }),
             ("Same-layer DOT also has no physical attacker", () => {
-                var f = new Fixture();
+                var f = new Fixture(heavy: false);
                 f.Pulse();
                 Same(null, f.Attacker.LastSource);
                 Near(0.75f, ((HealthState)f.Attacker.State).health);
                 Same(f.Owner.abstractCreature, f.Attacker.killTag);
             })
         };
+        cases = cases.Concat(new (string Name, Action Test)[] {
+            ("Progression API is real and returns false for a missing player", () => {
+                var type = typeof(TheRadiance.Plugin).Assembly.GetType("TheRadiance.DivineProgression", true);
+                var flags = BindingFlags.Static | BindingFlags.NonPublic;
+                var method = type.GetMethod("TryGetTier", flags);
+                if (method == null || method.ReturnType != typeof(bool)) throw new Exception("TryGetTier(Player,out int) is missing");
+                var parameters = method.GetParameters();
+                if (parameters.Length != 2 || parameters[0].ParameterType != typeof(Player) || !parameters[1].IsOut || parameters[1].ParameterType != typeof(int).MakeByRefType())
+                    throw new Exception("TryGetTier signature is not Player,out int");
+                object[] args = { null, 0 };
+                if ((bool)method.Invoke(null, args)) throw new Exception("null player received a fabricated tier");
+                Equal(0, (int)args[1]);
+            })
+        }).ToArray();
+        cases = cases.Concat(ProgressionBoundaryCases.Cases).ToArray();
+        cases = cases.Concat(SwordVolleyBoundaryCases.Cases).ToArray();
+        cases = cases.Concat(SwordTrajectoryBoundaryCases.Cases).ToArray();
+        cases = cases.Concat(PlagueSeverityBoundaryCases.Cases).ToArray();
         int total = 0, failed = 0;
         foreach (var test in cases) {
             if (args.Length > 0 && test.Name.IndexOf(args[0], StringComparison.OrdinalIgnoreCase) < 0) continue;
@@ -146,6 +239,8 @@ internal static class Program
     private static void Equal(int expected, int actual) { if (expected != actual) throw new Exception($"expected {expected}, got {actual}"); }
     private static void Near(double expected, double actual) { if (Math.Abs(expected - actual) > 0.00001) throw new Exception($"expected {expected}, got {actual}"); }
     private static void Same(object expected, object actual) { if (!ReferenceEquals(expected, actual)) throw new Exception("wrong source or kill attribution"); }
+    private static void True(bool value) { if (!value) throw new Exception("expected true"); }
+    private static void False(bool value) { if (value) throw new Exception("expected false"); }
 
     private sealed class FlightProbe
     {
@@ -177,6 +272,101 @@ internal static class Program
         }
     }
 
+    private sealed class SwordTargetFixture
+    {
+        private const BindingFlags All = BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
+        internal readonly Player Owner = Bare<Player>();
+        internal readonly ProbeCreature Target = Bare<ProbeCreature>();
+        private AbstractCreature ownerPhysical;
+        private AbstractCreature targetPhysical;
+        private readonly object plague;
+        private readonly IDictionary hosts;
+        private readonly object host;
+        private readonly Type plagueType;
+        private readonly Type hostType;
+        private readonly Type swordType;
+
+        internal SwordTargetFixture()
+        {
+            ownerPhysical = ConfigureCreature(Owner);
+            targetPhysical = ConfigureCreature(Target);
+            plagueType = typeof(TheRadiance.Plugin).Assembly.GetType("TheRadiance.PlagueSystem", true);
+            swordType = typeof(TheRadiance.Plugin).Assembly.GetType("TheRadiance.FlyingSword", true);
+            plague = Activator.CreateInstance(plagueType, BindingFlags.Instance | BindingFlags.NonPublic, null,
+                new object[] { new Func<Player, bool>(_ => true), new Func<Player, double, double>((_, amount) => amount), 0.25f, 1d, 5d, 120f, null }, null);
+            hosts = (IDictionary)plagueType.GetField("hosts", All).GetValue(plague);
+            hostType = plagueType.GetNestedType("Host", BindingFlags.NonPublic);
+            host = Activator.CreateInstance(hostType, true);
+            hostType.GetField("Creature", All).SetValue(host, Target.abstractCreature);
+            hostType.GetField("Owner", All).SetValue(host, Owner.abstractCreature);
+            (hostType.GetField("OriginallyAttackable", All) ?? hostType.GetField("OriginallyHostile", All)).SetValue(host, true);
+            hosts.Add(Target.abstractCreature, host);
+        }
+
+        private static AbstractCreature ConfigureCreature(Creature creature)
+        {
+            var abs = Bare<AbstractCreature>();
+            abs.creatureTemplate = Bare<CreatureTemplate>();
+            abs.state = new HealthState(abs);
+            abs.realizedCreature = creature;
+            Set(creature, "abstractPhysicalObject", abs);
+            Set(creature, "bodyChunks", new[] { new BodyChunk(creature, 0, Vector2.zero, 5f, 1f) });
+            Set(creature, "canBeHitByWeapons", true);
+            Set(abs, "rippleLayer", 0);
+            Set(abs, "rippleBothSides", false);
+            return abs;
+        }
+
+        private static void Set(object instance, string name, object value)
+        {
+            Type type = instance.GetType();
+            for (; type != null; type = type.BaseType) {
+                PropertyInfo property = type.GetProperty(name, All);
+                if (property?.GetSetMethod(true) != null) { property.SetValue(instance, value, null); return; }
+                FieldInfo field = type.GetField(name, All);
+                if (field != null) { field.SetValue(instance, value); return; }
+                field = type.GetField("<" + name + ">k__BackingField", All);
+                if (field != null) { field.SetValue(instance, value); return; }
+            }
+            throw new Exception("Could not initialize native fixture member " + name);
+        }
+
+        internal void InstallCallback(bool alwaysTrue = false)
+        {
+            MethodInfo callback = plagueType.GetMethod("SwordTarget", BindingFlags.Instance | BindingFlags.NonPublic);
+            Func<Creature, Player, bool?> del = (creature, owner) => alwaysTrue ? true : (bool?)callback.Invoke(plague, new object[] { creature, owner });
+            swordType.GetField("TargetOverride", All).SetValue(null, del);
+        }
+        internal void SetSnapshot(bool value)
+        {
+            FieldInfo snapshot = hostType.GetField("OriginallyAttackable", All) ?? hostType.GetField("OriginallyHostile", All);
+            snapshot.SetValue(host, value);
+        }
+        internal void SetWeaponEligibility(bool value) => Set(Target, "canBeHitByWeapons", value);
+        internal void SetRecognizedCompanion()
+        {
+            var ai = Bare<LizardAI>();
+            var tracker = Bare<FriendTracker>();
+            Set(tracker, "friend", Owner);
+            Set(ai, "friendTracker", tracker);
+            FieldInfo abstractAI = typeof(AbstractCreature).GetField("abstractAI", All);
+            object wrapper = FormatterServices.GetUninitializedObject(abstractAI.FieldType);
+            Set(wrapper, "RealAI", ai);
+            abstractAI.SetValue(Target.abstractCreature, wrapper);
+        }
+        internal void SetDead(bool value) => Set(Target, "dead", value);
+        internal void SetRoomMismatch() => Set(Target, "room", Bare<Room>());
+        internal void SetRoomMatch() => Set(Target, "room", Owner.room);
+        internal void SetDeleted(bool value) => Set(Target, "slatedForDeletetion", value);
+        internal void SetNoChunks() => Set(Target, "bodyChunks", Array.Empty<BodyChunk>());
+        internal bool ShouldTarget(bool companion, bool? snapshot, bool eligible) => (bool)typeof(TheRadiance.Plugin).Assembly
+            .GetType("TheRadiance.SwordMath", true).GetMethod("ShouldTarget", BindingFlags.Static | BindingFlags.NonPublic)
+            .Invoke(null, new object[] { companion, snapshot, eligible });
+        internal void SetRippleLayers(int ownerLayer, int targetLayer) { Set(ownerPhysical, "rippleLayer", ownerLayer); Set(targetPhysical, "rippleLayer", targetLayer); }
+        internal void SetRippleBothSides(bool value) => Set(ownerPhysical, "rippleBothSides", value);
+        internal bool IsTarget(Creature creature = null) => (bool)swordType.GetMethod("IsTarget", All).Invoke(null, new object[] { creature ?? Target, Owner });
+    }
+
     private sealed class Fixture
     {
         private static readonly Type SystemType = Assembly.Load("TheRadiance").GetType("TheRadiance.PlagueSystem", true);
@@ -189,7 +379,7 @@ internal static class Program
         internal readonly IDictionary Hosts;
         internal double Recovered;
 
-        internal Fixture(bool health = true)
+        internal Fixture(bool health = true, bool heavy = true)
         {
             system = Activator.CreateInstance(SystemType, PrivateInstance, null, new object[] {
                 new Func<Player, bool>(player => ReferenceEquals(player, Owner)),
@@ -198,16 +388,18 @@ internal static class Program
             }, null);
             Hosts = (IDictionary)SystemType.GetField("hosts", PrivateInstance).GetValue(system);
             Attacker = Creature(health);
-            host = Register(Attacker);
+            host = Register(Attacker, heavy);
         }
 
-        internal object Register(ProbeCreature creature)
+        internal object Register(ProbeCreature creature, bool heavy = true)
         {
             Type hostType = SystemType.GetNestedType("Host", BindingFlags.NonPublic);
             object value = Activator.CreateInstance(hostType, true);
             hostType.GetField("Creature", PrivateInstance).SetValue(value, creature.abstractCreature);
             hostType.GetField("Owner", PrivateInstance).SetValue(value, Owner.abstractCreature);
             Hosts.Add(creature.abstractCreature, value);
+            object state = hostType.GetField("State", PrivateInstance).GetValue(value);
+            if (heavy) state.GetType().GetMethod("TryUpgradeToHeavy", PrivateInstance).Invoke(state, null);
             return value;
         }
 

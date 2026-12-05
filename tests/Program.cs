@@ -1,6 +1,36 @@
 using TheRadiance;
 
 var cases = new (string, Action)[] {
+    ("Orb art fits arbitrary aspect ratios and rotates on active simulation time", OrbArtworkPresentationCases.RunAll),
+    ("Face laser fires once after telegraph and spends at fire time", () => {
+        var s=new FaceLaserState(); var f=new FaithState(4,0);
+        Equal((int)FaceLaserAction.Started,(int)s.TryStart(true,true,0,-1,0.2));
+        Near(4,f.Remaining); Equal((int)FaceLaserAction.Fire,(int)s.Advance(0.2,true,true,f,4,0.2,1,0.15));
+        Near(0,f.Remaining); Equal((int)FaceLaserPhase.Flash,(int)s.Phase);
+        Equal((int)FaceLaserAction.None,(int)s.Advance(0.2,true,true,f,4,0.2,1,0.15));
+    }),
+    ("Face laser pause freezes telegraph and cancellation spends nothing", () => {
+        var s=new FaceLaserState(); var f=new FaithState(10,0);
+        s.TryStart(true,true,1,0,0.2);
+        s.Advance(10,false,true,f,4,0.2,1,0.15); Near(10,f.Remaining); True(s.IsTelegraphing);
+        s.Cancel(); False(s.IsActive); Near(10,f.Remaining);
+    }),
+    ("Face laser cancels invalid telegraph before a frozen simulation tick", () => {
+        var s=new FaceLaserState(); var f=new FaithState(10,0);
+        s.TryStart(true,true,1,0,0.2);
+        s.Advance(0.025,false,false,f,4,0.2,1,0.15);
+        False(s.IsActive); Near(10,f.Remaining);
+    }),
+      ("Face laser clips finite-width diagonal hits to the room rectangle", () => {
+          False(FaceLaserMath.HitsRay(100,100,0.7071f,0.7071f,500,500,605,590,14,600,600));
+          True(FaceLaserMath.HitsRay(100,100,0.7071f,0.7071f,500,500,590,590,14,600,600));
+          False(FaceLaserMath.HitsRay(500,100,-0.7071f,0.7071f,-500,500,-5,590,14,600,600));
+          False(FaceLaserMath.HitsRay(100,500,0.7071f,-0.7071f,500,-500,605,10,14,600,600));
+          False(FaceLaserMath.HitsRay(500,500,-0.7071f,-0.7071f,-500,-500,-5,10,14,600,600));
+          True(FaceLaserMath.HitsRay(500,100,-0.7071f,0.7071f,-500,500,10,590,14,600,600));
+          True(FaceLaserMath.HitsRay(100,500,0.7071f,-0.7071f,500,-500,590,10,14,600,600));
+          True(FaceLaserMath.HitsRay(500,500,-0.7071f,-0.7071f,-500,-500,10,10,14,600,600));
+      }),
     ("One simulated second drains 0.4 faith", () => { var s = new FaithState(100, 0.4); for (int i=0;i<40;i++) s.Tick(0.025, true); Near(99.6, s.Remaining); }),
     ("Inactive time does not drain", () => { var s = new FaithState(100, 0.2); False(s.Tick(300, false)); Near(100, s.Remaining); }),
     ("Zero faith requests death immediately", () => { var s = new FaithState(0, 0.2); True(s.Tick(0.025, true)); }),
@@ -45,8 +75,8 @@ var cases = new (string, Action)[] {
     ("Homing turns by no more than its angular limit", () => Near(0.25,SwordMath.TurnTowards(0,Math.PI/2,0.25))),
     ("Homing takes shortest route across angle wrap", () => Near(179*Math.PI/180+0.02,SwordMath.TurnTowards(179*Math.PI/180,-179*Math.PI/180,0.02))),
     ("Homing does not overshoot desired heading", () => Near(0.1,SwordMath.TurnTowards(0,0.1,0.25))),
-    ("Players are never eligible even when hostile", () => False(SwordMath.CanTarget(true,false,true))),
-    ("Dead and friendly creatures are not targets", () => { False(SwordMath.CanTarget(false,true,true)); False(SwordMath.CanTarget(false,false,false)); True(SwordMath.CanTarget(false,false,true)); }),
+    ("Players and dead creatures are never eligible", () => { False(SwordMath.CanTarget(true,false,false)); False(SwordMath.CanTarget(false,true,false)); }),
+    ("Neutral living creatures are eligible while companions remain protected", () => { True(SwordMath.CanTarget(false,false,false)); False(SwordMath.CanTarget(false,false,true)); }),
     ("Known social-memory companion is protected before tracker recognition", () => True(SwordMath.IsCompanion(false,0.8,0.8))),
     ("Friendship requires both vanilla affinity thresholds", () => { False(SwordMath.IsCompanion(false,0.8,0.5)); False(SwordMath.IsCompanion(false,0.5,0.8)); True(SwordMath.IsCompanion(true,0,0)); }),
     ("Dialog freeze and game pause freeze sword simulation", () => { True(SwordMath.IsSimulationPaused(false,true,false)); True(SwordMath.IsSimulationPaused(false,false,true)); False(SwordMath.IsSimulationPaused(false,false,false)); }),
@@ -159,7 +189,39 @@ var cases = new (string, Action)[] {
     ("Rage attacks other living creatures but never Radiance or itself", () => { True(PlagueRules.RageTarget(false,false,false)); False(PlagueRules.RageTarget(true,false,false)); False(PlagueRules.RageTarget(false,true,false)); False(PlagueRules.RageTarget(false,false,true)); }),
     ("Abstract and inactive-room deaths do not settle in a cached room", () => { False(PlagueRules.CanSettleDeath(false,true)); False(PlagueRules.CanSettleDeath(true,false)); True(PlagueRules.CanSettleDeath(true,true)); }),
     ("Visible faith motes do not depend on gain at the cap", () => { var f=new FaithState(100,0.8); Near(0,f.Recover(5)); True(PlagueRules.ShowMotes(true,true)); False(PlagueRules.ShowMotes(false,true)); False(PlagueRules.ShowMotes(true,false)); }),
-};
+    ("Feather tail has seven ordered visual layers", () => { Equal(7,FeatherLayout.Count); for(int i=0;i<7;i++){var p=FeatherLayout.Pose(i,0); True(p.Anchor>=0 && p.Anchor<=1); True(p.LengthScale>0);} }),
+    ("Paired feathers mirror their image orientation", () => { for(int i=0;i<6;i+=2){True(FeatherLayout.Pose(i,0).Mirror); False(FeatherLayout.Pose(i+1,0).Mirror);} False(FeatherLayout.Pose(6,0).Mirror); }),
+    ("Center feather covers distal layered seam", () => { var center=FeatherLayout.Pose(6,0); True(center.Anchor>FeatherLayout.Pose(0,0).Anchor); True(center.LengthScale>=FeatherLayout.Pose(4,0).LengthScale); }),
+    ("Feather phase gives bounded independent movement", () => { var a=FeatherLayout.Pose(0,0); var b=FeatherLayout.Pose(0,1); True(System.Math.Abs(a.AngleDegrees-b.AngleDegrees)>0.01); for(int i=0;i<6;i++) True(System.Math.Abs(FeatherLayout.Pose(i,99).AngleDegrees)<=32); }),
+    ("Tail path measures actual segment arc length", () => Near(7,FeatherLayout.PathLength(new[]{new TailPoint(0,0),new TailPoint(3,0),new TailPoint(3,4)}))),
+    ("Feather roots interpolate by arc length instead of segment index", () => {var p=FeatherLayout.Sample(new[]{new TailPoint(0,0),new TailPoint(2,0),new TailPoint(2,8)},0.5,out var t); Near(2,p.X);Near(3,p.Y);Near(0,t.X);Near(1,t.Y);}),
+    ("Repeated tail points do not create invalid tangents", () => {var p=FeatherLayout.Sample(new[]{new TailPoint(1,2),new TailPoint(1,2),new TailPoint(5,2)},0.5,out var t);Near(3,p.X);Near(2,p.Y);Near(1,t.X);Near(0,t.Y);}),
+    ("Tail endpoints are clamped safely", () => {var points=new[]{new TailPoint(2,3),new TailPoint(6,3)};Near(2,FeatherLayout.Sample(points,-1,out _).X);Near(6,FeatherLayout.Sample(points,2,out _).X);}),
+    ("Collapsed tail path has a finite usable fallback", () => {var p=FeatherLayout.Sample(new[]{new TailPoint(4,5),new TailPoint(4,5)},0.4,out var t);Near(4,p.X);Near(5,p.Y);Near(1,t.X);Near(0,t.Y);}),
+    ("Feather first frame starts extended instead of whipping from origin", () => {var f=new FeatherDynamics();f.Step(new(20,30),new(1,0),40,true);Near(60,f.Tip.X);Near(30,f.Tip.Y);}),
+    ("Feather root stays attached while tip lags a transverse movement", () => {var f=new FeatherDynamics();f.Step(new(0,0),new(1,0),40,true);f.Step(new(0,5),new(1,0),40,true);Near(0,f.PointAt(new(0,5),new(1,0),40,1,0).X);Near(5,f.PointAt(new(0,5),new(1,0),40,1,0).Y);True(f.Tip.Y<4);True(f.Tip.Y>0);}),
+    ("Feather bends within its length instead of only rotating a rigid quad", () => {var f=new FeatherDynamics();f.Step(new(0,0),new(1,0),40,true);f.Step(new(0,8),new(1,0),40,true);var m=f.PointAt(new(0,8),new(1,0),40,1,0.5);True(Math.Abs(m.Y-8)>0.1);True(Math.Abs(m.Y-(8+f.Tip.Y)/2)>0.1);}),
+    ("Feather tip settles after motion stops", () => {var f=new FeatherDynamics();f.Step(new(0,0),new(1,0),40,true);f.Step(new(0,8),new(1,0),40,true);for(int i=0;i<300;i++)f.Step(new(0,8),new(1,0),40,true);True(Math.Abs(f.Tip.Y-8)<0.5);True(f.Tip.X>39);}),
+    ("Feather paused updates freeze both interpolation samples", () => {var f=new FeatherDynamics();f.Step(new(0,0),new(1,0),40,true);f.Step(new(0,8),new(1,0),40,true);var tip=f.Tip;var last=f.LastTip;for(int i=0;i<80;i++)f.Step(new(0,100),new(0,1),40,false);Near(tip.X,f.Tip.X);Near(tip.Y,f.Tip.Y);Near(last.X,f.LastTip.X);Near(last.Y,f.LastTip.Y);}),
+    ("Teleport resets feather history rather than drawing a room-spanning streak", () => {var f=new FeatherDynamics();f.Step(new(0,0),new(1,0),40,true);f.Step(new(2000,1000),new(1,0),40,true);Near(2040,f.Tip.X);Near(1000,f.Tip.Y);Near(f.Tip.X,f.LastTip.X);}),
+    ("Feather sharp turns stay supported and bounded", () => {var f=new FeatherDynamics();f.Step(new(0,0),new(1,0),40,true);for(int i=0;i<120;i++){f.Step(new(0,0),new(0,1),40,true);True(f.Tip.Y>=31.9);True(Math.Abs(f.Tip.X)<=14.01);True(f.Tip.X*f.Tip.X+f.Tip.Y*f.Tip.Y<=1600.00001);}}),
+    ("Drawing multiple cameras does not advance feather physics", () => {var f=new FeatherDynamics();f.Step(new(0,0),new(1,0),40,true);f.Step(new(0,8),new(1,0),40,true);var tip=f.Tip;for(int i=0;i<30;i++)f.PointAt(new(0,8),new(1,0),40,i/30d,0.7);Near(tip.X,f.Tip.X);Near(tip.Y,f.Tip.Y);}),
+    ("Feather draw interpolates tip with a coherent interpolated root", () => {var f=new FeatherDynamics();f.Step(new(0,0),new(1,0),40,true);f.Step(new(0,5),new(1,0),40,true);var p=f.PointAt(new(0,2.5),new(1,0),40,0.5,1);Near((f.LastTip.X+f.Tip.X)/2,p.X);Near((f.LastTip.Y+f.Tip.Y)/2,p.Y);}),
+    ("Reset removes previous room inertia", () => {var f=new FeatherDynamics();f.Step(new(0,0),new(1,0),40,true);f.Step(new(0,8),new(1,0),40,true);f.Reset();f.Step(new(10,20),new(0,1),30,true);Near(10,f.Tip.X);Near(50,f.Tip.Y);Near(f.Tip.Y,f.LastTip.Y);}),
+    ("Uninitialized feather can draw a finite straight fallback", () => {var f=new FeatherDynamics();var p=f.PointAt(new(2,3),new(1,0),40,0.5,0.5);Near(22,p.X);Near(3,p.Y);}),
+    ("First draw after a room warp cannot use an old room tip", () => {var f=new FeatherDynamics();f.Step(new(0,0),new(1,0),40,true);var p=f.PointAt(new(2000,1000),new(1,0),40,0.5,0.5);Near(2020,p.X);Near(1000,p.Y);}),
+    ("Interpolated reversal cannot fold a feather shaft backwards", () => {var f=new FeatherDynamics();f.Step(new(0,0),new(1,0),40,true);f.Step(new(0,0),new(-1,0),40,true);double previous=0;for(int i=1;i<=8;i++){var p=f.PointAt(new(0,0),new(-1,0),40,0.5,i/8d);True(p.X<=previous+1e-8);previous=p.X;}}),
+}.Concat(SkillInputTests.Cases)
+ .Concat(SkillInputTests.GraceCases)
+ .Concat(ProgressionCases.Cases)
+ .Concat(SwordGrowthCases.Cases)
+ .Concat(PlagueSeverityCases.Cases)
+ .Concat(TeleportStateCases.Cases).ToArray();
+if (args.Length > 0)
+{
+    cases = cases.Where(test => test.Item1.IndexOf(args[0], StringComparison.OrdinalIgnoreCase) >= 0).ToArray();
+    if (cases.Length == 0) throw new ArgumentException("No pure test matched: " + args[0]);
+}
 int failed = 0;
 foreach (var (name, test) in cases) { try { test(); Console.WriteLine("PASS " + name); } catch (Exception e) { failed++; Console.WriteLine("FAIL " + name + ": " + e.Message); } }
 Console.WriteLine($"{cases.Length-failed}/{cases.Length} passed");

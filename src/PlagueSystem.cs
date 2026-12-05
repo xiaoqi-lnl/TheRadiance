@@ -8,16 +8,18 @@ namespace TheRadiance;
 
 internal sealed class PlagueSystem
 {
+    internal const float MeditationRadius = 85f;
+    internal Func<Player,float> OwnerDamageMultiplier;
+    internal Func<Player,float> MeditationRadiusFor;
     private sealed class Host
     {
         internal AbstractCreature Creature, Owner;
         internal RainWorldGame Game;
         internal readonly PlagueState State = new();
-        internal bool OriginallyHostile;
+        internal bool OriginallyAttackable;
         internal PlagueEyes Eyes;
         internal CreatureTemplate OriginalTemplate, InfectionTemplate;
         internal Leech.LeechSchool LeechSchool;
-        internal int Scan;
         internal bool ReportedDamage;
     }
 
@@ -28,10 +30,29 @@ internal sealed class PlagueSystem
         internal Vector2 Pos;
     }
 
+    private sealed class SkillHitContext
+    {
+        internal Creature Target;
+        internal Player Owner;
+        internal bool Registered;
+        internal SkillHitContext Previous;
+    }
+    private SkillHitContext skillHitContext;
+
+    private void ScopeSkillHit(Creature target, Player owner, Action action)
+    {
+        var context = new SkillHitContext { Target = target, Owner = owner, Previous = skillHitContext };
+        skillHitContext = context;
+        try { action(); }
+        finally { skillHitContext = context.Previous; }
+    }
+
     private sealed class AuraClock { internal int Remaining; }
     private readonly Dictionary<AbstractCreature, Host> hosts = new();
     private readonly Queue<Death> deaths = new();
     private readonly ConditionalWeakTable<AbstractCreature, AuraClock> auras = new();
+    private readonly Dictionary<Player, PlagueRing> auraRings = new();
+    private readonly Dictionary<PlagueRing, RainWorldGame> rangeRings = new();
     private readonly ConditionalWeakTable<UnderwaterShock, object> infectedShocks = new();
     private bool infectedShockUpdate;
     private readonly List<Host> stepHosts = new();
@@ -40,6 +61,9 @@ internal sealed class PlagueSystem
     private readonly Action<string> log;
     private readonly float damagePerSecond, burstRadius;
     private readonly double pulseFaith, deathFaith;
+    private PlagueRingArt ringArt;
+
+    internal void ConfigureRingArt(PlagueRingArt art) => ringArt = art;
 
     internal PlagueSystem(Func<Player, bool> isRadiance, Func<Player, double, double> recover,
         float damagePerSecond, double pulseFaith, double deathFaith, float burstRadius, Action<string> log)
@@ -60,6 +84,10 @@ internal sealed class PlagueSystem
         On.UnderwaterShock.Update += ShockUpdate;
         On.Creature.Die += Die;
         On.Creature.Grab += Grab;
+        On.Lizard.ActAnimation += LizardActAnimation;
+        On.BigSpider.MoveTowards += SpiderMoveTowards;
+        On.Spider.ConsiderPrey += SpiderConsiderPrey;
+        On.Spider.Centipede.Update += SpiderCentipedeUpdate;
         On.Leech.Update += LeechUpdate;
         On.Leech.ConsiderOtherCreature += LeechConsider;
         On.BigEel.InBiteArea += EelBiteArea;
@@ -73,6 +101,7 @@ internal sealed class PlagueSystem
         On.RelationshipTracker.SortCreatureIntoModule += SortRelationship;
         FlyingSword.TargetOverride = SwordTarget;
         FlyingSword.BeforeHit = SkillHit;
+        FlyingSword.HitScope = ScopeSkillHit;
     }
 
     internal void Detach()
@@ -82,6 +111,10 @@ internal sealed class PlagueSystem
         On.UnderwaterShock.Update -= ShockUpdate;
         On.Creature.Die -= Die;
         On.Creature.Grab -= Grab;
+        On.Lizard.ActAnimation -= LizardActAnimation;
+        On.BigSpider.MoveTowards -= SpiderMoveTowards;
+        On.Spider.ConsiderPrey -= SpiderConsiderPrey;
+        On.Spider.Centipede.Update -= SpiderCentipedeUpdate;
         On.Leech.Update -= LeechUpdate;
         On.Leech.ConsiderOtherCreature -= LeechConsider;
         On.BigEel.InBiteArea -= EelBiteArea;
@@ -95,18 +128,35 @@ internal sealed class PlagueSystem
         On.RelationshipTracker.SortCreatureIntoModule -= SortRelationship;
         FlyingSword.TargetOverride = null;
         FlyingSword.BeforeHit = null;
+        FlyingSword.HitScope = null;
+        ClearRings(null);
         foreach (Host host in hosts.Values) RestoreHost(host);
         hosts.Clear();
         deaths.Clear();
     }
 
-    private void SkillHit(Creature target, Player owner)
+    internal void SkillHit(Creature target, Player owner) => ExplicitSkillHit(target, owner);
+
+    internal void ExplicitSkillHit(Creature target, Player owner)
     {
-        if (isRadiance(owner) && target.room != null && owner.room?.game == target.room.game && SameLayer(target, owner))
-            Infect(target, owner.abstractCreature);
+        if (target != null && PlagueRules.CanInfect(target is Player, target.dead) && !target.slatedForDeletetion &&
+            isRadiance(owner) && target.room != null && owner.room?.game == target.room.game && SameLayer(target, owner))
+        {
+            if (skillHitContext != null && skillHitContext.Target == target && skillHitContext.Owner == owner)
+            {
+                if (skillHitContext.Registered) return;
+                skillHitContext.Registered = true;
+            }
+            if (hosts.TryGetValue(target.abstractCreature, out Host existing))
+            {
+                if (existing.State.TryUpgradeToHeavy()) ActivateHeavy(existing, target);
+            }
+            else Infect(target, owner.abstractCreature);
+        }
     }
 
-    private bool Infected(AbstractCreature creature) => creature != null && hosts.ContainsKey(creature);
+    private bool Heavy(AbstractCreature creature) => creature != null &&
+        hosts.TryGetValue(creature, out Host host) && host.State.Severity == PlagueState.InfectionSeverity.Heavy;
 
     private bool IsRadiance(AbstractCreature creature) =>
         creature?.realizedCreature is Player player ? isRadiance(player) :
@@ -124,15 +174,24 @@ internal sealed class PlagueSystem
             creature.bodyChunks == null || creature.bodyChunks.Length == 0 || hosts.ContainsKey(creature.abstractCreature)) return false;
         var host = new Host {
             Creature = creature.abstractCreature, Owner = owner, Game = creature.room.game,
-            OriginallyHostile = FlyingSword.IsHostileTo(creature, owner),
+            OriginallyAttackable = FlyingSword.IsAttackable(creature, owner),
             OriginalTemplate = creature.Template,
             InfectionTemplate = PlagueNativePolicy.CloneTemplate(creature.Template)
         };
         hosts.Add(creature.abstractCreature, host);
         creature.abstractCreature.creatureTemplate = host.InfectionTemplate;
+        EnsureEyes(host, creature);
+        log?.Invoke($"Plague infected {creature.Template.type}.");
+        return true;
+    }
+
+    private void ActivateHeavy(Host host, Creature creature)
+    {
+        if (host.Eyes != null) host.Eyes.Heavy = true;
+        if (creature is Spider spider && spider.centipede != null)
+            RemoveHeavySpidersFromRadianceHunt(spider.centipede);
         if (creature is DaddyLongLegs daddy) PlagueNativePolicy.ClearDaddyCaptures(daddy, isRadiance);
         if (creature is Leech leech) EnsureLeechSchool(host, leech);
-        EnsureEyes(host, creature);
         if (creature.grasps != null)
             for (int i = 0; i < creature.grasps.Length; i++)
                 if (creature.grasps[i]?.grabbed is Player player && isRadiance(player)) creature.ReleaseGrasp(i);
@@ -140,13 +199,11 @@ internal sealed class PlagueSystem
         if (ai?.relationshipTracker != null)
             foreach (RelationshipTracker.DynamicRelationship relation in new List<RelationshipTracker.DynamicRelationship>(ai.relationshipTracker.relationships))
                 ApplyRelationship(relation);
-        log?.Invoke($"Plague infected {creature.Template.type}.");
-        return true;
     }
 
     private bool? SwordTarget(Creature creature, Player owner) =>
         hosts.TryGetValue(creature.abstractCreature, out Host host) && host.Owner == owner.abstractCreature
-            ? host.OriginallyHostile : (bool?)null;
+            ? host.OriginallyAttackable : (bool?)null;
 
     private static Creature DamageAttacker(BodyChunk source) =>
         source?.owner is Weapon weapon ? weapon.thrownBy : source?.owner as Creature;
@@ -154,7 +211,7 @@ internal sealed class PlagueSystem
     internal bool BlocksDamage(Creature self, BodyChunk source, Creature.DamageType type)
     {
         if (self is not Player target || !isRadiance(target)) return false;
-        return Infected(DamageAttacker(source)?.abstractCreature) ||
+        return Heavy(DamageAttacker(source)?.abstractCreature) ||
             (source == null && type == Creature.DamageType.Electric && infectedShockUpdate);
     }
 
@@ -163,10 +220,10 @@ internal sealed class PlagueSystem
     {
         if (BlocksDamage(self, source, type)) return;
         Creature attacker = DamageAttacker(source);
-        // Register BEFORE native damage/Die: even a ten-damage killing sword must spread the plague.
-        if (attacker is Player owner && isRadiance(owner) && damage > 0f && self.room != null &&
-            owner.room != null && owner.room.game == self.room.game && SameLayer(self, owner))
-            Infect(self, owner.abstractCreature);
+        SkillHitContext context = skillHitContext;
+        // Only an explicitly scoped skill can register here; ordinary weapon/contact damage is native.
+        if (context != null && context.Target == self && context.Owner == attacker && !context.Registered && damage > 0f)
+            SkillHit(self, context.Owner);
         orig(self, source, momentum, hitChunk, appendage, type, damage, stun);
     }
 
@@ -176,13 +233,13 @@ internal sealed class PlagueSystem
     {
         orig(self, room, exempt, pos, lifeTime, radius, damage, owner, color);
         // Keep attribution for the effect's lifetime, even if its host dies before the first update.
-        if (owner is Creature creature && Infected(creature.abstractCreature))
+        if (owner is Creature creature && Heavy(creature.abstractCreature))
             infectedShocks.GetValue(self, _ => new object());
     }
 
     private void ShockUpdate(On.UnderwaterShock.orig_Update orig, UnderwaterShock self, bool eu)
     {
-        if (Infected((self.poTagHolder as Creature)?.abstractCreature) || Infected(self.killTagHolder?.abstractCreature))
+        if (Heavy((self.poTagHolder as Creature)?.abstractCreature) || Heavy(self.killTagHolder?.abstractCreature))
             infectedShocks.GetValue(self, _ => new object());
         bool previous = infectedShockUpdate;
         infectedShockUpdate = infectedShocks.TryGetValue(self, out _);
@@ -200,28 +257,29 @@ internal sealed class PlagueSystem
     private bool Grab(On.Creature.orig_Grab orig, Creature self, PhysicalObject obj, int grasp, int chunk,
         Creature.Grasp.Shareability shareability, float dominance, bool overrideEqual, bool pacifying)
     {
-        if (Infected(self.abstractCreature) && obj is Player player && isRadiance(player)) return false;
+        if (Heavy(self.abstractCreature) && obj is Player player && isRadiance(player)) return false;
         return orig(self, obj, grasp, chunk, shareability, dominance, overrideEqual, pacifying);
     }
 
     internal void PlayerTick(Player player, bool meditating, bool active)
     {
+        UpdateAuraRing(player, meditating && active);
         AuraClock clock = auras.GetValue(player.abstractCreature, _ => new AuraClock());
         if (!active) return;
         if (clock.Remaining > 0) clock.Remaining--;
         if (!meditating || clock.Remaining > 0) return;
         clock.Remaining = 20;
         Room room = player.room;
+        float radius = MeditationRadiusFor?.Invoke(player) ?? MeditationRadius;
         Vector2 center = player.mainBodyChunk.pos;
         foreach (AbstractCreature abs in new List<AbstractCreature>(room.abstractRoom.creatures))
         {
             Creature creature = abs.realizedCreature;
-            if (creature == null || !PlagueRules.CanInfect(creature is Player, creature.dead) ||
-                creature.room != room || creature.slatedForDeletetion || creature.bodyChunks == null ||
-                creature.bodyChunks.Length == 0 || !SameLayer(player, creature) ||
-                (creature.mainBodyChunk.pos - center).sqrMagnitude > 85f * 85f ||
-                !FlyingSword.ClearPath(room, center, creature.mainBodyChunk.pos)) continue;
+            if (!InInfectionRange(creature, room, player.abstractCreature, center, radius)) continue;
             Infect(creature, player.abstractCreature);
+            // Infection travels through terrain; physical repulsion still requires a clear path.
+            if ((creature.mainBodyChunk.pos - center).sqrMagnitude > MeditationRadius * MeditationRadius) continue;
+            if (!FlyingSword.ClearPath(room, center, creature.mainBodyChunk.pos)) continue;
             foreach (BodyChunk body in creature.bodyChunks)
             {
                 Vector2 away = body.pos - center;
@@ -229,6 +287,74 @@ internal sealed class PlagueSystem
             }
             creature.Stun(8);
         }
+    }
+
+    private static bool InInfectionRange(Creature creature, Room room, AbstractCreature source, Vector2 center, float radius)
+    {
+        if (creature == null || !PlagueRules.CanInfect(creature is Player, creature.dead) ||
+            creature.room != room || creature.slatedForDeletetion || creature.bodyChunks == null ||
+            creature.bodyChunks.Length == 0 || !SameLayer(source, creature.abstractCreature)) return false;
+        float radiusSquared = radius * radius;
+        foreach (BodyChunk chunk in creature.bodyChunks)
+            if ((chunk.pos - center).sqrMagnitude <= radiusSquared) return true;
+        // The Leviathan's visible tail extends far beyond its last physical body chunk.
+        // Only its native tail is included, not fins or arbitrary cosmetic attachments.
+        if (creature is BigEel && creature.graphicsModule is BigEelGraphics graphics && graphics.tail != null)
+            foreach (TailSegment segment in graphics.tail)
+                if ((segment.pos - center).sqrMagnitude <= radiusSquared) return true;
+        return false;
+    }
+
+    private void UpdateAuraRing(Player player, bool meditating)
+    {
+        auraRings.TryGetValue(player, out PlagueRing ring);
+        if (ring != null && (ring.slatedForDeletetion || ring.room != player.room || !meditating || player.dead))
+        {
+            ring.Destroy();
+            auraRings.Remove(player);
+            rangeRings.Remove(ring);
+            ring = null;
+        }
+        if (ring != null && meditating)
+            ring.SetRadius(MeditationRadiusFor?.Invoke(player) ?? MeditationRadius);
+        if (!meditating || player.dead || player.room == null || ring != null) return;
+        float radius = MeditationRadiusFor?.Invoke(player) ?? MeditationRadius;
+        ring = new PlagueRing(player, radius, ringArt);
+        TrackRing(ring, player.room);
+        auraRings.Add(player, ring);
+    }
+
+    internal void UpdateMeditationRadius(Player player)
+    {
+        if (player == null || !auraRings.TryGetValue(player, out PlagueRing ring)) return;
+        ring.SetRadius(MeditationRadiusFor?.Invoke(player) ?? MeditationRadius);
+    }
+
+    private void TrackRing(PlagueRing ring, Room room)
+    {
+        room.AddObject(ring);
+        rangeRings.Add(ring, room.game);
+    }
+
+    private void ClearRings(RainWorldGame game)
+    {
+        // A native room removal clears ring.room; ownership must survive that removal.
+        foreach (Player player in new List<Player>(auraRings.Keys))
+            if (game == null || rangeRings[auraRings[player]] == game) auraRings.Remove(player);
+        foreach (PlagueRing ring in new List<PlagueRing>(rangeRings.Keys))
+            if (game == null || rangeRings[ring] == game)
+            {
+                ring.Destroy();
+                rangeRings.Remove(ring);
+            }
+    }
+
+    private void PruneRings()
+    {
+        foreach (Player player in new List<Player>(auraRings.Keys))
+            if (auraRings[player].slatedForDeletetion) auraRings.Remove(player);
+        foreach (PlagueRing ring in new List<PlagueRing>(rangeRings.Keys))
+            if (ring.slatedForDeletetion) rangeRings.Remove(ring);
     }
 
     private void EnsureLeechSchool(Host host, Leech leech)
@@ -245,73 +371,105 @@ internal sealed class PlagueSystem
             if (leech.school.prey[i].creature is Player prey && isRadiance(prey)) leech.school.prey.RemoveAt(i);
     }
 
+    // ActAnimation returns the speed consumed by Lizard.Act after its native AI update.
+    // Alter the per-call result rather than the persistent AI state.
+    private float LizardActAnimation(On.Lizard.orig_ActAnimation orig, Lizard self)
+    {
+        float speed = orig(self);
+        return Heavy(self.abstractCreature) && speed > 0f ? speed * 1.1f : speed;
+    }
+
+    // BigSpider.MoveTowards reads this individual field for its native movement force.
+    // Restore it even if native movement throws; native updates never see a boosted value.
+    private void SpiderMoveTowards(On.BigSpider.orig_MoveTowards orig, BigSpider self, Vector2 destination)
+    {
+        float speed = self.runSpeed;
+        if (!Heavy(self.abstractCreature) || speed <= 0f || speed >= 1f)
+        {
+            orig(self, destination);
+            return;
+        }
+        self.runSpeed = Mathf.Min(1f, speed * 1.1f);
+        try { orig(self, destination); }
+        finally { self.runSpeed = speed; }
+    }
+
+    private bool SpiderConsiderPrey(On.Spider.orig_ConsiderPrey orig, Spider self, Creature other)
+    {
+        if (Heavy(self.abstractCreature) && other != null && IsRadiance(other.abstractCreature)) return false;
+        return orig(self, other);
+    }
+
+    private void RemoveHeavySpidersFromRadianceHunt(Spider.Centipede group)
+    {
+        if (group.prey == null || !IsRadiance(group.prey.abstractCreature)) return;
+        // Preserve the shared prey for healthy members. Tighten runs before native body
+        // pruning, so remove the detached spider's body part before the next group update.
+        foreach (Spider spider in new List<Spider>(group.spiders))
+            if (Heavy(spider.abstractCreature))
+            {
+                group.AbandonSpider(spider);
+                group.body.RemoveAll(part => part.spider == spider);
+            }
+    }
+
+    private void SpiderCentipedeUpdate(On.Spider.Centipede.orig_Update orig, Spider.Centipede self, bool eu)
+    {
+        RemoveHeavySpidersFromRadianceHunt(self);
+        orig(self, eu);
+        // A healthy leader may have selected Radiance during the native group update.
+        RemoveHeavySpidersFromRadianceHunt(self);
+    }
+
     private void LeechUpdate(On.Leech.orig_Update orig, Leech self, bool eu)
     {
-        if (hosts.TryGetValue(self.abstractCreature, out Host host))
-        {
+        if (hosts.TryGetValue(self.abstractCreature, out Host host) && Heavy(self.abstractCreature))
             EnsureLeechSchool(host, self);
-            if (self.room != null)
-                foreach (AbstractCreature abs in self.room.abstractRoom.creatures)
-                {
-                    Creature other = abs.realizedCreature;
-                    if (other != null && other.room == self.room &&
-                        PlagueRules.RageTarget(IsRadiance(abs), other == self, other.dead) &&
-                        other.bodyChunks != null && other.bodyChunks.Length > 0 && SameLayer(self, other) &&
-                        (other.mainBodyChunk.pos - self.mainBodyChunk.pos).sqrMagnitude < 150f * 150f &&
-                        FlyingSword.ClearPath(self.room, self.mainBodyChunk.pos, other.mainBodyChunk.pos))
-                        self.school.AddPrey(other);
-                }
-        }
         orig(self, eu);
     }
 
     private void LeechConsider(On.Leech.orig_ConsiderOtherCreature orig, Leech self, Creature other)
     {
-        if (Infected(self.abstractCreature))
+        if (Heavy(self.abstractCreature))
         {
-            if (other != null && other.room == self.room && self.room != null &&
-                PlagueRules.RageTarget(IsRadiance(other.abstractCreature), other == self, other.dead) &&
-                SameLayer(self, other) && other.bodyChunks != null && other.bodyChunks.Length > 0 &&
-                (other.mainBodyChunk.pos - self.mainBodyChunk.pos).sqrMagnitude < 150f * 150f &&
-                FlyingSword.ClearPath(self.room, self.mainBodyChunk.pos, other.mainBodyChunk.pos))
-                self.school?.AddPrey(other);
-            return; // Do not merge infected and healthy schools or inherit an old Radiance target.
+            // A private school must not merge with healthy schools or acquire Radiance as prey.
+            if (other is Leech || (other != null && IsRadiance(other.abstractCreature))) return;
         }
-        if (other is Leech && Infected(other.abstractCreature)) return;
+        else if (other is Leech && Heavy(other.abstractCreature)) return;
         orig(self, other);
     }
 
     private bool EelBiteArea(On.BigEel.orig_InBiteArea orig, BigEel self, Vector2 pos, float margin) =>
-        Infected(self.abstractCreature) && PlagueNativePolicy.ProtectedBitePoint(self, pos, margin, isRadiance)
+        Heavy(self.abstractCreature) && PlagueNativePolicy.ProtectedBitePoint(self, pos, margin, isRadiance)
             ? false : orig(self, pos, margin);
 
     private void DaddyCollide(On.DaddyLongLegs.orig_Collide orig, DaddyLongLegs self, PhysicalObject other, int mine, int theirs)
     {
-        if (Infected(self.abstractCreature) && other is Player player && isRadiance(player)) return;
+        if (Heavy(self.abstractCreature) && other is Player player && isRadiance(player)) return;
         orig(self, other, mine, theirs);
     }
 
     private void DaddyEat(On.DaddyLongLegs.orig_Eat orig, DaddyLongLegs self, bool eu)
     {
-        if (Infected(self.abstractCreature)) PlagueNativePolicy.ClearDaddyCaptures(self, isRadiance);
+        if (Heavy(self.abstractCreature)) PlagueNativePolicy.ClearDaddyCaptures(self, isRadiance);
         orig(self, eu);
     }
 
+    private CreatureTemplate.Relationship BoostHostility(ArtificialIntelligence ai, CreatureTemplate.Relationship native)
+    {
+        if (ai != null && Heavy(ai.creature) &&
+            (native.type == CreatureTemplate.Relationship.Type.Eats || native.type == CreatureTemplate.Relationship.Type.Attacks))
+            return new CreatureTemplate.Relationship(native.type, Mathf.Min(1f, native.intensity * 1.1f));
+        return native;
+    }
+
     private CreatureTemplate.Relationship StaticRelationship(On.ArtificialIntelligence.orig_StaticRelationship orig,
-        ArtificialIntelligence self, AbstractCreature other) => RageRelationship(self, other) ?? orig(self, other);
+        ArtificialIntelligence self, AbstractCreature other) => RageRelationship(self, other) ?? BoostHostility(self, orig(self, other));
 
     private CreatureTemplate.Relationship? RageRelationship(ArtificialIntelligence ai, AbstractCreature other)
     {
-        if (ai == null || !Infected(ai.creature) || other == null) return null;
-        if (!PlagueRules.RageTarget(IsRadiance(other), other == ai.creature, other.realizedCreature?.dead ?? !other.state.alive))
-            return new CreatureTemplate.Relationship(CreatureTemplate.Relationship.Type.Ignores, 0f);
-        var attacks = new CreatureTemplate.Relationship(CreatureTemplate.Relationship.Type.Attacks, 1f);
-        if (ai is IUseARelationshipTracker routing && routing.ModuleToTrackRelationship(attacks) == null)
-        {
-            var eats = new CreatureTemplate.Relationship(CreatureTemplate.Relationship.Type.Eats, 1f);
-            if (routing.ModuleToTrackRelationship(eats) != null) return eats;
-        }
-        return attacks;
+        if (ai == null || !Heavy(ai.creature) || other == null || !IsRadiance(other)) return null;
+        return new CreatureTemplate.Relationship(CreatureTemplate.Relationship.Type.Ignores, 0f);
     }
 
     private CreatureTemplate.Relationship DynamicRelationship(
@@ -354,6 +512,7 @@ internal sealed class PlagueSystem
         {
             host.Eyes?.Destroy();
             host.Eyes = new PlagueEyes(creature);
+            host.Eyes.Heavy = host.State.Severity == PlagueState.InfectionSeverity.Heavy;
             creature.room.AddObject(host.Eyes);
         }
     }
@@ -361,6 +520,7 @@ internal sealed class PlagueSystem
     private void GameUpdate(On.RainWorldGame.orig_Update orig, RainWorldGame self)
     {
         orig(self);
+        PruneRings();
         if (!self.IsStorySession || SwordMath.IsSimulationPaused(self.pauseMenu != null, self.pauseUpdate, self.GamePaused)) return;
         stepHosts.Clear();
         foreach (Host host in hosts.Values) if (host.Game == self) stepHosts.Add(host);
@@ -377,7 +537,6 @@ internal sealed class PlagueSystem
                 continue;
             }
             EnsureEyes(host, creature);
-            if (++host.Scan >= 10) { host.Scan = 0; FindRagePrey(creature); }
             int pulses = host.State.Advance(1d / 40d, true, true);
             for (int i = 0; i < pulses && !creature.dead; i++) DamagePulse(host, creature);
         }
@@ -390,36 +549,14 @@ internal sealed class PlagueSystem
         }
     }
 
-    private void FindRagePrey(Creature creature)
-    {
-        ArtificialIntelligence ai = creature.abstractCreature.abstractAI?.RealAI;
-        if (ai?.tracker == null) return;
-        Creature nearest = null;
-        float distance = 800f * 800f;
-        foreach (AbstractCreature abs in creature.room.abstractRoom.creatures)
-        {
-            Creature other = abs.realizedCreature;
-            if (other == null || other.room != creature.room || !PlagueRules.RageTarget(IsRadiance(abs), other == creature, other.dead) ||
-                other.slatedForDeletetion || !SameLayer(creature, other)) continue;
-            float candidate = (other.mainBodyChunk.pos - creature.mainBodyChunk.pos).sqrMagnitude;
-            if (candidate >= distance || !FlyingSword.ClearPath(creature.room, creature.mainBodyChunk.pos, other.mainBodyChunk.pos)) continue;
-            nearest = other;
-            distance = candidate;
-        }
-        if (nearest != null)
-        {
-            ai.tracker.SeeCreature(nearest.abstractCreature);
-            Tracker.CreatureRepresentation rep = ai.tracker.RepresentationForCreature(nearest.abstractCreature, false);
-            if (rep?.dynamicRelationship != null) ApplyRelationship(rep.dynamicRelationship);
-        }
-    }
-
     private void DamagePulse(Host host, Creature creature)
     {
         if (damagePerSecond <= 0f) return;
         HealthState health = creature.abstractCreature.state as HealthState;
         float before = health?.health ?? 0f;
-        float damage = health == null ? (float)host.State.AccumulateStatelessDamage(damagePerSecond) : damagePerSecond;
+        float rate = damagePerSecond * host.State.DamageMultiplier * (OwnerDamageMultiplier?.Invoke(host.Owner?.realizedCreature as Player) ?? 1f);
+        if (rate <= 0f) return;
+        float damage = health == null ? (float)host.State.AccumulateStatelessDamage(rate) : rate;
         creature.SetKillTag(host.Owner);
         BodyChunk victim = creature.bodyChunks.Length > 1 ? creature.bodyChunks[1] : creature.mainBodyChunk;
         // Infection is internal damage; the owner's current ripple layer must not reject an existing DOT.
@@ -459,24 +596,31 @@ internal sealed class PlagueSystem
     {
         Host host = death.Host;
         GiveFaith(host, deathFaith, death.Room, death.Pos, 7);
-        if (death.Room != null)
+        if (death.Room != null && host.State.Severity == PlagueState.InfectionSeverity.Heavy)
         {
-            death.Room.AddObject(new PlagueBurst(death.Pos, burstRadius));
-            for (int i = 0; i < 14; i++)
-                death.Room.AddObject(new Spark(death.Pos, Custom.RNV() * UnityEngine.Random.Range(2f, 8f), PlagueEyes.Orange, null, 12, 30));
-            foreach (AbstractCreature abs in new List<AbstractCreature>(death.Room.abstractRoom.creatures))
-            {
-                Creature other = abs.realizedCreature;
-                if (other == null || other.room != death.Room || !PlagueRules.CanInfect(other is Player, other.dead) ||
-                    other.slatedForDeletetion || other.bodyChunks == null || other.bodyChunks.Length == 0 ||
-                    !SameLayer(host.Creature, other.abstractCreature) || (other.mainBodyChunk.pos - death.Pos).sqrMagnitude > burstRadius * burstRadius ||
-                    !FlyingSword.ClearPath(death.Room, death.Pos, other.mainBodyChunk.pos)) continue;
-                Infect(other, host.Owner);
-            }
+            EmitBurst(death);
+            SpreadInfection(death);
         }
         RestoreHost(host);
         hosts.Remove(host.Creature);
         log?.Invoke($"Plague death burst: {host.Creature.creatureTemplate.type}.");
+    }
+
+    private void EmitBurst(Death death)
+    {
+        TrackRing(new PlagueBurst(death.Pos, burstRadius, ringArt), death.Room);
+        for (int i = 0; i < 14; i++)
+            death.Room.AddObject(new Spark(death.Pos, Custom.RNV() * UnityEngine.Random.Range(2f, 8f), PlagueEyes.Orange, null, 12, 30));
+    }
+
+    private void SpreadInfection(Death death)
+    {
+        foreach (AbstractCreature abs in new List<AbstractCreature>(death.Room.abstractRoom.creatures))
+        {
+            Creature other = abs.realizedCreature;
+            if (!InInfectionRange(other, death.Room, death.Host.Creature, death.Pos, burstRadius)) continue;
+            Infect(other, death.Host.Owner);
+        }
     }
 
     private void GiveFaith(Host host, double amount, Room room, Vector2 origin, int motes)
@@ -503,6 +647,7 @@ internal sealed class PlagueSystem
 
     private void Shutdown(On.RainWorldGame.orig_ShutDownProcess orig, RainWorldGame self)
     {
+        ClearRings(self);
         foreach (Host host in new List<Host>(hosts.Values))
             if (host.Game == self) { RestoreHost(host); hosts.Remove(host.Creature); }
         int pending = deaths.Count;
