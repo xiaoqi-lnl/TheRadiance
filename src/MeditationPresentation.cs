@@ -57,13 +57,18 @@ internal sealed class MeditationPresentation
     internal const string FeatherPath = "illustrations/radiance-meditation-feather.png";
     private const string FeatherAtlas = "theradiance_meditation_feather_v1";
     private readonly Action<string> warn;
+    private readonly Action<Room, Vector2> playStart;
     private readonly Dictionary<Player, MeditationEdge> players = new();
     private readonly Dictionary<RoomCamera, Overlay> cameras = new();
     private RainWorldGame session;
     private FAtlasElement feather;
     private bool attemptedFeather, renderFailed;
 
-    internal MeditationPresentation(Action<string> warn) { this.warn = warn; }
+    internal MeditationPresentation(Action<string> warn, Action<Room, Vector2> playStart = null)
+    {
+        this.warn = warn;
+        this.playStart = playStart ?? ((room, position) => SkillAudio.Play(SkillSoundEvent.MeditationStart, room, position));
+    }
 
     private void EnsureSession(RainWorldGame game)
     {
@@ -84,7 +89,7 @@ internal sealed class MeditationPresentation
         if (!players.TryGetValue(player, out MeditationEdge edge))
             players.Add(player, edge = new MeditationEdge());
         if (edge.Observe(frozen && !player.dead, realMeditation && !player.dead, tier))
-            SkillAudio.Play(SkillSoundEvent.MeditationStart, room, player.mainBodyChunk.pos);
+            playStart(room, player.mainBodyChunk.pos);
     }
 
     internal void Update(RainWorldGame game)
@@ -149,7 +154,7 @@ internal sealed class MeditationPresentation
             Remove(camera);
             overlay = null;
         }
-        if (room == null || !related || size.x <= 0f || size.y <= 0f) return;
+        if (room == null || !related || size.x <= 0f || size.y <= 0f) { Remove(camera); return; }
         if (overlay == null)
         {
             if (!wanted || paused) return;
@@ -254,6 +259,13 @@ internal sealed class MeditationPresentation
                 layer.RemoveFromContainer();
                 hud.container.AddChild(layer);
             }
+            // Match the camera's HUD transform (including viewport offsets) while
+            // keeping our layer a sibling beneath native HUD nodes.
+            layer.x = hud.x;
+            layer.y = hud.y;
+            layer.scaleX = hud.scaleX;
+            layer.scaleY = hud.scaleY;
+            layer.rotation = hud.rotation;
             // Reassert ordering if another mod/native code moved the HUD.
             if (layer.container.GetChildIndex(layer) != layer.container.GetChildIndex(hud) - 1)
                 layer.MoveBehindOtherNode(hud);

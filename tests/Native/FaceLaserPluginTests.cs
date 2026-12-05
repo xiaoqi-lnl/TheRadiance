@@ -902,6 +902,70 @@ internal static class FaceLaserPluginTests
         } finally { reader.SetValue(null,old); }
     }
 
+    internal static void MeditationPresentationThroughPlayerUpdate()
+    {
+        var inputBoundary = Plugin.Assembly.GetType("TheRadiance.FaceLaserInput", true);
+        var reader = inputBoundary.GetField("Reader", All);
+        var conflict = inputBoundary.GetField("ThrowConflictReader", All);
+        var release = inputBoundary.GetField("ThrowReleaseReader", All);
+        var physical = Plugin.GetProperty("PhysicalThrowOverride", All);
+        object oldReader = reader.GetValue(null), oldConflict = conflict.GetValue(null);
+        object oldRelease = release.GetValue(null), oldPhysical = physical.GetValue(null);
+        bool held = true;
+        reader.SetValue(null, new Func<KeyCode, bool>(key => key == KeyCode.F && held));
+        conflict.SetValue(null, new Func<Player, KeyCode, bool>((_, __) => false));
+        physical.SetValue(null, new Func<Player, bool>(_ => false));
+        try
+        {
+            var f = new Fixture(30);
+            Set(f.PluginInstance, "Logger", new ManualLogSource("MeditationPresentationTests"));
+            var data = f.Player.room.game.GetStorySession.saveState.deathPersistentSaveData;
+            ((ConfigEntry<double>)Plugin.GetField("meditationRecovery", All).GetValue(f.PluginInstance)).Value = 1d;
+            int requests = 0;
+            Action<Room, Vector2> audio = (room, position) => {
+                Check(room == f.Player.room && position == f.Player.mainBodyChunk.pos, "wrong meditation audio origin");
+                requests++;
+            };
+            Type type = Plugin.Assembly.GetType("TheRadiance.MeditationPresentation", true);
+            object presentation = Activator.CreateInstance(type, All, null, new object[] { (Action<string>)(_ => { }), audio }, null);
+            Set(f.PluginInstance, "meditationPresentation", presentation);
+            data.karma = 9;
+            f.Update(false, 1);
+            Check(f.Meditating && requests == 1, "true tier 10 edge must request exactly once");
+            f.Update(false, 1);
+            Check(requests == 1, "held key repeated sound");
+            f.SetPaused(true);
+            f.RunPausedGameUpdate(false);
+            f.Update(false, 1); // inactive Player.Update can transiently clear FaithState
+            Check(!f.Meditating && requests == 1, "pause must not request sound");
+            f.SetPaused(false);
+            f.Update(false, 1);
+            Check(f.Meditating && requests == 1, "resume must preserve edge");
+            data.karma = 8;
+            f.Update(false, 1);
+            Check(f.Meditating && requests == 1, "drop to tier 9 must preserve real meditation");
+            data.karma = 9;
+            f.Update(false, 1);
+            Check(f.Meditating && requests == 1, "upgrade mid-meditation must not request sound");
+            held = false;
+            f.Update(false, 1);
+            Check(!f.Meditating && requests == 1, "stop must not request sound");
+            held = true;
+            f.Update(false, 1);
+            Check(f.Meditating && requests == 2, "new meditation must request once");
+            type.GetMethod("ClearSession", All).Invoke(presentation, new object[] { f.Player.room.game });
+            f.Update(false, 1);
+            Check(requests == 3, "new session must not inherit old player edge");
+        }
+        finally
+        {
+            reader.SetValue(null, oldReader);
+            conflict.SetValue(null, oldConflict);
+            release.SetValue(null, oldRelease);
+            physical.SetValue(null, oldPhysical);
+        }
+    }
+
     private sealed class Fixture
     {
         private readonly object plugin = Program.Bare<TheRadiance.Plugin>();
