@@ -38,7 +38,7 @@ internal static class FaceLaserPluginTests
                 Set(c,"bodyChunks",new[]{new BodyChunk(c,0,new Vector2(210,100),5f,1f),new BodyChunk(c,1,new Vector2(211,101),5f,1f)});
                 return c;
             }
-            UpdatableAndDeletable Fire(Fixture f, out UpdatableAndDeletable cloud, bool twice=false)
+            UpdatableAndDeletable Fire(Fixture f, out UpdatableAndDeletable cloud, bool twice=false, float damage=.01f)
             {
                 var laser=(UpdatableAndDeletable)Effect("FaceLaser",f.Player,1,0);
                 f.Player.room.AddObject(laser);
@@ -46,7 +46,7 @@ internal static class FaceLaserPluginTests
                 int spawned=0;
                 laser.GetType().GetField("TrackParticles",All).SetValue(laser,new Action<UpdatableAndDeletable>(item=>{captured=item;spawned++;}));
                 var fire=laser.GetType().GetMethod("Fire",All);
-                object[] args={new Vector2(100,100),.01f,8f,Plague(f)};
+                object[] args={new Vector2(100,100),damage,8f,Plague(f)};
                 fire.Invoke(laser,args);
                 if(twice)fire.Invoke(laser,args);
                 Check(spawned==1,"one fired laser must create one particle cloud");
@@ -85,6 +85,7 @@ internal static class FaceLaserPluginTests
             Set(protectedTarget,"canBeHitByWeapons",false);
             var warning=(UpdatableAndDeletable)Effect("FaceLaser",empty.Player,1,0);
             empty.Player.room.AddObject(warning);
+            warning.GetType().GetField("TrackParticles",All).SetValue(warning,new Action<UpdatableAndDeletable>(_=>{throw new Exception("warning/cancel spawned particles");}));
             warning.GetType().GetMethod("Cancel",All).Invoke(warning,null);
             Check(customCalls.Count==1&&nativeCalls.Count==0,"warning/cancel emitted hit audio");
             Fire(empty,out var emptyCloud);
@@ -108,6 +109,19 @@ internal static class FaceLaserPluginTests
                 Near(210,call.Position.x);Near(100,call.Position.y);
                 Near(.6,call.Volume);Near(1,call.Pitch);
             }
+
+            // Capture the pre-damage position even when lethal Violence moves the body;
+            // a failed audio request must not prevent a later target on the same beam.
+            var fatal=new Fixture(20);var first=Target(fatal);var second=fatal.AddTarget(350);
+            first.MoveChunkOnDeath=true;
+            custom.SetValue(null,new Action<TheRadiance.SkillSoundEvent,Room,Vector2>((evt,room,pos)=>{
+                customCalls.Add((evt,room,pos));throw new InvalidOperationException("test-only audio dispatch failure");
+            }));
+            Fire(fatal,out var fatalCloud,damage:1f);
+            Check(first.dead&&second.dead&&first.AcceptedHits==1&&second.AcceptedHits==1,"audio failure prevented lethal damage or another target hit");
+            Check(customCalls.Count==3&&fatalCloud!=null,"lethal hits did not request one sound each");
+            Near(210,customCalls[1].Position.x);Near(100,customCalls[1].Position.y);
+            Near(350,customCalls[2].Position.x);Near(100,customCalls[2].Position.y);
         }
         finally { custom.SetValue(null,oldCustom);native.SetValue(null,oldNative); }
     }
@@ -1180,7 +1194,8 @@ internal sealed class FeedbackProbeCreature : Creature
 {
     private FeedbackProbeCreature() : base(null, null) { }
     internal int AcceptedHits;
-    public override void Die() { dead=true; }
+    internal bool MoveChunkOnDeath;
+    public override void Die() { dead=true; if(MoveChunkOnDeath)mainBodyChunk.pos+=new Vector2(1000,1000); }
     public override void Violence(BodyChunk source, Vector2? momentum, BodyChunk hitChunk,
         PhysicalObject.Appendage.Pos appendage, DamageType type, float damage, float stun)
     {
