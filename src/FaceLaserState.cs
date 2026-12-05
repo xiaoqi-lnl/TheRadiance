@@ -8,7 +8,7 @@ internal enum FaceLaserAction { None, Started, Fire }
 // Per-player Laser lifecycle state. SkillInputState owns all physical input arbitration.
 internal sealed class FaceLaserState
 {
-    private double remaining;
+    private double remaining,elapsed;
     private double cooldownRemaining;
     internal FaceLaserPhase Phase { get; private set; }
     internal int DirectionX { get; private set; }
@@ -26,6 +26,7 @@ internal sealed class FaceLaserState
         DirectionX = Math.Sign(x);
         DirectionY = Math.Sign(y);
         Phase = FaceLaserPhase.Telegraph;
+        elapsed = 0;
         remaining = Math.Max(0, telegraph);
         return FaceLaserAction.Started;
     }
@@ -39,10 +40,13 @@ internal sealed class FaceLaserState
         if (!simulationActive) return FaceLaserAction.None;
         if (Phase == FaceLaserPhase.Telegraph)
         {
-            remaining -= Math.Max(0, dt);
+            double step=Math.Max(0,dt);
+            remaining=Math.Max(0,telegraph-elapsed)-step;
+            elapsed+=step;
             if (remaining > 0) return FaceLaserAction.None;
             if (!faith.TrySpend(cost)) { Phase = FaceLaserPhase.Ready; remaining = 0; return FaceLaserAction.None; }
             Phase = FaceLaserPhase.Flash;
+            elapsed=0;
             remaining = Math.Max(0, flash);
             cooldownRemaining = Math.Max(0, cooldown);
             return FaceLaserAction.Fire;
@@ -76,17 +80,18 @@ internal sealed class FaceLaserState
     internal void Cancel()
     {
         Phase = FaceLaserPhase.Ready;
-        remaining = 0;
+        remaining = elapsed = 0;
         DirectionX = DirectionY = 0;
     }
 
     internal void CancelCast()
     {
-        if (Phase == FaceLaserPhase.Telegraph) { Phase = FaceLaserPhase.Ready; remaining = 0; DirectionX = DirectionY = 0; return; }
+        if (Phase == FaceLaserPhase.Telegraph) { Phase = FaceLaserPhase.Ready; remaining = elapsed = 0; DirectionX = DirectionY = 0; return; }
         if (Phase == FaceLaserPhase.Flash)
         {
             Phase = cooldownRemaining > 0 ? FaceLaserPhase.Cooldown : FaceLaserPhase.Ready;
             remaining = Math.Max(0,cooldownRemaining);
+            elapsed=0;
             DirectionX = DirectionY = 0;
         }
     }
