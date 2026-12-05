@@ -8,7 +8,7 @@
 - 工作分支：`codex/combat-feedback-A-20261205`
 - PR：[#5 feat: map darkness effects to current divine tier](https://github.com/xiaoqi-lnl/TheRadiance/pull/5)
 - PR 状态：Open，目标分支 `main`；未合并、未部署。
-- 代码与测试提交链：`9ba077875e854ff44ecf50d98cc18665f87cbe71`、`2fefa8793f935463a121f4a75e1219fd2d698da2`、`8f3630d3b1aa6926d61d2ff84c079c4dc20e3126`、`a21889249d800f19ec8a6a9307e154a0fe05288b`。本报告不写入自身提交号；PR 页面显示包含本报告后的最终 HEAD。
+- 代码与测试提交链：`9ba077875e854ff44ecf50d98cc18665f87cbe71`、`2fefa8793f935463a121f4a75e1219fd2d698da2`、`8f3630d3b1aa6926d61d2ff84c079c4dc20e3126`、`a21889249d800f19ec8a6a9307e154a0fe05288b`、`e54a3ab8d046fc70fd4a3eedd96b2789d8dc2f8f`。本报告不写入自身提交号；PR 页面显示包含本报告更新后的最终 HEAD。
 
 ## 实现内容
 
