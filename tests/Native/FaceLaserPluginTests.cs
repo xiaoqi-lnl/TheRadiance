@@ -61,7 +61,7 @@ internal static class FaceLaserPluginTests
             Near(210,customCalls[0].Position.x);Near(100,customCalls[0].Position.y);
             var cloudType=cloud.GetType();
             var particles=(Array)cloudType.GetField("particles",All).GetValue(cloud);
-            Check(particles.Length==32&&particles.Length<=48,"laser particle count outside budget");
+            Check(particles.Length==64,"laser particle count must be exactly 64");
             float min=float.MaxValue,max=float.MinValue;
             foreach(object particle in particles)
             {
@@ -921,10 +921,14 @@ internal static class FaceLaserPluginTests
             Set(f.PluginInstance, "Logger", new ManualLogSource("MeditationPresentationTests"));
             var data = f.Player.room.game.GetStorySession.saveState.deathPersistentSaveData;
             ((ConfigEntry<double>)Plugin.GetField("meditationRecovery", All).GetValue(f.PluginInstance)).Value = 1d;
-            int requests = 0;
-            Action<Room, Vector2> audio = (room, position) => {
+            int requests = 0, stops = 0;
+            bool playing = false, missing = false;
+            Func<Room, Vector2, Tuple<Func<bool>, Action>> audio = (room, position) => {
                 Check(room == f.Player.room && position == f.Player.mainBodyChunk.pos, "wrong meditation audio origin");
                 requests++;
+                if (missing) return null;
+                playing = true;
+                return Tuple.Create<Func<bool>, Action>(() => playing, () => { playing = false; stops++; });
             };
             Type type = Plugin.Assembly.GetType("TheRadiance.MeditationPresentation", true);
             object presentation = Activator.CreateInstance(type, All, null, new object[] { (Action<string>)(_ => { }), audio }, null);
@@ -952,10 +956,33 @@ internal static class FaceLaserPluginTests
             Check(!f.Meditating && requests == 1, "stop must not request sound");
             held = true;
             f.Update(false, 1);
-            Check(f.Meditating && requests == 2, "new meditation must request once");
-            type.GetMethod("ClearSession", All).Invoke(presentation, new object[] { f.Player.room.game });
+            Check(f.Meditating && requests == 1 && playing, "restart must not interrupt or overlap active audio");
+            playing = false;
             f.Update(false, 1);
-            Check(requests == 3, "new session must not inherit old player edge");
+            Check(requests == 1, "completion during a held meditation must not replay");
+            held = false;
+            f.Update(false, 1);
+            held = true;
+            f.Update(false, 1);
+            Check(f.Meditating && requests == 2, "new edge after actual completion must request once");
+            held = false;
+            data.karma = 8;
+            f.Update(false, 1);
+            data.karma = 9;
+            held = true;
+            f.Update(false, 1);
+            Check(f.Meditating && requests == 2, "drop and regain tier must not clear audio occupancy");
+            type.GetMethod("ClearSession", All).Invoke(presentation, new object[] { f.Player.room.game });
+            Check(stops == 1 && !playing, "session must release its own sound");
+            missing = true;
+            f.Update(false, 1);
+            Check(requests == 3 && !playing, "missing clip must still allow a start attempt");
+            held = false;
+            f.Update(false, 1);
+            held = true;
+            missing = false;
+            f.Update(false, 1);
+            Check(requests == 4 && playing, "missing clip must not leave an occupancy lock");
         }
         finally
         {

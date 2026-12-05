@@ -6,7 +6,7 @@ namespace TheRadiance;
 // All particle seeds are generated in Fire's simulation path; DrawSprites only reads state.
 internal sealed class LaserGoldParticles : CosmeticSprite
 {
-    internal const int ParticleCount = 32;
+    internal const int ParticleCount = 64;
     private const int MaxLife = 22; // 40 simulation ticks/second
     private static readonly Color Gold = new(1f, 211f / 255f, 106f / 255f);
     private static readonly System.Random random = new();

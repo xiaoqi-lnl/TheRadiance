@@ -52,22 +52,53 @@ internal sealed class MeditationViewport
         sameRoom && alive && wanted && x >= 0f && y >= 0f && x <= width && y <= height;
 }
 
+// Audio lifetime is deliberately independent of the meditation edge and camera layers.
+// The key is the abstract player identity, which survives room changes/re-realization.
+internal sealed class MeditationAudioOccupancy
+{
+    private readonly Dictionary<object, Tuple<Func<bool>, Action>> active = new();
+
+    internal bool TryStart(object player, Func<Tuple<Func<bool>, Action>> start)
+    {
+        if (active.TryGetValue(player, out var previous) && previous.Item1()) return false;
+        active.Remove(player);
+        var playback = start();
+        if (playback == null) return false;
+        active[player] = playback;
+        return true;
+    }
+
+    internal void Sweep()
+    {
+        foreach (var pair in active.ToArray())
+            if (!pair.Value.Item1()) active.Remove(pair.Key);
+    }
+
+    internal void Clear()
+    {
+        foreach (var playback in active.Values)
+            playback.Item2();
+        active.Clear();
+    }
+}
+
 internal sealed class MeditationPresentation
 {
     internal const string FeatherPath = "illustrations/radiance-meditation-feather.png";
     private const string FeatherAtlas = "theradiance_meditation_feather_v1";
     private readonly Action<string> warn;
-    private readonly Action<Room, Vector2> playStart;
+    private readonly Func<Room, Vector2, Tuple<Func<bool>, Action>> playStart;
+    private readonly MeditationAudioOccupancy audio = new();
     private readonly Dictionary<Player, MeditationEdge> players = new();
     private readonly Dictionary<RoomCamera, Overlay> cameras = new();
     private RainWorldGame session;
     private FAtlasElement feather;
     private bool attemptedFeather, renderFailed;
 
-    internal MeditationPresentation(Action<string> warn, Action<Room, Vector2> playStart = null)
+    internal MeditationPresentation(Action<string> warn, Func<Room, Vector2, Tuple<Func<bool>, Action>> playStart = null)
     {
         this.warn = warn;
-        this.playStart = playStart ?? ((room, position) => SkillAudio.Play(SkillSoundEvent.MeditationStart, room, position));
+        this.playStart = playStart ?? SkillAudio.StartMeditation;
     }
 
     private void EnsureSession(RainWorldGame game)
@@ -89,13 +120,14 @@ internal sealed class MeditationPresentation
         if (!players.TryGetValue(player, out MeditationEdge edge))
             players.Add(player, edge = new MeditationEdge());
         if (edge.Observe(frozen && !player.dead, realMeditation && !player.dead, tier))
-            playStart(room, player.mainBodyChunk.pos);
+            audio.TryStart((object)player.abstractCreature ?? player, () => playStart(room, player.mainBodyChunk.pos));
     }
 
     internal void Update(RainWorldGame game)
     {
         if (!game.IsStorySession) { ClearSession(game); return; }
         EnsureSession(game);
+        audio.Sweep(); // Native playback completion, not the simulation clock.
         var realized = new HashSet<Player>();
         if (game.Players != null)
             foreach (AbstractCreature abstractPlayer in game.Players)
@@ -221,6 +253,7 @@ internal sealed class MeditationPresentation
     {
         foreach (RoomCamera camera in cameras.Keys.ToArray()) Remove(camera);
         players.Clear();
+        audio.Clear();
         session = null;
         renderFailed = false;
     }
@@ -230,17 +263,17 @@ internal sealed class MeditationPresentation
         private sealed class Feather
         {
             internal FSprite Sprite;
-            internal float X, Y, Speed, Phase, Rotation, Spin;
+            internal MeditationFeatherState Motion;
         }
 
         private readonly FContainer layer = new();
-        private readonly FSprite filter = new("Futile_White") { color = new Color(244f/255f,160f/255f,74f/255f) };
+        private readonly TriangleMesh maskMesh;
         private readonly FAtlasElement art;
         private readonly MeditationViewport fade = new();
         private readonly List<Feather> feathers = new();
         private readonly System.Random random = new();
-        private int spawnTicks;
-        private float previousHeight;
+        private float spawnAccumulator, previousHeight, previousWidth, flowClock;
+        private bool prewarmed;
         internal Room Room { get; }
         internal float Opacity => fade.Alpha;
 
@@ -248,8 +281,8 @@ internal sealed class MeditationPresentation
         {
             Room = room;
             this.art = art;
-            filter.alpha = 0f;
-            layer.AddChild(filter);
+            maskMesh = CreateFilterMesh();
+            layer.AddChild(maskMesh);
         }
 
         internal void Place(FContainer hud)
@@ -274,66 +307,99 @@ internal sealed class MeditationPresentation
         internal void Tick(Vector2 size, bool wanted, bool paused)
         {
             fade.Step(Room, true, wanted, paused);
-            filter.x = size.x * .5f;
-            filter.y = size.y * .5f;
-            filter.width = size.x;
-            filter.height = size.y;
-            filter.alpha = fade.Alpha;
+            if (!paused) flowClock += 1f / 40f;
+            float maskOpacity = fade.Alpha / FuryFlowGeometry.MaxAlpha;
+            FuryFlowGeometry.BuildPaths(size.x, size.y, flowClock,
+                maskMesh.vertices, maskMesh.verticeColors);
+            // TriangleMesh.alpha rewrites every custom vertex alpha; keep the
+            // spatial soft edge by multiplying the freshly generated profile.
+            FuryFlowGeometry.ScaleVertexAlpha(maskMesh.verticeColors, maskOpacity);
+            maskMesh.isVisible = fade.Alpha > 0f;
+            maskMesh.Refresh();
             if (art == null) return;
 
-            if (previousHeight > 0f && previousHeight != size.y)
-                foreach (Feather item in feathers) item.Y *= size.y / previousHeight;
+            if (previousHeight > 0f && (previousHeight != size.y || previousWidth != size.x))
+                foreach (Feather item in feathers)
+                { item.Motion.Y *= size.y / previousHeight; item.Motion.X *= size.x / previousWidth; }
             previousHeight = size.y;
+            previousWidth = size.x;
 
             if (!paused)
             {
-                if (!wanted) spawnTicks = 0;
-                else if (++spawnTicks >= 8)
+                if (wanted)
                 {
-                    spawnTicks = 0;
-                    if (feathers.Count < MeditationViewport.FeatherLimit) Spawn(size.y);
+                    if (!prewarmed)
+                    {
+                        prewarmed = true;
+                        for (int i = 0; i < MeditationFeatherDynamics.PerLayerLimit; i++)
+                        { Spawn(size, false, true); Spawn(size, true, true); }
+                    }
+                    spawnAccumulator += MeditationFeatherDynamics.RatePerLayer * 2f / 40f;
+                    while (spawnAccumulator >= 1f && feathers.Count < MeditationViewport.FeatherLimit)
+                    {
+                        spawnAccumulator -= 1f;
+                        bool background = CountLayer(true) < CountLayer(false);
+                        Spawn(size, background, false);
+                    }
                 }
+                else spawnAccumulator = 0f;
                 for (int i = feathers.Count - 1; i >= 0; i--)
                 {
                     Feather item = feathers[i];
-                    item.Y -= item.Speed / 40f;
-                    item.Phase += 1f / 40f;
-                    item.Rotation += item.Spin / 40f;
-                    if (item.Y < -40f)
+                    const float dt = 1f / 40f;
+                    float ppu = MeditationFeatherDynamics.PixelsPerWorldUnit(size.y);
+                    if (!item.Motion.Step(dt, ppu, size.x))
                     { item.Sprite.RemoveFromContainer(); feathers.RemoveAt(i); }
                 }
             }
             foreach (Feather item in feathers)
             {
-                item.Sprite.x = item.X * size.x + 9f * (float)Math.Sin(item.Phase * 1.3f);
-                item.Sprite.y = item.Y;
-                item.Sprite.rotation = item.Rotation + 8f * (float)Math.Sin(item.Phase);
-                item.Sprite.alpha = .75f * (fade.Alpha / MeditationViewport.MaxAlpha);
+                item.Sprite.x = item.Motion.X;
+                item.Sprite.y = item.Motion.Y;
+                item.Sprite.rotation = item.Motion.Rotation;
+                item.Sprite.alpha = item.Motion.Opacity * (fade.Alpha / MeditationViewport.MaxAlpha);
             }
         }
 
-        private float Random(float min, float max) => min + (max - min) * (float)random.NextDouble();
-
-        private void Spawn(float height)
+        private int CountLayer(bool background)
         {
+            int count = 0;
+            foreach (Feather item in feathers) if (item.Motion.Background == background) count++;
+            return count;
+        }
+
+        private static TriangleMesh CreateFilterMesh()
+        {
+            // Original 21-part Fury placement becomes 63 flowing, forked ribbons.
+            // Per-vertex alpha feathers the cross-section and both ends.
+            TriangleMesh.Triangle[] triangles = FuryFlowGeometry.CreateTriangles();
+            var mesh = new TriangleMesh("Futile_White", triangles, true, false) { isVisible = false };
+            int vertexCount = FuryFlowGeometry.PathCount * FuryFlowGeometry.VerticesPerPath;
+            if (mesh.vertices == null || mesh.vertices.Length != vertexCount ||
+                mesh.verticeColors == null || mesh.verticeColors.Length != vertexCount)
+                throw new InvalidOperationException("TriangleMesh does not expose vertex colors for the Fury flow filter.");
+            return mesh;
+        }
+
+        private void Spawn(Vector2 size, bool background, bool prewarm)
+        {
+            float maxDimension = Math.Max(art.sourceSize.x, art.sourceSize.y);
+            MeditationFeatherState motion = MeditationFeatherDynamics.CreateState(random,
+                size.x, size.y, maxDimension, background, prewarm);
             var sprite = new FSprite(art.name)
             {
-                scale = Random(20f, 38f) / Math.Max(art.sourceSize.x, art.sourceSize.y),
+                scale = motion.Scale,
                 alpha = 0f
             };
             layer.AddChild(sprite);
-            feathers.Add(new Feather {
-                Sprite = sprite, X = Random(0f, 1f), Y = height + 18f,
-                Speed = Random(20f, 45f), Phase = Random(0f, 6.28f),
-                Rotation = Random(-25f, 25f), Spin = Random(-12f, 12f)
-            });
+            feathers.Add(new Feather { Sprite = sprite, Motion = motion });
         }
 
         internal void Dispose()
         {
             foreach (Feather item in feathers) item.Sprite.RemoveFromContainer();
             feathers.Clear();
-            filter.RemoveFromContainer();
+            maskMesh.RemoveFromContainer();
             layer.RemoveFromContainer();
         }
     }
