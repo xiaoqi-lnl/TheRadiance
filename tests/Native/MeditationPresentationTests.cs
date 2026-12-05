@@ -1,5 +1,6 @@
 using System;
 using System.Reflection;
+using UnityEngine;
 
 internal static class MeditationPresentationTests
 {
@@ -100,5 +101,53 @@ internal static class MeditationPresentationTests
         Equal(false, Check(true, true, false, 50f));
         Equal(false, Check(true, true, true, 101f));
         Equal(24, Find("MeditationViewport").GetField("FeatherLimit", All).GetRawConstantValue());
+
+        Type fury = Find("FuryFlowGeometry");
+        Equal(21, fury.GetField("FragmentCount", All).GetRawConstantValue());
+        Equal(63, fury.GetField("PathCount", All).GetRawConstantValue());
+        var triangles = (Array)fury.GetMethod("CreateTriangles", All).Invoke(null, null);
+        Equal(7560, triangles.Length);
+        var covered = fury.GetMethod("IsCovered", All);
+        bool Coverage(float x, float y) => (bool)covered.Invoke(null, new object[] { 1600f, 900f, x, y });
+        Equal(false, Coverage(.5f, .5f)); // Fury leaves a broad transparent center.
+        bool reachesPerimeter = false;
+        for (int i = 0; i <= 20; i++)
+        {
+            float t = i / 20f;
+            reachesPerimeter |= Coverage(0f, t) || Coverage(1f, t) || Coverage(t, 0f) || Coverage(t, 1f);
+        }
+        Equal(true, reachesPerimeter); // Flow bands begin beyond at least one screen edge.
+        int vertexCount = (int)fury.GetField("VerticesPerPath", All).GetRawConstantValue();
+        Array vertices = Array.CreateInstance(typeof(Vector2), vertexCount);
+        Array colors = Array.CreateInstance(typeof(Color), vertexCount);
+        var buildPath = Array.Find(fury.GetMethods(All), method => method.Name == "BuildPath" && method.GetParameters().Length == 6);
+        buildPath.Invoke(null, new object[] { 0, 1600f, 900f, 1f, vertices, colors });
+        float peak = 0f;
+        foreach (Color vertexColor in colors) peak = Math.Max(peak, vertexColor.a);
+        if (peak < .14f || peak > .18f) throw new Exception($"Fury filter alpha outside intended range: {peak}");
+
+        Type plume = Find("MeditationFeatherDynamics");
+        Equal(24, plume.GetField("TotalLimit", All).GetRawConstantValue());
+        Equal(12, plume.GetField("PerLayerLimit", All).GetRawConstantValue());
+        var pixels = plume.GetMethod("PixelsPerWorldUnit", All);
+        Near(900f / 17.4213276f, (float)pixels.Invoke(null, new object[] { 900f }));
+        Near(1600f * 22.054508f / 30.97125f,
+            (float)plume.GetMethod("EmitterWidthPixels", All).Invoke(null, new object[] { 1600f, false }));
+        Near(1600f * 11.99603f / 30.97125f,
+            (float)plume.GetMethod("EmitterWidthPixels", All).Invoke(null, new object[] { 1600f, true }));
+        var opacity = plume.GetMethod("LifeOpacity", All);
+        Near(0f, (float)opacity.Invoke(null, new object[] { 0f, 5f }));
+        Near(1f, (float)opacity.Invoke(null, new object[] { 2.5f, 5f }));
+        Near(0f, (float)opacity.Invoke(null, new object[] { 5f, 5f }));
+        object feather = plume.GetMethod("CreateState", All).Invoke(null,
+            new object[] { new System.Random(7), 1600f, 900f, 81f, false, true });
+        float y = (float)feather.GetType().GetField("Y", All).GetValue(feather);
+        float x = (float)feather.GetType().GetField("X", All).GetValue(feather);
+        Equal(true, x >= 0f && x <= 1600f && y >= 0f && y <= 900f);
+        float scale = (float)feather.GetType().GetField("Scale", All).GetValue(feather);
+        Equal(true, scale * 81f >= .5f * (900f / 17.4213276f) && scale * 81f <= .8f * (900f / 17.4213276f));
+        Equal(true, (float)feather.GetType().GetField("VelocityY", All).GetValue(feather) < 0f); // Rotated original emitter descends.
+        feather.GetType().GetMethod("Step", All).Invoke(feather, new object[] { .1f, 900f / 17.4213276f, 1600f });
+        Equal(true, (float)feather.GetType().GetField("Y", All).GetValue(feather) < y);
     }
 }
