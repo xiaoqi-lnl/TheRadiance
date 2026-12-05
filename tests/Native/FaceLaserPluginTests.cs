@@ -174,7 +174,7 @@ internal static class FaceLaserPluginTests
         Near(3,effective());Near(.65,(double)movement.Invoke(system,new object[]{f.Player}));
         Check(statusText().Contains("DARK 3")&&statusText().Contains("FLIGHT 0.6s"),"7→6 did not restore tier-three profile while preserving spent flight budget");
         cfg.Bind("DarknessWeakness","Tier3InterruptInterval",8d).Value=.5;
-        paidTick(.5);Check((bool)type.GetMethod("ControlsInterrupted",All).Invoke(system,new object[]{f.Player}),"tier three did not enter its control interruption");
+        paidTick(.475);Check((bool)type.GetMethod("ControlsInterrupted",All).Invoke(system,new object[]{f.Player}),"tier three did not enter its control interruption");
 
         var held=new Player.InputPackage();held.jmp=true;held.thrw=true;Set(f.Player,"input",new[]{held,held});
         type.GetMethod("ObserveThrow",All).Invoke(system,new object[]{f.Player,true,false});
