@@ -46,6 +46,7 @@ internal static class DivineProgression
         settledSessions = new ConditionalWeakTable<RainWorldGame, ProgressionSessionGuard>();
         deathContexts = new ConditionalWeakTable<DeathPersistentSaveData, DeathContext>();
         radianceOwned = new ConditionalWeakTable<DeathPersistentSaveData, RadianceOwnership>();
+        FaithCarryover.Reset();
         storyRestoreSave = null;
         storyRestoreKarma = 0;
     }
@@ -108,6 +109,7 @@ internal static class DivineProgression
     {
         orig(self, saveStateNumber, game);
         if (self?.saveState?.deathPersistentSaveData == null || !IsRadianceSave(self.saveState)) return;
+        FaithCarryover.BeginStorySession(game, self.saveState);
         DeathPersistentSaveData data = self.saveState.deathPersistentSaveData;
         radianceOwned.GetValue(data, _ => new RadianceOwnership());
         data.karma = DivineProgressionRules.MigrateKarma(data.karma, data.karmaCap);
@@ -133,6 +135,8 @@ internal static class DivineProgression
 
         bool shelterClosed = pendingHibernation.TryGetValue(self, out _) && !IsSpinningTopEnding(self);
         pendingHibernation.Remove(self);
+        if (survived && shelterClosed && !newMalnourished)
+            FaithCarryover.CommitSuccessfulHibernation(game, self);
         DeathPersistentSaveData data = self.deathPersistentSaveData;
         int current = DivineProgressionRules.MigrateKarma(data.karma, data.karmaCap);
         if (!survived || newMalnourished)

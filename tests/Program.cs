@@ -41,6 +41,34 @@ var cases = new (string, Action)[] {
     ("Food mirrors whole and quarter pips", () => { var s = new FaithState(67.5, 0.2); Equal(6, s.WholeFood); Equal(3, s.QuarterFood); }),
     ("Exactly 60 faith qualifies for sleep", () => True(new FaithState(60, 0.2).CanHibernate)),
     ("Below 60 faith does not qualify for sleep", () => { var s = new FaithState(59.99, 0.2); False(s.CanHibernate); Equal(5, s.WholeFood); Equal(3, s.QuarterFood); }),
+    ("Successful hibernation carryover subtracts sixty with a one-point floor", () => {
+        True(FaithCarryoverRules.TryCalculateNextFaith(60m, out decimal atThreshold)); Near(1, (double)atThreshold);
+        True(FaithCarryoverRules.TryCalculateNextFaith(75.5m, out decimal fractional)); Near(15.5, (double)fractional);
+        True(FaithCarryoverRules.TryCalculateNextFaith(100m, out decimal full)); Near(40, (double)full);
+        False(FaithCarryoverRules.TryCalculateNextFaith(59.99m, out _));
+    }),
+    ("Faith carryover record round-trips decimal precision and slot identity", () => {
+        decimal exact = 15.123456789123456789m;
+        string record = FaithCarryoverRules.FormatEntry(2, exact);
+        True(FaithCarryoverRules.TryParseEntry(record, out int slot, out decimal restored));
+        Equal(2, slot);
+        if (exact != restored) throw new Exception("decimal faith precision changed during save serialization");
+        FaithState state = FaithState.FromExact(restored, 0);
+        if (state.ExactRemaining != exact) throw new Exception("restored FaithState lost decimal precision");
+    }),
+    ("Updating one carryover slot preserves every other player balance", () => {
+        var records = new List<string> { FaithCarryoverRules.FormatEntry(0, 8.5m), FaithCarryoverRules.FormatEntry(1, 22.25m) };
+        FaithCarryoverRules.WriteSlot(records, 0, 40m);
+        True(FaithCarryoverRules.TryReadSlot(records, 0, out decimal first)); Near(40, (double)first);
+        True(FaithCarryoverRules.TryReadSlot(records, 1, out decimal second)); Near(22.25, (double)second);
+        Equal(2, records.Count);
+    }),
+    ("Missing and malformed carryover records default to one", () => {
+        var records = new List<string> { "THERADIANCE_FAITH_CARRYOVER_V1_SLOT_0<dpB>NaN", "THERADIANCE_FAITH_CARRYOVER_V1_SLOT_1<dpB>80" };
+        False(FaithCarryoverRules.TryReadSlot(records, 0, out decimal first)); Near(1, (double)first);
+        False(FaithCarryoverRules.TryReadSlot(records, 1, out decimal second)); Near(1, (double)second);
+        False(FaithCarryoverRules.TryParseEntry("THERADIANCE_FAITH_CARRYOVER_V1_SLOT_-1<dpB>5", out _, out _));
+    }),
     ("Players have separate resource state", () => { var a = new FaithState(100, 0.2); var b = new FaithState(100, 0.2); a.Tick(10, true); Near(98, a.Remaining); Near(100, b.Remaining); }),
     ("Refusing low-faith sleep restores player controls", () => { var s = new FaithState(50, 0.2); int sleep=-24, force=261; float curl=1; True(s.RefuseSleep(ref sleep, ref force, ref curl)); Equal(0, sleep); Equal(0, force); Near(0, curl); }),
     ("Sufficient-faith sleep leaves vanilla state intact", () => { var s = new FaithState(60, 0.2); int sleep=-24, force=261; float curl=1; False(s.RefuseSleep(ref sleep, ref force, ref curl)); Equal(-24, sleep); Equal(261, force); Near(1, curl); }),

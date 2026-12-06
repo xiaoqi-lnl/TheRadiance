@@ -1,12 +1,16 @@
 using System;
 using System.Reflection;
 using System.Collections.Generic;
+using System.Runtime.Serialization;
 using TheRadiance;
 
 internal static class ProgressionBoundaryCases
 {
     private static readonly BindingFlags PrivateStatic = BindingFlags.Static | BindingFlags.NonPublic;
+    private static readonly BindingFlags PrivateInstance = BindingFlags.Instance | BindingFlags.NonPublic;
     private static readonly Type Hooks = typeof(Plugin).Assembly.GetType("TheRadiance.DivineProgression", true);
+    private static readonly Type Carryover = typeof(Plugin).Assembly.GetType("TheRadiance.FaithCarryover", true);
+    private static readonly Type CarryoverRules = typeof(Plugin).Assembly.GetType("TheRadiance.FaithCarryoverRules", true);
 
     internal static readonly (string Name, Action Test)[] Cases = {
         ("Skill learning marker migrates, survives death serialization, and never learns from temporary karma", () => {
@@ -285,7 +289,120 @@ internal static class ProgressionBoundaryCases
             };
             CallHook("ApplyCustomEndGame", orig, f.Save, f.Game, false);
             Equal("karma=4;cap=9", saved); Equal(4, f.Data.karma); Equal(9, f.Data.karmaCap);
-        })
+        }),
+        ("Radiance story faith defaults to one and reuses one live balance per stable player slot", () => {
+            var f = Story(4, false);
+            var session = Program.Bare<StoryGameSession>();
+            On.StoryGameSession.orig_ctor ctor = (self, slugcat, game) => self.saveState = f.Save;
+            CallHook("StorySessionCtor", ctor, session, new SlugcatStats.Name("Radiance", false), f.Game);
+
+            object first = GetFaithState(f.Game, f.Save, 0);
+            Near(1, FaithRemaining(first));
+            RecoverFaith(first, 5);
+            object reRealized = GetFaithState(f.Game, f.Save, 0);
+            if (!ReferenceEquals(first, reRealized)) throw new Exception("same-cycle player slot constructed a fresh faith state");
+            Near(6, FaithRemaining(reRealized));
+
+            object secondSlot = GetFaithState(f.Game, f.Save, 1);
+            Near(1, FaithRemaining(secondSlot));
+            if (ReferenceEquals(first, secondSlot)) throw new Exception("two player slots shared one faith state");
+        }),
+        ("Successful Radiance hibernation commits exact balances per slot once and reloads them", () => {
+            var f = Story(4, false);
+            var session = Program.Bare<StoryGameSession>();
+            On.StoryGameSession.orig_ctor ctor = (self, slugcat, game) => self.saveState = f.Save;
+            CallHook("StorySessionCtor", ctor, session, new SlugcatStats.Name("Radiance", false), f.Game);
+
+            RecoverFaith(GetFaithState(f.Game, f.Save, 0), 74.5); // 75.5 before native settlement.
+            RecoverFaith(GetFaithState(f.Game, f.Save, 1), 99);   // 100 before settlement.
+            SetPlayers(f.Game, new List<AbstractCreature> { RadiancePlayer(0), RadiancePlayer(1) });
+            RecordShelterClose(f.Game);
+
+            On.SaveState.orig_SessionEnded orig = (self, game, survived, malnourished) => { };
+            CallHook("SessionEnded", orig, f.Save, f.Game, true, false);
+            IList<string> entries = NormalSaveEntries(f.Save);
+            Near(15.5, (double)ReadCarryover(entries, 0));
+            Near(40, (double)ReadCarryover(entries, 1));
+
+            // Exercise the game's real MiscWorldSaveData serializer and parser, not a second save format.
+            object misc = GetMember(f.Save, "miscWorldSaveData");
+            string serializedMisc = misc.ToString();
+            Type miscType = misc.GetType();
+            object restoredMisc = Activator.CreateInstance(miscType,
+                BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic, null,
+                new object[] { new SlugcatStats.Name("Radiance", false) }, null);
+            miscType.GetMethod("FromString", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)!
+                .Invoke(restoredMisc, new object[] { serializedMisc });
+            IList<string> restoredEntries = GetMember(restoredMisc, "unrecognizedSaveStrings") as IList<string>
+                ?? throw new Exception("native MiscWorldSaveData parser did not restore its extension list");
+            Near(15.5, (double)ReadCarryover(restoredEntries, 0));
+            Near(40, (double)ReadCarryover(restoredEntries, 1));
+
+            foreach (string marker in f.Data.unrecognizedSaveStrings)
+                if (marker != null && marker.StartsWith("THERADIANCE_FAITH_CARRYOVER_V1_", StringComparison.Ordinal))
+                    throw new Exception("faith carryover was written into permanent DeathPersistentSaveData");
+
+            CallHook("SessionEnded", orig, f.Save, f.Game, true, false); // duplicate callback cannot deduct a second time.
+            Near(15.5, (double)ReadCarryover(entries, 0));
+
+            RainWorldGame nextGame = NewStoryGame(f.Save);
+            var nextSession = Program.Bare<StoryGameSession>();
+            On.StoryGameSession.orig_ctor nextCtor = (self, slugcat, game) => self.saveState = f.Save;
+            CallHook("StorySessionCtor", nextCtor, nextSession, new SlugcatStats.Name("Radiance", false), nextGame);
+            Near(15.5, FaithRemaining(GetFaithState(nextGame, f.Save, 0)));
+            Near(40, FaithRemaining(GetFaithState(nextGame, f.Save, 1)));
+        }),
+        ("Death and failed hibernation do not replace the last successful carryover", () => {
+            var f = Story(4, false);
+            IList<string> entries = NormalSaveEntries(f.Save);
+            WriteCarryover(entries, 0, 12.5m);
+
+            var session = Program.Bare<StoryGameSession>();
+            On.StoryGameSession.orig_ctor ctor = (self, slugcat, game) => self.saveState = f.Save;
+            CallHook("StorySessionCtor", ctor, session, new SlugcatStats.Name("Radiance", false), f.Game);
+            RecoverFaith(GetFaithState(f.Game, f.Save, 0), 50);
+            SetPlayers(f.Game, new List<AbstractCreature> { RadiancePlayer(0) });
+
+            On.SaveState.orig_SessionEnded end = (self, game, survived, malnourished) => { };
+            CallHook("SessionEnded", end, f.Save, f.Game, false, false); // death
+            Near(12.5, (double)ReadCarryover(entries, 0));
+
+            RainWorldGame retryGame = NewStoryGame(f.Save);
+            var retrySession = Program.Bare<StoryGameSession>();
+            CallHook("StorySessionCtor", ctor, retrySession, new SlugcatStats.Name("Radiance", false), retryGame);
+            Near(12.5, FaithRemaining(GetFaithState(retryGame, f.Save, 0)));
+            RecoverFaith(GetFaithState(retryGame, f.Save, 0), 50);
+            SetPlayers(retryGame, new List<AbstractCreature> { RadiancePlayer(0) });
+            CallHook("SessionEnded", end, f.Save, retryGame, true, false); // exit without a marked shelter close.
+            Near(12.5, (double)ReadCarryover(entries, 0));
+
+            RainWorldGame failedGame = NewStoryGame(f.Save);
+            var failedSession = Program.Bare<StoryGameSession>();
+            CallHook("StorySessionCtor", ctor, failedSession, new SlugcatStats.Name("Radiance", false), failedGame);
+            RecoverFaith(GetFaithState(failedGame, f.Save, 0), 50);
+            SetPlayers(failedGame, new List<AbstractCreature> { RadiancePlayer(0) });
+            RecordShelterClose(failedGame);
+            CallHook("SessionEnded", end, f.Save, failedGame, true, true); // failed/malnourished sleep.
+            Near(12.5, (double)ReadCarryover(entries, 0));
+        }),
+        ("Absent co-op slots are not overwritten by another player's successful sleep", () => {
+            var f = Story(4, false);
+            IList<string> entries = NormalSaveEntries(f.Save);
+            WriteCarryover(entries, 0, 10.25m);
+            WriteCarryover(entries, 1, 22.75m);
+
+            var session = Program.Bare<StoryGameSession>();
+            On.StoryGameSession.orig_ctor ctor = (self, slugcat, game) => self.saveState = f.Save;
+            CallHook("StorySessionCtor", ctor, session, new SlugcatStats.Name("Radiance", false), f.Game);
+            RecoverFaith(GetFaithState(f.Game, f.Save, 0), 50); // 60.25, so next balance is floored to 1.
+            SetPlayers(f.Game, new List<AbstractCreature> { RadiancePlayer(0) }); // slot 1 is absent.
+            RecordShelterClose(f.Game);
+
+            On.SaveState.orig_SessionEnded orig = (self, game, survived, malnourished) => { };
+            CallHook("SessionEnded", orig, f.Save, f.Game, true, false);
+            Near(1, (double)ReadCarryover(entries, 0));
+            Near(22.75, (double)ReadCarryover(entries, 1));
+        }),
     };
 
     private static (SaveState Save, RainWorldGame Game, DeathPersistentSaveData Data) Story(int karma, bool reinforced, bool radianceData = false)
@@ -293,6 +410,7 @@ internal static class ProgressionBoundaryCases
         var save = Program.Bare<SaveState>();
         var name = new SlugcatStats.Name("Radiance", false);
         save.saveStateNumber = name;
+        NormalSaveEntries(save);
         var data = new DeathPersistentSaveData(radianceData ? name : SlugcatStats.Name.White) { karma = karma, karmaCap = 4, reinforcedKarma = reinforced };
         save.deathPersistentSaveData = data;
         var session = Program.Bare<StoryGameSession>();
@@ -302,6 +420,127 @@ internal static class ProgressionBoundaryCases
         typeof(RainWorldGame).GetField("session", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)!.SetValue(game, session);
         if (!game.IsStorySession || game.StoryCharacter.value != "Radiance") throw new Exception("story fixture not recognized as Radiance");
         return (save, game, data);
+    }
+
+    private static object GetFaithState(RainWorldGame game, SaveState save, int slot) =>
+        Carryover.GetMethod("GetState", PrivateStatic)!.Invoke(null, new object[] { game, save, slot, 0d });
+
+    private static double FaithRemaining(object state) =>
+        (double)state.GetType().GetProperty("Remaining", PrivateInstance)!.GetValue(state, null);
+
+    private static void RecoverFaith(object state, double amount) =>
+        state.GetType().GetMethod("Recover", PrivateInstance)!.Invoke(state, new object[] { amount });
+
+    private static decimal ReadCarryover(IList<string> entries, int slot)
+    {
+        object[] args = { entries, slot, 1m };
+        bool found = (bool)CarryoverRules.GetMethod("TryReadSlot", PrivateStatic)!.Invoke(null, args);
+        if (!found) throw new Exception("carryover record missing for player slot " + slot);
+        return (decimal)args[2];
+    }
+
+    private static void WriteCarryover(IList<string> entries, int slot, decimal faith) =>
+        CarryoverRules.GetMethod("WriteSlot", PrivateStatic)!.Invoke(null, new object[] { entries, slot, faith });
+
+    private static IList<string> NormalSaveEntries(SaveState save)
+    {
+        const BindingFlags all = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+        object misc = GetMember(save, "miscWorldSaveData");
+        if (misc == null)
+        {
+            FieldInfo field = typeof(SaveState).GetField("miscWorldSaveData", all);
+            PropertyInfo property = typeof(SaveState).GetProperty("miscWorldSaveData", all);
+            Type type = field?.FieldType ?? property?.PropertyType
+                ?? throw new Exception("SaveState normal miscWorldSaveData container was not found");
+            misc = Activator.CreateInstance(type,
+                BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic, null,
+                new object[] { new SlugcatStats.Name("Radiance", false) }, null)
+                ?? throw new Exception("MiscWorldSaveData constructor did not return an instance");
+            SetMember(save, "miscWorldSaveData", misc);
+        }
+
+        object raw = GetMember(misc, "unrecognizedSaveStrings");
+        if (raw == null)
+        {
+            SetMember(misc, "unrecognizedSaveStrings", new List<string>());
+            raw = GetMember(misc, "unrecognizedSaveStrings");
+        }
+        return raw as IList<string>
+            ?? throw new Exception("MiscWorldSaveData.unrecognizedSaveStrings is not an IList<string>");
+    }
+
+    private static void SetPlayers(RainWorldGame game, List<AbstractCreature> players)
+    {
+        object session = GetMember(game, "session");
+        if (session == null) throw new Exception("story game session was not initialized");
+        SetMember(session, "Players", players);
+    }
+
+    private static RainWorldGame NewStoryGame(SaveState save)
+    {
+        var session = Program.Bare<StoryGameSession>();
+        session.saveState = save;
+        session.saveStateNumber = new SlugcatStats.Name("Radiance", false);
+        var game = Program.Bare<RainWorldGame>();
+        SetMember(game, "session", session);
+        return game;
+    }
+
+    private static AbstractCreature RadiancePlayer(int slot)
+    {
+        // Player.playerState is derived from abstractPhysicalObject.state; it is not writable.
+        // Build the same abstract/realized relationship used by the game instead of assigning
+        // the computed Player.playerState property through reflection.
+        var abstractPlayer = Program.Bare<AbstractCreature>();
+        var playerState = Program.Bare<PlayerState>();
+        SetMember(playerState, "playerNumber", slot);
+        SetMember(playerState, "slugcatCharacter", new SlugcatStats.Name("Radiance", false));
+        SetMember(abstractPlayer, "state", playerState);
+
+        var player = Program.Bare<Player>();
+        SetMember(player, "SlugCatClass", new SlugcatStats.Name("Radiance", false));
+        SetMember(player, "abstractPhysicalObject", abstractPlayer);
+        SetMember(abstractPlayer, "realizedCreature", player);
+
+        if (!ReferenceEquals(player.playerState, playerState))
+            throw new Exception("player.playerState did not resolve from AbstractCreature.state");
+        if (player.playerState.playerNumber != slot)
+            throw new Exception("player fixture has the wrong co-op slot");
+        if (player.SlugCatClass == null || player.SlugCatClass.value != "Radiance")
+            throw new Exception("player fixture did not resolve the Radiance character");
+        if (!ReferenceEquals(player.abstractPhysicalObject, abstractPlayer)
+            || !ReferenceEquals(abstractPlayer.realizedCreature, player))
+            throw new Exception("player fixture abstract/realized links are inconsistent");
+
+        return abstractPlayer;
+    }
+
+    private static object GetMember(object instance, string name)
+    {
+        const BindingFlags all = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+        for (Type type = instance?.GetType(); type != null; type = type.BaseType)
+        {
+            FieldInfo field = type.GetField(name, all);
+            if (field != null) return field.GetValue(instance);
+            PropertyInfo property = type.GetProperty(name, all);
+            if (property?.GetGetMethod(true) != null) return property.GetValue(instance, null);
+        }
+        return null;
+    }
+
+    private static void SetMember(object instance, string name, object value)
+    {
+        const BindingFlags all = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+        for (Type type = instance.GetType(); type != null; type = type.BaseType)
+        {
+            PropertyInfo property = type.GetProperty(name, all);
+            if (property?.GetSetMethod(true) != null) { property.SetValue(instance, value, null); return; }
+            FieldInfo field = type.GetField(name, all);
+            if (field != null) { field.SetValue(instance, value); return; }
+            field = type.GetField("<" + name + ">k__BackingField", all);
+            if (field != null) { field.SetValue(instance, value); return; }
+        }
+        throw new Exception("Could not initialize native fixture member " + name);
     }
 
     private static void RecordShelterClose(RainWorldGame game)
@@ -330,4 +569,9 @@ internal static class ProgressionBoundaryCases
     private static void Equal(int expected, int actual) { if (expected != actual) throw new Exception($"expected {expected}, got {actual}"); }
     private static void Equal(bool expected, bool actual) { if (expected != actual) throw new Exception($"expected {expected}, got {actual}"); }
     private static void Equal(string expected, string actual) { if (expected != actual) throw new Exception($"expected {expected}, got {actual}"); }
+    private static void Near(double expected, double actual)
+    {
+        if (double.IsNaN(actual) || double.IsInfinity(actual) || Math.Abs(expected - actual) > 0.00001)
+            throw new Exception($"expected approximately {expected}, got {actual}");
+    }
 }
