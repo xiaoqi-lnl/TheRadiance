@@ -11,7 +11,7 @@
 - A PR #10 合并提交：`c0ecc8371b413535fe577ca0a6e3836ba09e9e3d`
 - 当前 main 中的 A 状态以现存 `A-handoff.md` 为准：除 PR10 原始 1 点版本外，当前代码已包含后续 10 点最低信仰修订；`FaithCarryoverRules.FirstCycleFaith` 与 `MinimumCarryover` 均为 10。B 没有改动这套结转规则。
 - B 首个实现提交：`1766b3385ba8f7e7512699704bc8bcabd25bc806`
-- B 后续修正提交：`a35bc1b3fe1996956a5e8da3361c81c59be057c7`
+- B 后续修正提交：`a35bc1b3fe1996956a5e8da3361c81c59be057c7`、`300eae6b6813844c4099ef9153df1a4fbf38573d`、`0f0150694a3afed8a8a06e51ff7b1ef803adb275`
 - 本报告提交后，最终分支 HEAD 以 PR 页面显示为准。
 - 任务指定 Luna low；网页执行环境不能指定该模型档位，本批未声称使用 Luna low。
 
@@ -23,7 +23,7 @@
 - 已感染目标优先使用 `Host.Owner`，即首次感染时记录的所有者。后续 Radiance 玩家即使成为最终 `killTag`，也不会抢走感染死亡回馈。
 - 未感染目标只使用死亡前捕获的原生 `Creature.killTag`；只有该归属者是 Radiance 才发奖。没有 Radiance killTag 的自然死亡、由其他角色击杀的目标，即使房间内有 Radiance 也不发奖。
 - 未感染直杀与感染死亡最终进入同一 `Death` 队列和 `ProcessDeath`；不会并行执行两套死亡奖励。
-- 去重键为目标的稳定对象身份 `AbstractCreature`，通过会话内 `ConditionalWeakTable<AbstractCreature, object>` 标记；感染宿主另外保留 `PlagueState.TryHandleDeath()` 防重复门。死亡队列按 `RainWorldGame` 归属处理，退出时只清理对应游戏的待处理项。
+- 去重键为目标的稳定对象身份 `AbstractCreature`，通过会话内 `ConditionalWeakTable<AbstractCreature, object>` 标记；感染宿主另外保留 `PlagueState.TryHandleDeath()` 防重复门。包括自然死亡和非 Radiance 击杀在内的每次已确认死亡都会先被标记，即使不发奖，后续重复回调也不能重新分配领取者。死亡队列按 `RainWorldGame` 归属处理，退出时只清理对应游戏的待处理项。
 - 一个目标只有一个领取者：感染目标由首次感染者领取；未感染目标由死亡时唯一的原生 killTag 领取。重复 `Die`、感染死亡扫描、DOT 后续检查不会再次入队。
 - 保留重度感染死亡爆发、传播和宿主模板恢复/清理；重度状态从死亡确认时的快照读取，不在恢复模板后重算。
 - 直杀死亡队列在非剧情模式也会处理；感染宿主的常规更新仍只在剧情模式执行。
