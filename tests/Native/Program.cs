@@ -298,7 +298,7 @@ internal static class Program
             plagueType = typeof(TheRadiance.Plugin).Assembly.GetType("TheRadiance.PlagueSystem", true);
             swordType = typeof(TheRadiance.Plugin).Assembly.GetType("TheRadiance.FlyingSword", true);
             plague = Activator.CreateInstance(plagueType, BindingFlags.Instance | BindingFlags.NonPublic, null,
-                new object[] { new Func<Player, bool>(_ => true), new Func<Player, double, double>((_, amount) => amount), 0.25f, 1d, 5d, 120f, null }, null);
+                new object[] { new Func<Player, bool>(_ => true), new Func<Player, double, double>((_, amount) => amount), 0.25f, 1d, 5d, 30d, 120f, null }, null);
             hosts = (IDictionary)plagueType.GetField("hosts", All).GetValue(plague);
             hostType = plagueType.GetNestedType("Host", BindingFlags.NonPublic);
             host = Activator.CreateInstance(hostType, true);
@@ -389,7 +389,7 @@ internal static class Program
             system = Activator.CreateInstance(SystemType, PrivateInstance, null, new object[] {
                 new Func<Player, bool>(player => ReferenceEquals(player, Owner)),
                 new Func<Player, double, double>((player, amount) => { Recovered += amount; return amount; }),
-                0.25f, 1d, 5d, 120f, null
+                0.25f, 1d, 5d, 30d, 120f, null
             }, null);
             Hosts = (IDictionary)SystemType.GetField("hosts", PrivateInstance).GetValue(system);
             Attacker = Creature(health);

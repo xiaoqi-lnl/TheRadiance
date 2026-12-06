@@ -139,12 +139,15 @@ public sealed class Plugin : BaseUnityPlugin
             new ConfigDescription("Base infection damage each simulated second; native resistances still apply.", new AcceptableValueRange<float>(0, 10)));
         var plagueFaith = Config.Bind("Plague", "FaithPerDamageTick", 1d,
             new ConfigDescription("Faith from a successful infection damage tick.", new AcceptableValueRange<double>(0, 20)));
-        var plagueDeathFaith = Config.Bind("Plague", "FaithOnDeath", 5d,
-            new ConfigDescription("Faith from each infected death, only once.", new AcceptableValueRange<double>(0, 100)));
+        var plagueDeathRewardCoefficient = Config.Bind("Plague", "DeathRewardCoefficient", 5d,
+            new ConfigDescription("Logarithmic death-faith coefficient (default 5); base reward = clamp(roundAway(coefficient * log2(1 + H)), 1, cap).", new AcceptableValueRange<double>(0.1, 20)));
+        var plagueDeathRewardCap = Config.Bind("Plague", "DeathRewardCap", 30,
+            new ConfigDescription("Integer maximum base death reward before the 1.5x Heavy infection multiplier.", new AcceptableValueRange<int>(1, 100)));
         var plagueBurstRadius = Config.Bind("Plague", "BurstRadius", 120f,
             new ConfigDescription("Death-spore infection radius in pixels; infection passes through terrain within the same room and ripple layer.", new AcceptableValueRange<float>(20, 500)));
         plague = new PlagueSystem(IsRadiance, RecoverFaith, plagueDamage.Value, plagueFaith.Value,
-            plagueDeathFaith.Value, plagueBurstRadius.Value, message => Logger.LogInfo(message));
+            plagueDeathRewardCoefficient.Value, plagueDeathRewardCap.Value, plagueBurstRadius.Value,
+            message => Logger.LogInfo(message));
         plague.MeditationRadiusFor = player => DivineProgression.TryGetTier(player, out int tier)
             ? SkillLearningRules.MeditationRadius(tier) : PlagueSystem.MeditationRadius;
         var auraImage = Config.Bind("PlagueVisuals", "AuraImage", PlagueRingArt.DefaultAuraImage,
