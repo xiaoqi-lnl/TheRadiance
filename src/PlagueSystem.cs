@@ -630,7 +630,6 @@ internal sealed class PlagueSystem
             return;
         }
         AbstractCreature owner = creature.killTag;
-        if (!IsRadiance(owner)) return;
         QueueDeath(creature, null, owner,
             PlagueRewardRules.Snapshot(PlagueState.InfectionSeverity.Light),
             PlagueHealthPolicy.CaptureStandardDamageEndurance(creature));
@@ -662,9 +661,15 @@ internal sealed class PlagueSystem
             return;
         }
 
-        // Infected targets keep their first infection owner. Uninfected targets use only
-        // the native killTag captured before Die; nearby Radiance players receive nothing.
-        if (host == null && !IsRadiance(owner)) return;
+        // Every confirmed death is marked, including natural/non-Radiance deaths, so a later
+        // duplicate Die callback cannot turn a non-rewarding death into a reward.
+        // Infected targets keep their first infection owner; uninfected targets use only
+        // the native killTag captured before Die. Nearby Radiance players receive nothing.
+        if (host == null && !IsRadiance(owner))
+        {
+            TryMarkDeath(target);
+            return;
+        }
         if (!TryMarkDeath(target)) return;
 
         double reward = IsRadiance(owner)

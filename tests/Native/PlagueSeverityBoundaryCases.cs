@@ -259,6 +259,7 @@ internal static class PlagueSeverityBoundaryCases
             var natural = new Fixture();
             ProbeCreature first = natural.Creature();
             natural.Kill(first, null);
+            natural.Kill(first, natural.Owner.abstractCreature); // a later duplicate callback cannot reassign the death
             natural.FlushDeaths();
             Near(0, natural.Recovered);
 
@@ -266,6 +267,7 @@ internal static class PlagueSeverityBoundaryCases
             ProbeCreature second = other.Creature();
             Player white = other.AddPlayer("White");
             other.Kill(second, white.abstractCreature);
+            other.Kill(second, other.Owner.abstractCreature); // non-Radiance death remains settled
             other.FlushDeaths();
             Near(0, other.Recovered);
         }),
