@@ -499,7 +499,7 @@ internal static class PlagueSeverityBoundaryCases
             creature.room = Room;
             typeof(Creature).GetProperty("dead").GetSetMethod(true).Invoke(creature, new object[] { false });
             typeof(Creature).GetProperty("grasps").GetSetMethod(true).Invoke(creature, new object[] { null });
-            typeof(PhysicalObject).GetProperty("canBeHitByWeapons").GetSetMethod(true).Invoke(creature, new object[] { true });
+            creature.GetType().GetProperty("canBeHitByWeapons", All).GetSetMethod(true).Invoke(creature, new object[] { true });
             SetChunks(creature);
             AbstractRoom.creatures.Add(abs);
             return creature;
