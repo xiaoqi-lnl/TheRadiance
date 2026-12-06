@@ -22,7 +22,7 @@
 新增 `src/FaithCarryoverRules.cs`：
 
 - 正常休眠扣除量固定为 60。
-- `nextFaith = max(1, F - 60)`。
+- `nextFaith = max(10, F - 60)`。
 - `60/65/70 → 10`、`75.5 → 15.5`、`100 → 40`。
 - 仅接受成功结算前的 F 在 60～100 范围内；不合规值不写入。
 - 使用 `decimal` 和 `InvariantCulture` 序列化，不从食物槽/HUD 的整数镜像反推。
