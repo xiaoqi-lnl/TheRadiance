@@ -309,12 +309,12 @@ internal static class PlagueSeverityBoundaryCases
             f.Call("Infect", target, f.Owner.abstractCreature);
             MethodInfo method = SystemType.GetMethod("TryGetInfectionRewardSnapshot", Private);
             object[] args = { target.abstractCreature, null };
-            Equal(true, (bool)method.Invoke(f.System, args));
+            Equal(true, (bool)method.Invoke(f.SystemInstance, args));
             object light = args[1];
             Near(1, (double)light.GetType().GetField("Multiplier", All).GetValue(light));
             f.Call("SkillHit", target, f.Owner);
             args = new object[] { target.abstractCreature, null };
-            Equal(true, (bool)method.Invoke(f.System, args));
+            Equal(true, (bool)method.Invoke(f.SystemInstance, args));
             object heavy = args[1];
             Near(1.5, (double)heavy.GetType().GetField("Multiplier", All).GetValue(heavy));
             Near(1, (double)light.GetType().GetField("Multiplier", All).GetValue(light)); // old snapshot does not mutate
@@ -357,7 +357,7 @@ internal static class PlagueSeverityBoundaryCases
         internal readonly AbstractRoom AbstractRoom;
         internal double Recovered;
         internal readonly Dictionary<Player, double> RecoveredBy = new();
-        internal object System => system;
+        internal object SystemInstance => system;
 
         internal Fixture()
         {
@@ -574,7 +574,7 @@ internal static class PlagueSeverityBoundaryCases
             MethodInfo hit = type.GetMethod("Hit", BindingFlags.Static | BindingFlags.NonPublic);
             return (bool)hit.Invoke(null, new object[] {
                 target, target.mainBodyChunk, Owner, Vector2.up, damage,
-                Creature.DamageType.Stab, system, null
+                global::Creature.DamageType.Stab, system, null
             });
         }
 
