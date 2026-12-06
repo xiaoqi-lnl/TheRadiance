@@ -260,7 +260,8 @@ var cases = new (string, Action)[] {
  .Concat(ProgressionCases.Cases)
  .Concat(SwordGrowthCases.Cases)
  .Concat(PlagueSeverityCases.Cases)
- .Concat(TeleportStateCases.Cases).ToArray();
+ .Concat(TeleportStateCases.Cases)
+ .Concat(MeditationTeleportGestureCases.Cases).ToArray();
 if (args.Length > 0)
 {
     cases = cases.Where(test => test.Item1.IndexOf(args[0], StringComparison.OrdinalIgnoreCase) >= 0).ToArray();

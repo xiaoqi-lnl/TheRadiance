@@ -45,6 +45,7 @@ public sealed class Plugin : BaseUnityPlugin
     private readonly ConditionalWeakTable<AbstractCreature, SwordAttackState> swordStates = new();
     private readonly ConditionalWeakTable<AbstractCreature, FlightState> flightStates = new();
     private readonly ConditionalWeakTable<Player, LightSource> meditationLights = new();
+    private readonly ConditionalWeakTable<Player, MeditationTeleportGesture> meditationTeleportGestures = new();
     private ConfigEntry<KeyCode> faceLaserKey;
     private ConfigEntry<double> faceLaserCost, faceLaserTelegraph, faceLaserCooldown, faceLaserFlash;
     private ConfigEntry<float> faceLaserDamage, faceLaserWidth;
@@ -388,7 +389,19 @@ public sealed class Plugin : BaseUnityPlugin
             && (room.shelterDoor == null || (!room.shelterDoor.IsOpening && !room.shelterDoor.IsClosing));
         darkness?.TickPaid(self, SimulationStep, active, supportedAfterNative, flight, faith);
         bool interrupted=darkness?.ControlsInterrupted(self)==true;
-        UpdateTeleport(self, faith, active);
+        Options.ControlSetup gestureControls = FaceLaserInput.ControlsFor(self);
+        bool meditationDown = FaceLaserInput.IsDown(meditationKey.Value);
+        bool sharedMeditationGrab = gestureControls != null && gestureControls.GetActive()
+            && gestureControls.KeyboardPickUp == meditationKey.Value;
+        bool gestureCanRun = active && !simulationFrozen && !interrupted && self.Consious && !self.dead
+            && !self.inShortcut && !self.enteringShortCut.HasValue && self.grabbedBy.Count == 0
+            && (gestureControls == null || gestureControls.GetActive());
+        bool gestureDirection = self.input[0].x != 0 || self.input[0].y != 0 || self.input[0].analogueDir.sqrMagnitude >= .01f;
+        MeditationTeleportGesture gesture = meditationTeleportGestures.GetValue(self, _ => new MeditationTeleportGesture());
+        SharedGestureResult sharedGesture;
+        if (simulationFrozen) { gesture.ObserveFrozen(meditationDown); sharedGesture = gesture.FrozenResult; }
+        else sharedGesture = gesture.Step(meditationDown, sharedMeditationGrab, gestureDirection, gestureCanRun, room);
+        UpdateTeleport(self, faith, active, sharedMeditationGrab ? sharedGesture.TeleportDown : (bool?)null);
         SwordAttackState attack = swordStates.GetValue(self.abstractCreature, _ => new SwordAttackState());
         bool attackActive = active && !SwordMath.IsSimulationPaused(room.game.pauseMenu != null, room.game.pauseUpdate, room.game.GamePaused);
         attack.Advance(SimulationStep, attackActive);
@@ -535,7 +548,7 @@ public sealed class Plugin : BaseUnityPlugin
         bool hasTier = DivineProgression.TryGetTier(self, out int currentTier);
         bool airborneMeditation = hasTier && SkillLearningRules.AllowsAirborneMeditation(currentTier) && !IsGrounded(self);
         bool meditate=active && !interrupted && (!flight.IsFlying || airborneMeditation) && !attacking && !input.BlockMeditation && !laserState.IsActive
-            && input.Intent!=SkillIntent.FaceLaser && FaceLaserInput.IsDown(meditationKey.Value) && self.Consious && (!moving || airborneMeditation)
+            && input.Intent!=SkillIntent.FaceLaser && MeditationGestureAllows(sharedGesture) && self.Consious && (!moving || airborneMeditation)
             && !self.inShortcut && !self.enteringShortCut.HasValue && self.grabbedBy.Count==0;
         bool depleted=faith.Tick(SimulationStep,active,meditate,meditationRecovery.Value);
         meditationPresentation?.Observe(self, room, room != null && simulationFrozen,
@@ -566,7 +579,7 @@ public sealed class Plugin : BaseUnityPlugin
         return fired;
     }
 
-    private void UpdateTeleport(Player player, FaithState faith, bool active)
+    private void UpdateTeleport(Player player, FaithState faith, bool active, bool? sharedGrabDown = null)
     {
         if (teleport == null) return;
         Room room = player.room;
@@ -580,12 +593,14 @@ public sealed class Plugin : BaseUnityPlugin
         {
             Options.ControlSetup controls = room.game.rainWorld.options.controls[player.playerState.playerNumber];
             controlsActive = controls.GetActive();
-            if (controlsActive) grabDown = controls.GetButton(3);
+            if (controlsActive) grabDown = sharedGrabDown ?? controls.GetButton(3);
         }
         Vector2 direction = player.input[0].analogueDir;
         if (direction.sqrMagnitude < 0.01f) direction = new Vector2(player.input[0].x, player.input[0].y);
         teleport.Tick(player, faith, simulation, eligible, controlsActive, grabDown, direction);
     }
+
+    internal static bool MeditationGestureAllows(SharedGestureResult gesture) => gesture.BeginMeditation;
 
     private void TeleportGameUpdate(On.RainWorldGame.orig_Update orig, RainWorldGame self)
     {
