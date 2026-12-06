@@ -498,6 +498,7 @@ internal static class ProgressionBoundaryCases
         SetMember(abstractPlayer, "state", playerState);
 
         var player = Program.Bare<Player>();
+        SetMember(player, "SlugCatClass", new SlugcatStats.Name("Radiance", false));
         SetMember(player, "abstractPhysicalObject", abstractPlayer);
         SetMember(abstractPlayer, "realizedCreature", player);
 
