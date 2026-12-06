@@ -6,10 +6,11 @@ namespace TheRadiance;
 
 internal static class FaithCarryoverRules
 {
-    internal const decimal FirstCycleFaith = 1m;
-    internal const decimal MinimumCarryover = 1m;
+    internal const decimal FirstCycleFaith = 10m;
+    internal const decimal MinimumCarryover = 10m;
     internal const decimal MaximumCarryover = 40m;
     internal const decimal HibernationCost = 60m;
+    private const decimal LegacyMinimumCarryover = 1m;
 
     private const string EntryPrefix = "THERADIANCE_FAITH_CARRYOVER_V1_SLOT_";
     private const string ValueSeparator = "<dpB>";
@@ -47,7 +48,7 @@ internal static class FaithCarryoverRules
         if (!int.TryParse(slotText, NumberStyles.None, CultureInfo.InvariantCulture, out int parsedSlot)
             || parsedSlot < 0
             || !decimal.TryParse(faithText, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out decimal parsedFaith)
-            || parsedFaith < MinimumCarryover
+            || parsedFaith < LegacyMinimumCarryover
             || parsedFaith > MaximumCarryover)
             return false;
 
@@ -66,7 +67,7 @@ internal static class FaithCarryoverRules
         {
             if (!TryParseEntry(entry, out int slot, out decimal parsedFaith) || slot != requestedSlot)
                 continue;
-            faith = parsedFaith;
+            faith = Math.Max(MinimumCarryover, parsedFaith);
             found = true;
         }
         return found;

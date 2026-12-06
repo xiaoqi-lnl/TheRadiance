@@ -141,7 +141,7 @@ internal static class FaithCarryover
     {
         storageWarnings.GetValue(save, _ =>
         {
-            UnityEngine.Debug.LogError("[TheRadiance] Faith carryover could not access SaveState.miscWorldSaveData.unrecognizedSaveStrings; story faith will start at 1 and hibernation carryover will not be committed.");
+            UnityEngine.Debug.LogError("[TheRadiance] Faith carryover could not access SaveState.miscWorldSaveData.unrecognizedSaveStrings; story faith will start at 10 and hibernation carryover will not be committed.");
             return new object();
         });
     }

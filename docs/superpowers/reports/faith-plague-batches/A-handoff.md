@@ -8,8 +8,12 @@
 - 开发期间默认分支前进至：`7a52ec786c06c44bd314974fb14e3f17b6934e50`（相对初始 base 前进 17 个提交）
 - 已核对这 17 个提交的文件变更与 A 批文件无重叠；开发分支已基于最新默认分支重新落树，当前不落后于 main。
 - 代码提交 SHA：`51145ff217e1d660c384eb04edd1c665ea649f2f`
-- 本报告不记录自身提交 SHA；最终分支 HEAD 以网页交付为准。
+- 本报告不记录自身提交 SHA；最终分支 HEAD 以网页交付为准。`PR10 f799d03e` 及其旧审查对应的是 1 点基线；本地 10 点修订是后续独立变更，不代表原提交已包含该规则。
 - 模型偏好：任务书指定 Luna low；当前网页执行环境不能指定模型档位，因此本批无法设置 Luna low，未声称使用该档位。
+
+## 2026-12-06 本地10点修订
+
+本节是固定现装基线 `b6ca7faa95873898927bf7acfd9b903ac1a84e45` 上的独立本地修订；PR10 `f799d03e` 和旧审查仍对应原1点规则，不能视为已经包含本修订。代码与规则见本节更新内容。定向纯逻辑 carryover 组 5/5、Native Release 构建（含产品 API 编译）0警告/0错误、四个 carryover Native 边界案例 4/4 通过。完整逐条日志：`D:\SteamLibrary\steamapps\common\Rain World\RainWorld_Data\StreamingAssets\mods\the-radiance\gpt\faith-floor-ten-20261206\faith-floor-ten-checks.log`。
 
 ## 实现内容
 
@@ -19,11 +23,11 @@
 
 - 正常休眠扣除量固定为 60。
 - `nextFaith = max(1, F - 60)`。
-- `60 → 1`、`75.5 → 15.5`、`100 → 40`。
+- `60/65/70 → 10`、`75.5 → 15.5`、`100 → 40`。
 - 仅接受成功结算前的 F 在 60～100 范围内；不合规值不写入。
 - 使用 `decimal` 和 `InvariantCulture` 序列化，不从食物槽/HUD 的整数镜像反推。
 - 记录版本和键名为 `THERADIANCE_FAITH_CARRYOVER_V1_SLOT_<playerNumber>`；值分隔符沿用原生扩展字符串格式 `<dpB>`。
-- 合法结余范围为 1～40。缺失、版本不匹配或格式/数值异常的记录不被采信，读取默认值为 1。
+- 新写入合法结余范围为 10～40。读取仍按 V1 旧下界 1 解析；既有 1～不足 10 的合法余额在活动状态读取时提升为 10，>=10 的小数精确保留。缺失、版本不匹配或格式/数值异常的记录不被采信，读取默认值为 10。
 
 ### 2. 正常剧情存档
 
@@ -39,7 +43,7 @@
 ### 3. 精确快照与提交时序
 
 - `src/FaithState.cs` 新增 `ExactRemaining` 和 `FromExact(decimal, ...)`，直接读取/恢复内部 decimal 余额。
-- `src/Plugin.cs` 的 `StateFor`：辐光剧情优先读取槽位结余；无记录旧档和新档从 1 开始。辐光竞技场、其他角色仍走原来的 `InitialFaith` 配置初始化分支。原生食物 HUD 仍只是镜像，没有增加 `AddFood` 或二次扣粮。
+- `src/Plugin.cs` 的 `StateFor`：辐光剧情优先读取槽位结余；无记录旧档和新档从 10 开始。辐光竞技场、其他角色仍走原来的 `InitialFaith` 配置初始化分支。原生食物 HUD 仍只是镜像，没有增加 `AddFood` 或二次扣粮。
 - `src/DivineProgression.cs` 的真实提交入口是 `SessionEnded`：
   1. 先经过原有 `ProgressionSessionGuard` 防重复入口。
   2. 根据既有 `pendingHibernation` 标记确认避难所门确实完成关闭，并排除 spinning-top 结局。
@@ -55,16 +59,16 @@
 
 `tests/Program.cs` / `tests/FaithTests.csproj`：
 
-- 60、75.5、100 三个结算值。
+- 60、65、70、75.5、100 五个结算值。
 - decimal 记录序列化/解析及恢复到 `FaithState` 后的精度。
 - 更新一个玩家槽时保留其他槽。
-- 缺失、非法数值、非法槽记录默认 1。
+- V1 的 1、7.5、9.9 余额读取提升至 10；>=10 小数及 40 精确保留；写低于 10 拒绝。缺失、非法数值、非法槽记录默认 10。
 
 ### 已加入的原生边界案例
 
 `tests/Native/ProgressionBoundaryCases.cs`：
 
-- 辐光剧情无记录时从 1 开始；同一会话同一槽复用同一个活动状态；不同槽状态隔离。
+- 辐光剧情无记录时从 10 开始；同一会话同一槽复用同一个活动状态；不同槽状态隔离。
 - 成功休眠时两个玩家槽分别结转 75.5→15.5、100→40。
 - 使用原生 `MiscWorldSaveData.ToString()/FromString()` 做扩展字符串往返检查。
 - 确认结余标记不进入永久 `DeathPersistentSaveData` 字段。

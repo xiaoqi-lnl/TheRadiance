@@ -1,4 +1,5 @@
 using TheRadiance;
+using System.Globalization;
 
 var cases = new (string, Action)[] {
     ("Orb art fits arbitrary aspect ratios and rotates on active simulation time", OrbArtworkPresentationCases.RunAll),
@@ -41,8 +42,11 @@ var cases = new (string, Action)[] {
     ("Food mirrors whole and quarter pips", () => { var s = new FaithState(67.5, 0.2); Equal(6, s.WholeFood); Equal(3, s.QuarterFood); }),
     ("Exactly 60 faith qualifies for sleep", () => True(new FaithState(60, 0.2).CanHibernate)),
     ("Below 60 faith does not qualify for sleep", () => { var s = new FaithState(59.99, 0.2); False(s.CanHibernate); Equal(5, s.WholeFood); Equal(3, s.QuarterFood); }),
-    ("Successful hibernation carryover subtracts sixty with a one-point floor", () => {
-        True(FaithCarryoverRules.TryCalculateNextFaith(60m, out decimal atThreshold)); Near(1, (double)atThreshold);
+    ("New story carryover default is ten", () => DecimalEqual(10m, FaithCarryoverRules.FirstCycleFaith)),
+    ("Successful hibernation carryover subtracts sixty with a ten-point floor", () => {
+        True(FaithCarryoverRules.TryCalculateNextFaith(60m, out decimal atThreshold)); Near(10, (double)atThreshold);
+        True(FaithCarryoverRules.TryCalculateNextFaith(65m, out decimal sixtyFive)); Near(10, (double)sixtyFive);
+        True(FaithCarryoverRules.TryCalculateNextFaith(70m, out decimal seventy)); Near(10, (double)seventy);
         True(FaithCarryoverRules.TryCalculateNextFaith(75.5m, out decimal fractional)); Near(15.5, (double)fractional);
         True(FaithCarryoverRules.TryCalculateNextFaith(100m, out decimal full)); Near(40, (double)full);
         False(FaithCarryoverRules.TryCalculateNextFaith(59.99m, out _));
@@ -57,17 +61,29 @@ var cases = new (string, Action)[] {
         if (state.ExactRemaining != exact) throw new Exception("restored FaithState lost decimal precision");
     }),
     ("Updating one carryover slot preserves every other player balance", () => {
-        var records = new List<string> { FaithCarryoverRules.FormatEntry(0, 8.5m), FaithCarryoverRules.FormatEntry(1, 22.25m) };
+        var records = new List<string> { "THERADIANCE_FAITH_CARRYOVER_V1_SLOT_0<dpB>8.5", FaithCarryoverRules.FormatEntry(1, 22.25m), "unrelated-entry" };
         FaithCarryoverRules.WriteSlot(records, 0, 40m);
         True(FaithCarryoverRules.TryReadSlot(records, 0, out decimal first)); Near(40, (double)first);
         True(FaithCarryoverRules.TryReadSlot(records, 1, out decimal second)); Near(22.25, (double)second);
-        Equal(2, records.Count);
+        Equal(3, records.Count);
+        if(records[1] != "unrelated-entry") throw new Exception("unrelated save entry changed");
     }),
-    ("Missing and malformed carryover records default to one", () => {
+    ("Missing and malformed carryover records default to ten", () => {
         var records = new List<string> { "THERADIANCE_FAITH_CARRYOVER_V1_SLOT_0<dpB>NaN", "THERADIANCE_FAITH_CARRYOVER_V1_SLOT_1<dpB>80" };
-        False(FaithCarryoverRules.TryReadSlot(records, 0, out decimal first)); Near(1, (double)first);
-        False(FaithCarryoverRules.TryReadSlot(records, 1, out decimal second)); Near(1, (double)second);
+        False(FaithCarryoverRules.TryReadSlot(records, 0, out decimal first)); Near(10, (double)first);
+        False(FaithCarryoverRules.TryReadSlot(records, 1, out decimal second)); Near(10, (double)second);
         False(FaithCarryoverRules.TryParseEntry("THERADIANCE_FAITH_CARRYOVER_V1_SLOT_-1<dpB>5", out _, out _));
+        foreach (decimal legacy in new[] { 1m, 7.5m, 9.9m }) {
+            var old = new[] { "THERADIANCE_FAITH_CARRYOVER_V1_SLOT_3<dpB>" + legacy.ToString(CultureInfo.InvariantCulture) };
+            True(FaithCarryoverRules.TryParseEntry(old[0], out int oldSlot, out decimal oldValue)); Equal(3, oldSlot); DecimalEqual(legacy, oldValue);
+            True(FaithCarryoverRules.TryReadSlot(old, 3, out decimal upgraded)); DecimalEqual(10m, upgraded);
+        }
+        foreach(decimal writeValue in new[] { 1m, 9.99m }) {
+            bool rejected=false; try { FaithCarryoverRules.FormatEntry(0,writeValue); } catch(ArgumentOutOfRangeException) { rejected=true; }
+            True(rejected);
+        }
+        var preserved = new[] { FaithCarryoverRules.FormatEntry(0,10m), FaithCarryoverRules.FormatEntry(1,15.123456789123456789m), FaithCarryoverRules.FormatEntry(2,40m) };
+        for(int i=0;i<preserved.Length;i++){ True(FaithCarryoverRules.TryReadSlot(preserved,i,out decimal v)); DecimalEqual(new[]{10m,15.123456789123456789m,40m}[i],v); }
     }),
     ("Players have separate resource state", () => { var a = new FaithState(100, 0.2); var b = new FaithState(100, 0.2); a.Tick(10, true); Near(98, a.Remaining); Near(100, b.Remaining); }),
     ("Refusing low-faith sleep restores player controls", () => { var s = new FaithState(50, 0.2); int sleep=-24, force=261; float curl=1; True(s.RefuseSleep(ref sleep, ref force, ref curl)); Equal(0, sleep); Equal(0, force); Near(0, curl); }),
@@ -255,6 +271,7 @@ foreach (var (name, test) in cases) { try { test(); Console.WriteLine("PASS " + 
 Console.WriteLine($"{cases.Length-failed}/{cases.Length} passed");
 return failed == 0 ? 0 : 1;
 static void Near(double expected, double actual) { if (Math.Abs(expected-actual)>1e-8) throw new Exception($"expected {expected}, got {actual}"); }
+static void DecimalEqual(decimal expected, decimal actual) { if (expected!=actual) throw new Exception($"expected {expected}, got {actual}"); }
 static void Equal(int expected, int actual) { if (expected!=actual) throw new Exception($"expected {expected}, got {actual}"); }
 static void True(bool value) { if (!value) throw new Exception("expected true"); }
 static void False(bool value) { if (value) throw new Exception("expected false"); }

@@ -290,21 +290,21 @@ internal static class ProgressionBoundaryCases
             CallHook("ApplyCustomEndGame", orig, f.Save, f.Game, false);
             Equal("karma=4;cap=9", saved); Equal(4, f.Data.karma); Equal(9, f.Data.karmaCap);
         }),
-        ("Radiance story faith defaults to one and reuses one live balance per stable player slot", () => {
+        ("Radiance story faith defaults to ten and reuses one live balance per stable player slot", () => {
             var f = Story(4, false);
             var session = Program.Bare<StoryGameSession>();
             On.StoryGameSession.orig_ctor ctor = (self, slugcat, game) => self.saveState = f.Save;
             CallHook("StorySessionCtor", ctor, session, new SlugcatStats.Name("Radiance", false), f.Game);
 
             object first = GetFaithState(f.Game, f.Save, 0);
-            Near(1, FaithRemaining(first));
+            Near(10, FaithRemaining(first));
             RecoverFaith(first, 5);
             object reRealized = GetFaithState(f.Game, f.Save, 0);
             if (!ReferenceEquals(first, reRealized)) throw new Exception("same-cycle player slot constructed a fresh faith state");
-            Near(6, FaithRemaining(reRealized));
+            Near(15, FaithRemaining(reRealized));
 
             object secondSlot = GetFaithState(f.Game, f.Save, 1);
-            Near(1, FaithRemaining(secondSlot));
+            Near(10, FaithRemaining(secondSlot));
             if (ReferenceEquals(first, secondSlot)) throw new Exception("two player slots shared one faith state");
         }),
         ("Successful Radiance hibernation commits exact balances per slot once and reloads them", () => {
@@ -313,8 +313,8 @@ internal static class ProgressionBoundaryCases
             On.StoryGameSession.orig_ctor ctor = (self, slugcat, game) => self.saveState = f.Save;
             CallHook("StorySessionCtor", ctor, session, new SlugcatStats.Name("Radiance", false), f.Game);
 
-            RecoverFaith(GetFaithState(f.Game, f.Save, 0), 74.5); // 75.5 before native settlement.
-            RecoverFaith(GetFaithState(f.Game, f.Save, 1), 99);   // 100 before settlement.
+            RecoverFaith(GetFaithState(f.Game, f.Save, 0), 65.5); // 75.5 before native settlement.
+            RecoverFaith(GetFaithState(f.Game, f.Save, 1), 90);   // 100 before settlement.
             SetPlayers(f.Game, new List<AbstractCreature> { RadiancePlayer(0), RadiancePlayer(1) });
             RecordShelterClose(f.Game);
 
@@ -394,13 +394,13 @@ internal static class ProgressionBoundaryCases
             var session = Program.Bare<StoryGameSession>();
             On.StoryGameSession.orig_ctor ctor = (self, slugcat, game) => self.saveState = f.Save;
             CallHook("StorySessionCtor", ctor, session, new SlugcatStats.Name("Radiance", false), f.Game);
-            RecoverFaith(GetFaithState(f.Game, f.Save, 0), 50); // 60.25, so next balance is floored to 1.
+            RecoverFaith(GetFaithState(f.Game, f.Save, 0), 50); // 60.25, so next balance is floored to 10.
             SetPlayers(f.Game, new List<AbstractCreature> { RadiancePlayer(0) }); // slot 1 is absent.
             RecordShelterClose(f.Game);
 
             On.SaveState.orig_SessionEnded orig = (self, game, survived, malnourished) => { };
             CallHook("SessionEnded", orig, f.Save, f.Game, true, false);
-            Near(1, (double)ReadCarryover(entries, 0));
+            Near(10, (double)ReadCarryover(entries, 0));
             Near(22.75, (double)ReadCarryover(entries, 1));
         }),
     };
