@@ -559,8 +559,12 @@ internal static class PlagueSeverityBoundaryCases
         internal void SetDead(Creature creature, bool dead) =>
             typeof(Creature).GetProperty("dead").GetSetMethod(true).Invoke(creature, new object[] { dead });
 
-        internal void SetArenaSession() =>
-            typeof(RainWorldGame).GetField("session", All).SetValue(Room.game, Program.Bare<ArenaGameSession>());
+        internal void SetArenaSession()
+        {
+            Type arenaType = typeof(RainWorldGame).Assembly.GetType("ArenaGameSession", true);
+            object arena = FormatterServices.GetUninitializedObject(arenaType);
+            typeof(RainWorldGame).GetField("session", All).SetValue(Room.game, arena);
+        }
 
         internal bool SkillDamage(ProbeCreature target, float damage)
         {

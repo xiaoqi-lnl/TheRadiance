@@ -16,7 +16,7 @@ internal static class PlagueHealthPolicy
         if (creature?.abstractCreature?.state is not HealthState) return DefaultEndurance;
 
         CreatureTemplate template = creature.Template;
-        double resistance = template?.baseDamageResistance ?? 0d;
+        double resistance = template == null ? 0d : template.baseDamageResistance;
         if (double.IsNaN(resistance) || double.IsInfinity(resistance) || resistance <= 0d)
             return DefaultEndurance;
 
