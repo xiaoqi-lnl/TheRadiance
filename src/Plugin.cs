@@ -136,15 +136,18 @@ public sealed class Plugin : BaseUnityPlugin
         rainSwordRotate180=Config.Bind("SkillArtwork","RainSwordRotate180",false,"Rotate custom rain sword art 180 degrees; useful when source art points up.");
         skillArtwork=new SkillArtwork(orbImagePath.Value,spikeImagePath.Value,rainImagePath.Value,message=>Logger.LogWarning(message));
         var plagueDamage = Config.Bind("Plague", "DamagePerSecond", 0.25f,
-            new ConfigDescription("Base infection damage each simulated second; native resistances still apply.", new AcceptableValueRange<float>(0, 10)));
+            new ConfigDescription("Base Light infection damage each simulated second; Heavy damage remains 2x. Native resistances still apply.", new AcceptableValueRange<float>(0, 10)));
         var plagueFaith = Config.Bind("Plague", "FaithPerDamageTick", 1d,
-            new ConfigDescription("Faith from a successful infection damage tick.", new AcceptableValueRange<double>(0, 20)));
-        var plagueDeathFaith = Config.Bind("Plague", "FaithOnDeath", 5d,
-            new ConfigDescription("Faith from each infected death, only once.", new AcceptableValueRange<double>(0, 100)));
+            new ConfigDescription("Faith from a successful Light infection damage tick; Heavy uses 1.5x from the pre-hit severity snapshot.", new AcceptableValueRange<double>(0, 20)));
+        var plagueDeathRewardCoefficient = Config.Bind("Plague", "DeathRewardCoefficient", 5d,
+            new ConfigDescription("Logarithmic death-faith coefficient; H0=1 and base reward = clamp(roundAway(coefficient * log2(1 + H/H0)), 1, cap).", new AcceptableValueRange<double>(0.1, 20)));
+        var plagueDeathRewardCap = Config.Bind("Plague", "DeathRewardCap", 30,
+            new ConfigDescription("Integer maximum Light base death reward before the Heavy 1.5x multiplier; Heavy is not capped again.", new AcceptableValueRange<int>(1, 100)));
         var plagueBurstRadius = Config.Bind("Plague", "BurstRadius", 120f,
             new ConfigDescription("Death-spore infection radius in pixels; infection passes through terrain within the same room and ripple layer.", new AcceptableValueRange<float>(20, 500)));
         plague = new PlagueSystem(IsRadiance, RecoverFaith, plagueDamage.Value, plagueFaith.Value,
-            plagueDeathFaith.Value, plagueBurstRadius.Value, message => Logger.LogInfo(message));
+            plagueDeathRewardCoefficient.Value, plagueDeathRewardCap.Value, plagueBurstRadius.Value,
+            message => Logger.LogInfo(message));
         plague.MeditationRadiusFor = player => DivineProgression.TryGetTier(player, out int tier)
             ? SkillLearningRules.MeditationRadius(tier) : PlagueSystem.MeditationRadius;
         var auraImage = Config.Bind("PlagueVisuals", "AuraImage", PlagueRingArt.DefaultAuraImage,

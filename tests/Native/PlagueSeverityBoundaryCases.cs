@@ -187,7 +187,7 @@ internal static class PlagueSeverityBoundaryCases
             f.Call("DamagePulse", host, target);
             f.Owner.room = f.Room;
             Near(0.25f, ((HealthState)target.State).health);
-            Near(2, f.Recovered);
+            Near(2.5, f.Recovered); // 1.0 Light pulse + 1.5 Heavy pulse; damage itself remains 2x.
             var empty = f.Creature(false);
             f.Call("Infect", empty, f.Owner.abstractCreature);
             object emptyHost = f.Host(empty.abstractCreature);
@@ -216,6 +216,108 @@ internal static class PlagueSeverityBoundaryCases
             heavy.Call("SpreadInfection", heavy.Death(heavy.Host(source.abstractCreature), source));
             Equal(true, heavy.HasHost(neighbor.abstractCreature));
             Equal("Light", Severity(heavy.Host(neighbor.abstractCreature)));
+        }),
+        ("An uninfected Radiance skill kill uses native killTag and pre-death H", () => {
+            var f = new Fixture();
+            ProbeCreature target = f.Creature();
+            target.Template.baseDamageResistance = 2.5f;
+            f.SetArenaSession(); // ExplicitSkillHit still runs, but Arena does not create a story infection host.
+            Equal(true, f.SkillDamage(target, 10f));
+            f.Owner.room = null;
+            f.Kill(target, null, self => self.Template.baseDamageResistance = 100f);
+            f.Kill(target, null);
+            f.FlushDeaths();
+            Equal(false, f.HasHost(target.abstractCreature));
+            Near(9, f.Recovered); // H=2.5 rounds to 9; native Die changing the template cannot turn it into H=100.
+        }),
+        ("Infected death keeps first infection owner over a later Radiance killTag and duplicate Die", () => {
+            var f = new Fixture();
+            ProbeCreature target = f.Creature();
+            Player secondRadiance = f.AddPlayer("Radiance");
+            f.Call("Infect", target, f.Owner.abstractCreature);
+            target.SetKillTag(secondRadiance.abstractCreature);
+            f.Owner.room = null;
+            secondRadiance.room = null;
+            f.Kill(target, secondRadiance.abstractCreature);
+            f.Kill(target, secondRadiance.abstractCreature);
+            f.FlushDeaths();
+            Near(5, f.Recovered);
+            Near(5, f.RecoveredBy[f.Owner]);
+            Near(0, f.RecoveredBy.TryGetValue(secondRadiance, out double other) ? other : 0);
+        }),
+        ("Heavy infection death pays 1.5x and keeps the original infection owner", () => {
+            var f = new Fixture();
+            ProbeCreature target = f.Creature();
+            f.Call("Infect", target, f.Owner.abstractCreature);
+            f.Call("SkillHit", target, f.Owner);
+            f.Owner.room = null;
+            f.Kill(target, f.Owner.abstractCreature);
+            f.FlushDeaths();
+            Near(7.5, f.Recovered);
+        }),
+        ("Natural and non-Radiance kills do not reward a nearby Radiance player", () => {
+            var natural = new Fixture();
+            ProbeCreature first = natural.Creature();
+            natural.Kill(first, null);
+            natural.Kill(first, natural.Owner.abstractCreature); // a later duplicate callback cannot reassign the death
+            natural.FlushDeaths();
+            Near(0, natural.Recovered);
+
+            var other = new Fixture();
+            ProbeCreature second = other.Creature();
+            Player white = other.AddPlayer("White");
+            other.Kill(second, white.abstractCreature);
+            other.Kill(second, other.Owner.abstractCreature); // non-Radiance death remains settled
+            other.FlushDeaths();
+            Near(0, other.Recovered);
+        }),
+        ("A dead infection owner cannot receive death faith or be revived", () => {
+            var f = new Fixture();
+            ProbeCreature target = f.Creature();
+            f.Call("Infect", target, f.Owner.abstractCreature);
+            f.Owner.room = null;
+            f.SetDead(f.Owner, true);
+            f.Kill(target, f.Owner.abstractCreature);
+            f.FlushDeaths();
+            Near(0, f.Recovered);
+            Equal(true, f.Owner.dead);
+        }),
+        ("Health policy separates normalized fraction from fixed H and defaults unsupported states", () => {
+            var f = new Fixture();
+            ProbeCreature target = f.Creature();
+            target.Template.baseDamageResistance = 2f;
+            ((HealthState)target.abstractCreature.state).health = 0.35f;
+            Type policy = typeof(Plugin).Assembly.GetType("TheRadiance.PlagueHealthPolicy", true);
+            MethodInfo capture = policy.GetMethod("CaptureStandardDamageEndurance", BindingFlags.Static | BindingFlags.NonPublic);
+            MethodInfo fraction = policy.GetMethod("TryGetHealthFraction", BindingFlags.Static | BindingFlags.NonPublic);
+            object[] args = { target, 0d };
+            Equal(true, (bool)fraction.Invoke(null, args));
+            Near(0.35, (double)args[1]);
+            Near(2, (double)capture.Invoke(null, new object[] { target }));
+            ((HealthState)target.abstractCreature.state).health = 0.01f;
+            Near(2, (double)capture.Invoke(null, new object[] { target })); // never use dying/current health as H
+
+            ProbeCreature unsupported = f.Creature(false);
+            unsupported.Template.baseDamageResistance = 100f;
+            args = new object[] { unsupported, 0d };
+            Equal(false, (bool)fraction.Invoke(null, args));
+            Near(1, (double)capture.Invoke(null, new object[] { unsupported }));
+        }),
+        ("C can read an immutable severity reward snapshot and the current multiplier", () => {
+            var f = new Fixture();
+            ProbeCreature target = f.Creature();
+            f.Call("Infect", target, f.Owner.abstractCreature);
+            MethodInfo method = SystemType.GetMethod("TryGetInfectionRewardSnapshot", Private);
+            object[] args = { target.abstractCreature, null };
+            Equal(true, (bool)method.Invoke(f.SystemInstance, args));
+            object light = args[1];
+            Near(1, (double)light.GetType().GetField("Multiplier", All).GetValue(light));
+            f.Call("SkillHit", target, f.Owner);
+            args = new object[] { target.abstractCreature, null };
+            Equal(true, (bool)method.Invoke(f.SystemInstance, args));
+            object heavy = args[1];
+            Near(1.5, (double)heavy.GetType().GetField("Multiplier", All).GetValue(heavy));
+            Near(1, (double)light.GetType().GetField("Multiplier", All).GetValue(light)); // old snapshot does not mutate
         }),
         ("Native AI keeps every relation except heavy Radiance suppression", () => {
             var f = new Fixture();
@@ -254,15 +356,22 @@ internal static class PlagueSeverityBoundaryCases
         internal readonly Room Room;
         internal readonly AbstractRoom AbstractRoom;
         internal double Recovered;
+        internal readonly Dictionary<Player, double> RecoveredBy = new();
+        internal object SystemInstance => system;
 
         internal Fixture()
         {
             (Room, AbstractRoom, Owner) = CreateWorld();
-            var isRadiance = new Func<Player, bool>(player => ReferenceEquals(player, Owner));
+            var isRadiance = new Func<Player, bool>(player =>
+                player != null && player.SlugCatClass != null && player.SlugCatClass.value == "Radiance");
             system = Activator.CreateInstance(SystemType, Private, null, new object[] {
                 isRadiance,
-                new Func<Player, double, double>((player, amount) => { Recovered += amount; return amount; }),
-                0.25f, 1d, 5d, 120f, null
+                new Func<Player, double, double>((player, amount) => {
+                    Recovered += amount;
+                    if (player != null) RecoveredBy[player] = (RecoveredBy.TryGetValue(player, out double current) ? current : 0d) + amount;
+                    return amount;
+                }),
+                0.25f, 1d, 5d, 30d, 120f, null
             }, null);
             hosts = (IDictionary)SystemType.GetField("hosts", Private).GetValue(system);
         }
@@ -390,6 +499,7 @@ internal static class PlagueSeverityBoundaryCases
             creature.room = Room;
             typeof(Creature).GetProperty("dead").GetSetMethod(true).Invoke(creature, new object[] { false });
             typeof(Creature).GetProperty("grasps").GetSetMethod(true).Invoke(creature, new object[] { null });
+            creature.GetType().GetProperty("canBeHitByWeapons", All).GetSetMethod(true).Invoke(creature, new object[] { true });
             SetChunks(creature);
             AbstractRoom.creatures.Add(abs);
             return creature;
@@ -408,10 +518,80 @@ internal static class PlagueSeverityBoundaryCases
         {
             Type deathType = SystemType.GetNestedType("Death", BindingFlags.NonPublic);
             object death = FormatterServices.GetUninitializedObject(deathType);
+            AbstractCreature owner = (AbstractCreature)host.GetType().GetField("Owner", Private).GetValue(host);
+            double endurance = (double)host.GetType().GetField("HealthEndurance", Private).GetValue(host);
+            object state = host.GetType().GetField("State", Private).GetValue(host);
+            object severity = state.GetType().GetProperty("Severity", All).GetValue(state);
+            Type rules = typeof(Plugin).Assembly.GetType("TheRadiance.PlagueRewardRules", true);
+            object snapshot = rules.GetMethod("Snapshot", BindingFlags.Static | BindingFlags.NonPublic).Invoke(null, new[] { severity });
+            double baseReward = (double)rules.GetMethod("BaseDeathReward", BindingFlags.Static | BindingFlags.NonPublic)
+                .Invoke(null, new object[] { endurance, 5d, 30d });
+            double reward = (double)rules.GetMethod("Apply", BindingFlags.Static | BindingFlags.NonPublic)
+                .Invoke(null, new[] { baseReward, snapshot });
+
             deathType.GetField("Host", Private).SetValue(death, host);
+            deathType.GetField("Target", Private).SetValue(death, creature.abstractCreature);
+            deathType.GetField("Owner", Private).SetValue(death, owner);
+            deathType.GetField("Game", Private).SetValue(death, Room.game);
             deathType.GetField("Room", Private).SetValue(death, Room);
             deathType.GetField("Pos", Private).SetValue(death, creature.mainBodyChunk.pos);
+            deathType.GetField("HealthEndurance", Private).SetValue(death, endurance);
+            deathType.GetField("RewardSnapshot", Private).SetValue(death, snapshot);
+            deathType.GetField("Reward", Private).SetValue(death, reward);
             return death;
+        }
+
+        internal Player AddPlayer(string character)
+        {
+            var name = new SlugcatStats.Name(character, false);
+            Player player = Program.Bare<Player>();
+            player.SlugCatClass = name;
+            player.room = Room;
+            SetDead(player, false);
+            AbstractCreature abs = Program.Bare<AbstractCreature>();
+            abs.creatureTemplate = Template();
+            abs.state = Program.Bare<PlayerState>();
+            abs.realizedCreature = player;
+            player.abstractPhysicalObject = abs;
+            SetChunks(player);
+            AbstractRoom.creatures.Add(abs);
+            return player;
+        }
+
+        internal void SetDead(Creature creature, bool dead) =>
+            typeof(Creature).GetProperty("dead").GetSetMethod(true).Invoke(creature, new object[] { dead });
+
+        internal void SetArenaSession()
+        {
+            Type arenaType = typeof(RainWorldGame).Assembly.GetType("ArenaGameSession", true);
+            object arena = FormatterServices.GetUninitializedObject(arenaType);
+            typeof(RainWorldGame).GetField("session", All).SetValue(Room.game, arena);
+        }
+
+        internal bool SkillDamage(ProbeCreature target, float damage)
+        {
+            Type type = typeof(Plugin).Assembly.GetType("TheRadiance.SkillEffectMath", true);
+            MethodInfo hit = type.GetMethod("Hit", BindingFlags.Static | BindingFlags.NonPublic);
+            return (bool)hit.Invoke(null, new object[] {
+                target, target.mainBodyChunk, Owner, Vector2.up, damage,
+                global::Creature.DamageType.Stab, system, null
+            });
+        }
+
+        internal void Kill(Creature creature, AbstractCreature killer, Action<Creature> duringNativeDie = null)
+        {
+            if (killer != null) creature.SetKillTag(killer);
+            On.Creature.orig_Die orig = self => {
+                duringNativeDie?.Invoke(self);
+                SetDead(self, true);
+            };
+            Call("Die", orig, creature);
+        }
+
+        internal void FlushDeaths()
+        {
+            On.RainWorldGame.orig_Update orig = self => { };
+            Call("GameUpdate", orig, Room.game);
         }
 
         internal ArtificialIntelligence AI(AbstractCreature creature)
