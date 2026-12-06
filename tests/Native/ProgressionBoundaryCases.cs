@@ -488,14 +488,29 @@ internal static class ProgressionBoundaryCases
 
     private static AbstractCreature RadiancePlayer(int slot)
     {
-        var player = Program.Bare<Player>();
-        SetMember(player, "SlugCatClass", new SlugcatStats.Name("Radiance", false));
+        // Player.playerState is derived from abstractPhysicalObject.state; it is not writable.
+        // Build the same abstract/realized relationship used by the game instead of assigning
+        // the computed Player.playerState property through reflection.
+        var abstractPlayer = Program.Bare<AbstractCreature>();
         var playerState = Program.Bare<PlayerState>();
         SetMember(playerState, "playerNumber", slot);
-        SetMember(player, "playerState", playerState);
-        var abstractPlayer = Program.Bare<AbstractCreature>();
+        SetMember(playerState, "slugcatCharacter", new SlugcatStats.Name("Radiance", false));
+        SetMember(abstractPlayer, "state", playerState);
+
+        var player = Program.Bare<Player>();
+        SetMember(player, "abstractPhysicalObject", abstractPlayer);
         SetMember(abstractPlayer, "realizedCreature", player);
-        SetMember(player, "abstractCreature", abstractPlayer);
+
+        if (!ReferenceEquals(player.playerState, playerState))
+            throw new Exception("player.playerState did not resolve from AbstractCreature.state");
+        if (player.playerState.playerNumber != slot)
+            throw new Exception("player fixture has the wrong co-op slot");
+        if (player.SlugCatClass == null || player.SlugCatClass.value != "Radiance")
+            throw new Exception("player fixture did not resolve the Radiance character");
+        if (!ReferenceEquals(player.abstractPhysicalObject, abstractPlayer)
+            || !ReferenceEquals(abstractPlayer.realizedCreature, player))
+            throw new Exception("player fixture abstract/realized links are inconsistent");
+
         return abstractPlayer;
     }
 
@@ -553,4 +568,9 @@ internal static class ProgressionBoundaryCases
     private static void Equal(int expected, int actual) { if (expected != actual) throw new Exception($"expected {expected}, got {actual}"); }
     private static void Equal(bool expected, bool actual) { if (expected != actual) throw new Exception($"expected {expected}, got {actual}"); }
     private static void Equal(string expected, string actual) { if (expected != actual) throw new Exception($"expected {expected}, got {actual}"); }
+    private static void Near(double expected, double actual)
+    {
+        if (double.IsNaN(actual) || double.IsInfinity(actual) || Math.Abs(expected - actual) > 0.00001)
+            throw new Exception($"expected approximately {expected}, got {actual}");
+    }
 }
