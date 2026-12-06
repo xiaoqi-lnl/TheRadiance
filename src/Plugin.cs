@@ -20,6 +20,8 @@ public sealed class Plugin : BaseUnityPlugin
     internal const double DefaultFaceLaserFaithCost = 6d;
     internal static Func<Player, KeyCode, bool> PhysicalSkillKeyOverride { get; set; }
     internal static Func<Player, bool> PhysicalThrowOverride { get; set; }
+    internal static Func<Player, bool> PhysicalGrabOverride { get; set; }
+    internal static Func<Player, KeyCode?> KeyboardGrabBindingOverride { get; set; }
     private const string CharacterId = "Radiance";
     private const double SimulationStep = 1d / 40d;
     private readonly ConditionalWeakTable<AbstractCreature, FaithState> states = new();
@@ -391,17 +393,20 @@ public sealed class Plugin : BaseUnityPlugin
         bool interrupted=darkness?.ControlsInterrupted(self)==true;
         Options.ControlSetup gestureControls = FaceLaserInput.ControlsFor(self);
         bool meditationDown = FaceLaserInput.IsDown(meditationKey.Value);
-        bool sharedMeditationGrab = gestureControls != null && gestureControls.GetActive()
-            && gestureControls.KeyboardPickUp == meditationKey.Value;
+        bool sharedMeditationGrab = KeyboardGrabBinding(self,gestureControls) == meditationKey.Value;
         bool gestureCanRun = active && !simulationFrozen && !interrupted && self.Consious && !self.dead
             && !self.inShortcut && !self.enteringShortCut.HasValue && self.grabbedBy.Count == 0
             && (gestureControls == null || gestureControls.GetActive());
         bool gestureDirection = self.input[0].x != 0 || self.input[0].y != 0 || self.input[0].analogueDir.sqrMagnitude >= .01f;
         MeditationTeleportGesture gesture = meditationTeleportGestures.GetValue(self, _ => new MeditationTeleportGesture());
+        bool grabDown = PhysicalGrabDown(self, gestureControls);
         SharedGestureResult sharedGesture;
-        if (simulationFrozen) { gesture.ObserveFrozen(meditationDown); sharedGesture = gesture.FrozenResult; }
-        else sharedGesture = gesture.Step(meditationDown, sharedMeditationGrab, gestureDirection, gestureCanRun, room);
-        UpdateTeleport(self, faith, active, sharedMeditationGrab ? sharedGesture.TeleportDown : (bool?)null);
+        if (simulationFrozen) { sharedGesture = gesture.ObserveFrozen(meditationDown, grabDown, sharedMeditationGrab, room); }
+        else sharedGesture = gesture.Step(meditationDown, grabDown, sharedMeditationGrab, gestureDirection, gestureCanRun, room);
+        bool teleportBusyBefore = teleport?.IsOccupied(self) == true;
+        if (sharedGesture.CancelTeleport) teleport?.CancelPlayerGesture(self);
+        else UpdateTeleport(self, faith, active, sharedMeditationGrab ? sharedGesture.TeleportDown : (bool?)null);
+        bool teleportBusyDuringUpdate = teleportBusyBefore || teleport?.IsOccupied(self) == true;
         SwordAttackState attack = swordStates.GetValue(self.abstractCreature, _ => new SwordAttackState());
         bool attackActive = active && !SwordMath.IsSimulationPaused(room.game.pauseMenu != null, room.game.pauseUpdate, room.game.GamePaused);
         attack.Advance(SimulationStep, attackActive);
@@ -547,7 +552,7 @@ public sealed class Plugin : BaseUnityPlugin
             || (self.mainBodyChunk.pos-self.mainBodyChunk.lastPos).sqrMagnitude>1f || (self.bodyChunks[1].pos-self.bodyChunks[1].lastPos).sqrMagnitude>1f;
         bool hasTier = DivineProgression.TryGetTier(self, out int currentTier);
         bool airborneMeditation = hasTier && SkillLearningRules.AllowsAirborneMeditation(currentTier) && !IsGrounded(self);
-        bool meditate=active && !interrupted && (!flight.IsFlying || airborneMeditation) && !attacking && !input.BlockMeditation && !laserState.IsActive
+        bool meditate=active && !teleportBusyDuringUpdate && !interrupted && (!flight.IsFlying || airborneMeditation) && !attacking && !input.BlockMeditation && !laserState.IsActive
             && input.Intent!=SkillIntent.FaceLaser && MeditationGestureAllows(sharedGesture) && self.Consious && (!moving || airborneMeditation)
             && !self.inShortcut && !self.enteringShortCut.HasValue && self.grabbedBy.Count==0;
         bool depleted=faith.Tick(SimulationStep,active,meditate,meditationRecovery.Value);
@@ -591,14 +596,23 @@ public sealed class Plugin : BaseUnityPlugin
         bool controlsActive = false, grabDown = false;
         if (room != null)
         {
-            Options.ControlSetup controls = room.game.rainWorld.options.controls[player.playerState.playerNumber];
-            controlsActive = controls.GetActive();
-            if (controlsActive) grabDown = sharedGrabDown ?? controls.GetButton(3);
+            Options.ControlSetup controls = FaceLaserInput.ControlsFor(player);
+            controlsActive = controls != null && controls.GetActive() || PhysicalGrabOverride != null;
+            if (controlsActive) grabDown = sharedGrabDown ?? PhysicalGrabDown(player, controls);
         }
         Vector2 direction = player.input[0].analogueDir;
         if (direction.sqrMagnitude < 0.01f) direction = new Vector2(player.input[0].x, player.input[0].y);
         teleport.Tick(player, faith, simulation, eligible, controlsActive, grabDown, direction);
     }
+
+    private static bool PhysicalGrabDown(Player player, Options.ControlSetup controls)
+    {
+        if (PhysicalGrabOverride != null) return PhysicalGrabOverride(player);
+        return controls != null && controls.GetActive() && controls.GetButton(3);
+    }
+
+    private KeyCode? KeyboardGrabBinding(Player player, Options.ControlSetup controls) =>
+        KeyboardGrabBindingOverride?.Invoke(player) ?? (controls == null ? (KeyCode?)null : controls.KeyboardPickUp);
 
     internal static bool MeditationGestureAllows(SharedGestureResult gesture) => gesture.BeginMeditation;
 
@@ -760,6 +774,12 @@ public sealed class Plugin : BaseUnityPlugin
             foreach (AbstractCreature abstractPlayer in self.Players)
                 if (abstractPlayer?.realizedCreature is Player player && IsRadiance(player))
                 {
+                    Options.ControlSetup controls=FaceLaserInput.ControlsFor(player);
+                    bool meditationDown=FaceLaserInput.IsDown(meditationKey.Value);
+                    bool grabDown=PhysicalGrabDown(player,controls);
+                    bool shared=(KeyboardGrabBinding(player,controls) ?? (KeyCode?)null)==meditationKey.Value;
+                    meditationTeleportGestures.GetValue(player,_=>new MeditationTeleportGesture())
+                        .ObserveFrozen(meditationDown,grabDown,shared,player.room);
                     SkillPlayerState skills=SkillStateFor(player);
                     bool l=SkillKeyDown(player,faceLaserKey.Value),i=SkillKeyDown(player,groundSkillsKey.Value);
                     bool throwing=PhysicalThrowOverride?.Invoke(player) ?? self.rainWorld.options.controls[player.playerState.playerNumber].GetButton(4);

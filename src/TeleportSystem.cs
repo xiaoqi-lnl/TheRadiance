@@ -132,6 +132,22 @@ internal sealed class TeleportSystem
         return cast;
     }
 
+    internal bool IsOccupied(Player player) => sessions.TryGetValue(player, out Session session)
+        && (session.Preparing || session.State.Aiming || (session.Preview != null && !session.Preview.slatedForDeletetion));
+
+    internal bool HasValidPreview(Player player) => sessions.TryGetValue(player, out Session session)
+        && session.Preview != null && !session.Preview.slatedForDeletetion && session.ShownValid;
+
+    internal double PreparationRemaining(Player player) =>
+        sessions.TryGetValue(player, out Session session) && session.Preparing ? session.PrepareRemaining : 0d;
+
+    internal void CancelPlayerGesture(Player player)
+    {
+        if (!sessions.TryGetValue(player, out Session session)) return;
+        session.State.Cancel();
+        Hide(session);
+    }
+
     private static void Hide(Session session)
     {
         session.Preview?.Destroy();

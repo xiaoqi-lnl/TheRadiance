@@ -31,7 +31,7 @@ internal static class Program
             ("Meditation closed-eye draw uses production graphics hook and restores native state", MeditationEyesTests.Run),
             ("C meditation presentation: real edge, pause, rank, independent views and room reset", MeditationPresentationTests.Run),
             ("C meditation presentation: actual PlayerUpdate edge and audio request boundary", FaceLaserPluginTests.MeditationPresentationThroughPlayerUpdate),
-            ("Shared teleport preview reaches PlayerUpdate gate while FaithState remains non-meditating", MeditationTeleportPlayerUpdateTests.SharedGestureSelectionFeedsProductionMeditationGate),
+            ("Shared teleport preview, source-change cancellation, real pause observation and preparing mutual exclusion run through Plugin.PlayerUpdate", FaceLaserPluginTests.SharedTeleportMeditationThroughPlayerUpdate),
 #if HAS_DMS
             ("DMS default registration preserves choices through the real DMS merge", DmsDefaultSkinBindingTests.Run),
 #endif

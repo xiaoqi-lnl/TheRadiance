@@ -331,7 +331,7 @@ internal static class FaceLaserPluginTests
             var data=f.Player.room.game.GetStorySession.saveState.deathPersistentSaveData;
             var recovery=(ConfigEntry<double>)Plugin.GetField("meditationRecovery",All).GetValue(f.PluginInstance);recovery.Value=1d;
             data.unrecognizedSaveStrings.Clear();data.unrecognizedSaveStrings.Add("THERADIANCE_SKILL_LEARNING_V1<dpB>7");
-            data.karma=6;f.Update(false,1);
+            data.karma=6;for(int i=0;i<8;i++)f.Update(false,1);
             Check(f.Meditating,"tier 7 did not permit actual moving airborne meditation in PlayerUpdate");
             data.karma=5;f.Update(false,1);
             Check(!f.Meditating,"tier 6 retained airborne moving meditation after current tier dropped");
@@ -353,11 +353,11 @@ internal static class FaceLaserPluginTests
             for(int i=0;i<8;i++)f.Update(false,1);
             Check(f.LaserPhase=="Flash","unlocked PlayerUpdate laser did not reach its actual fire event");Near(faithBeforeLockedL-6,f.Faith);
 
+            laserHeld=false; // This assertion isolates Throw feedback after the prior L warning scenario.
             var sword=new Fixture(30);Set(sword.PluginInstance,"Logger",new ManualLogSource("FaceLaserPluginTests"));sword.AddSwordTarget();
             var swordData=sword.Player.room.game.GetStorySession.saveState.deathPersistentSaveData;
             swordData.karma=2;swordData.unrecognizedSaveStrings.Clear();swordData.unrecognizedSaveStrings.Add("THERADIANCE_SKILL_LEARNING_V1<dpB>0");
-            object lockedSwordState=Plugin.GetField("swordStates",All).GetValue(sword.PluginInstance);
-            object lockedAttack=lockedSwordState.GetType().GetProperty("Item").GetValue(lockedSwordState,new object[]{sword.Player.abstractCreature});
+            object lockedAttack=sword.SwordInstance;
             lockedAttack.GetType().GetMethod("TryFire",All).Invoke(lockedAttack,new[]{(object)true,true,false,sword.FaithState,2d,.4d});
             Check(sword.SwordFeedback=="NoTarget","test precondition: sword feedback did not contain a stale refusal");
             throwHeld=true;double swordFaith=sword.Faith;sword.Update(true,0);
@@ -902,6 +902,95 @@ internal static class FaceLaserPluginTests
         } finally { reader.SetValue(null,old); }
     }
 
+    internal static void SharedTeleportMeditationThroughPlayerUpdate()
+    {
+        var inputBoundary=Plugin.Assembly.GetType("TheRadiance.FaceLaserInput",true);
+        var reader=inputBoundary.GetField("Reader",All);object oldReader=reader.GetValue(null);
+        var grabProperty=Plugin.GetProperty("PhysicalGrabOverride",All);object oldGrab=grabProperty.GetValue(null);
+        var keyProperty=Plugin.GetProperty("KeyboardGrabBindingOverride",All);object oldBinding=keyProperty.GetValue(null);
+        var throwProperty=Plugin.GetProperty("PhysicalThrowOverride",All);object oldThrow=throwProperty.GetValue(null);
+        var release=inputBoundary.GetField("ThrowReleaseReader",All);object oldRelease=release.GetValue(null);
+        bool meditationDown=true,grabDown=false;KeyCode grabBinding=KeyCode.F;
+        reader.SetValue(null,new Func<KeyCode,bool>(key=>key==KeyCode.F&&meditationDown));
+        release.SetValue(null,new Func<Player,bool>(_=>false));
+        throwProperty.SetValue(null,new Func<Player,bool>(_=>false));
+        grabProperty.SetValue(null,new Func<Player,bool>(_=>grabDown));
+        keyProperty.SetValue(null,new Func<Player,KeyCode?>(_=>grabBinding));
+        try
+        {
+            var f=new Fixture(30);Set(f.PluginInstance,"Logger",new ManualLogSource("SharedTeleportMeditationTests"));
+            ((ConfigEntry<double>)Plugin.GetField("meditationRecovery",All).GetValue(f.PluginInstance)).Value=1d;
+            f.Update(false,1); // F is down, but the native Grab action is not.
+            Check(!f.TeleportPreviewPresent,"keyboard meditation key substituted for an unpressed native Grab action");
+            Check(!f.Meditating,"shared gesture meditated before the threshold");
+            grabDown=true;f.Update(false,1);
+            Check(f.TeleportPreviewPresent&&f.TeleportPreviewValid&&f.TeleportPreviewTargetSafe,
+                "actual PlayerUpdate did not create a valid safe native-Grab preview");
+            Check(f.TeleportOccupied&&!f.Meditating,"actual preview did not exclude FaithState meditation");
+            double faithBefore=f.Faith;
+            grabBinding=KeyCode.G;f.Update(false,1); // F and the old action remain down; binding change is not release.
+            Check(!f.TeleportOccupied&&!f.TeleportPreviewPresent,"changing Grab binding failed to cancel the old preview");
+            Check(!f.Meditating&&Math.Abs(f.Faith-faithBefore)<1e-8,"binding change synthesized a cast or meditation");
+
+            meditationDown=false;grabDown=false;f.Update(false,0);f.Update(false,0);
+            grabBinding=KeyCode.F;meditationDown=false;grabDown=true;
+            f.Update(false,1); // Native controller/action input works without global F.
+            Check(f.TeleportPreviewPresent&&f.TeleportPreviewValid&&!f.Meditating,
+                "native Grab action did not preview independently of the keyboard meditation key");
+        }
+        finally { reader.SetValue(null,oldReader);grabProperty.SetValue(null,oldGrab);keyProperty.SetValue(null,oldBinding);release.SetValue(null,oldRelease);throwProperty.SetValue(null,oldThrow); }
+
+        reader.SetValue(null,new Func<KeyCode,bool>(key=>key==KeyCode.F&&meditationDown));
+        release.SetValue(null,new Func<Player,bool>(_=>false));
+        throwProperty.SetValue(null,new Func<Player,bool>(_=>false));
+        grabProperty.SetValue(null,new Func<Player,bool>(_=>grabDown));
+        keyProperty.SetValue(null,new Func<Player,KeyCode?>(_=>grabBinding));
+        try
+        {
+            var paused=new Fixture(30);Set(paused.PluginInstance,"Logger",new ManualLogSource("SharedGesturePauseTests"));
+            paused.SetGamePaused(true);meditationDown=true;grabDown=true;
+            paused.RunPausedGameUpdate(true,KeyCode.F); // Real RainWorldGameUpdate hook observes while PlayerUpdate is skipped.
+            paused.SetGamePaused(false);paused.Update(false,0);
+            Check(!paused.TeleportPreviewPresent&&!paused.Meditating,"pause-start F created an immediate gesture on resume");
+            paused.Update(false,1);paused.Update(false,0);
+            Check(!paused.TeleportPreviewPresent&&!paused.Meditating,"direction during the held paused gesture synthesized a preview");
+            meditationDown=false;grabDown=false;paused.Update(false,0);
+            meditationDown=true;grabDown=true;paused.Update(false,1);
+            Check(paused.TeleportPreviewPresent&&paused.TeleportPreviewValid,
+                "real release followed by a fresh shared press did not restore teleport");
+        }
+        finally { reader.SetValue(null,oldReader);grabProperty.SetValue(null,oldGrab);keyProperty.SetValue(null,oldBinding);release.SetValue(null,oldRelease);throwProperty.SetValue(null,oldThrow); }
+
+        reader.SetValue(null,new Func<KeyCode,bool>(key=>key==KeyCode.F&&meditationDown));
+        release.SetValue(null,new Func<Player,bool>(_=>false));
+        throwProperty.SetValue(null,new Func<Player,bool>(_=>false));
+        grabProperty.SetValue(null,new Func<Player,bool>(_=>grabDown));
+        keyProperty.SetValue(null,new Func<Player,KeyCode?>(_=>grabBinding));
+        try
+        {
+            meditationDown=true;grabDown=true;grabBinding=KeyCode.F;
+            var preparing=new Fixture(30);Set(preparing.PluginInstance,"Logger",new ManualLogSource("TeleportPreparationMutexTests"));
+            var save=preparing.Player.room.game.GetStorySession.saveState.deathPersistentSaveData;save.karma=0;
+            preparing.ConfigureDarkness();
+            preparing.Update(false,1);
+            Check(preparing.TeleportPreviewPresent&&preparing.TeleportPreviewValid&&preparing.TeleportPreviewTargetSafe,
+                "darkness-preparation case failed to produce a safe effective preview");
+            preparing.AcknowledgeDisplayedTeleportMarker();
+            Check(preparing.TeleportPreviewAcknowledged,"production preview draw callback did not record the displayed safe target");
+            meditationDown=false;grabDown=false;preparing.Update(false,1);
+            object profile=Plugin.GetMethod("WeaknessFor",All).Invoke(preparing.PluginInstance,new object[]{preparing.Player});
+            double windup=(double)profile.GetType().GetField("AddedWindup",All).GetValue(profile);
+            Check(preparing.TeleportOccupied&&preparing.TeleportPreparationRemaining>.2,
+                $"release did not enter preparation: occupied={preparing.TeleportOccupied}, remaining={preparing.TeleportPreparationRemaining}, windup={windup}, drawn={preparing.TeleportPreviewAcknowledged}");
+            grabBinding=KeyCode.G;meditationDown=true;
+            for(int i=0;i<8;i++)preparing.Update(false,0);
+            Check(preparing.TeleportOccupied&&preparing.TeleportPreparationRemaining>0,
+                "preparation unexpectedly completed before the 0.2-second meditation decision");
+            Check(!preparing.Meditating,"real PlayerUpdate began FaithState meditation during TeleportSystem.Preparing");
+        }
+        finally { reader.SetValue(null,oldReader);grabProperty.SetValue(null,oldGrab);keyProperty.SetValue(null,oldBinding);release.SetValue(null,oldRelease);throwProperty.SetValue(null,oldThrow); }
+    }
+
     internal static void MeditationPresentationThroughPlayerUpdate()
     {
         var inputBoundary = Plugin.Assembly.GetType("TheRadiance.FaceLaserInput", true);
@@ -934,71 +1023,56 @@ internal static class FaceLaserPluginTests
             object presentation = Activator.CreateInstance(type, All, null, new object[] { (Action<string>)(_ => { }), audio }, null);
             Set(f.PluginInstance, "meditationPresentation", presentation);
             data.karma = 9;
-            f.Update(false, 1);
-            Check(f.Meditating && requests == 1, "true tier 10 edge must request exactly once");
-            f.Update(false, 1);
+            for (int i=0;i<8;i++) f.Update(false,1);
+            Check(f.Meditating && requests == 1, "0.2-second held key did not request exactly one meditation start");
+            f.Update(false,1);
             Check(requests == 1, "held key repeated sound");
             f.SetPaused(true);
-            f.RunPausedGameUpdate(false);
-            f.Update(false, 1); // inactive Player.Update can transiently clear FaithState
+            f.RunPausedGameUpdate(true,KeyCode.F);
+            f.Update(false,1); // PlayerUpdate is skipped by the native game loop; this clears only FaithState's transient flag.
             Check(!f.Meditating && requests == 1, "pause must not request sound");
             f.SetPaused(false);
-            f.Update(false, 1);
-            Check(f.Meditating && requests == 1, "resume must preserve edge");
-            data.karma = 8;
-            f.Update(false, 1);
+            f.Update(false,1);
+            Check(f.Meditating && requests == 1, "resume must preserve selected meditation");
+            data.karma = 8; f.Update(false,1);
             Check(f.Meditating && requests == 1, "drop to tier 9 must preserve real meditation");
-            data.karma = 9;
-            f.Update(false, 1);
+            data.karma = 9; f.Update(false,1);
             Check(f.Meditating && requests == 1, "upgrade mid-meditation must not request sound");
-            held = false;
-            f.Update(false, 1);
-            Check(!f.Meditating && requests == 1, "stop must not request sound");
+            held = false; f.Update(false,1);
+            Check(!f.Meditating && requests == 1, "release must stop meditation without another request");
             held = true;
-            f.Update(false, 1);
+            for (int i=0;i<8;i++) f.Update(false,1);
             Check(f.Meditating && requests == 1 && playing, "restart must not interrupt or overlap active audio");
-            playing = false;
-            f.Update(false, 1);
+            playing = false; f.Update(false,1);
             Check(requests == 1, "completion during a held meditation must not replay");
-            held = false;
-            f.Update(false, 1);
-            held = true;
-            f.Update(false, 1);
+            held = false; f.Update(false,1); held = true;
+            for (int i=0;i<8;i++) f.Update(false,1);
             Check(f.Meditating && requests == 2, "new edge after actual completion must request once");
-            held = false;
-            data.karma = 8;
-            f.Update(false, 1);
-            data.karma = 9;
-            held = true;
-            f.Update(false, 1);
+            held = false; data.karma = 8; f.Update(false,1);
+            data.karma = 9; held = true;
+            for (int i=0;i<8;i++) f.Update(false,1);
             Check(f.Meditating && requests == 2, "drop and regain tier must not clear audio occupancy");
             type.GetMethod("ClearSession", All).Invoke(presentation, new object[] { f.Player.room.game });
             Check(stops == 1 && !playing, "session must release its own sound");
-            missing = true;
-            f.Update(false, 1);
+            missing = true; f.Update(false,1);
             Check(requests == 3 && !playing, "missing clip must still allow a start attempt");
-            held = false;
-            f.Update(false, 1);
-            held = true;
-            missing = false;
-            f.Update(false, 1);
+            held = false; f.Update(false,1); held = true; missing = false;
+            for (int i=0;i<8;i++) f.Update(false,1);
             Check(requests == 4 && playing, "missing clip must not leave an occupancy lock");
         }
         finally
         {
-            reader.SetValue(null, oldReader);
-            conflict.SetValue(null, oldConflict);
-            release.SetValue(null, oldRelease);
-            physical.SetValue(null, oldPhysical);
+            reader.SetValue(null, oldReader); conflict.SetValue(null, oldConflict);
+            release.SetValue(null, oldRelease); physical.SetValue(null, oldPhysical);
         }
     }
-
     private sealed class Fixture
     {
         private readonly object plugin = Program.Bare<TheRadiance.Plugin>();
         private readonly Player player;
         private Room room = Program.Bare<Room>();
-        private readonly object faith, laser, sword;
+        private object faith;
+        private readonly object laser, sword;
         private static readonly ConstructorInfo FaithCtor = Plugin.Assembly.GetType("TheRadiance.FaithState", true)
             .GetConstructor(All, null, new[] { typeof(double), typeof(double) }, null);
 
@@ -1109,20 +1183,30 @@ internal static class FaceLaserPluginTests
             Set(plugin, "plague", Activator.CreateInstance(Plugin.Assembly.GetType("TheRadiance.PlagueSystem", true), All, null,
                 new object[] { new Func<Player, bool>(_ => true), new Func<Player, double, double>((_, n) => n), 0.25f, 1d, 5d, 120f, null }, null));
             Set(plugin, "labels", new Dictionary<FoodMeter, FLabel>());
-            foreach (string name in new[] { "states", "swordStates", "flightStates", "meditationLights", "faceLaserStates", "faceLaserEffects", "skillStates" })
+            foreach (string name in new[] { "states", "swordStates", "flightStates", "meditationLights", "meditationTeleportGestures", "faceLaserStates", "faceLaserEffects", "skillStates" })
             {
                 FieldInfo field = Plugin.GetField(name, All); Set(plugin, name, Activator.CreateInstance(field.FieldType));
             }
             Set(plugin, "activeFaceLasers", Activator.CreateInstance(Plugin.GetField("activeFaceLasers", All).FieldType));
+            Type teleportType=Plugin.Assembly.GetType("TheRadiance.TeleportSystem",true);
+            object teleport=Activator.CreateInstance(teleportType,All,null,new object[]{120f,5d,1d,null,null,new Func<Player,float>(_=>120f),null},null);
+            teleportType.GetField("WeaknessProfile",All).SetValue(teleport,Delegate.CreateDelegate(
+                teleportType.GetField("WeaknessProfile",All).FieldType,plugin,Plugin.GetMethod("WeaknessFor",All)));
+            Set(plugin,"teleport",teleport);
             faith = FaithCtor.Invoke(new object[] { initialFaith, 0d });
             laser = Activator.CreateInstance(LaserState, true); sword = Activator.CreateInstance(SwordState, true);
             AddToTable("states", abstractCreature, faith); AddToTable("faceLaserStates", abstractCreature, laser);
             AddToTable("swordStates", abstractCreature, sword);
+            MethodInfo stateFor=Plugin.GetMethod("StateFor",All,null,new[]{typeof(Player)},null);
+            faith=stateFor.Invoke(plugin,new object[]{player});
+            faith.GetType().GetField("remaining",All).SetValue(faith,(decimal)initialFaith);
         }
 
         internal object SkillState { get { object table=Plugin.GetField("skillStates",All).GetValue(plugin); return table.GetType().GetProperty("Item").GetValue(table,new object[]{player.abstractCreature}); } }
-        internal double Faith => (double)faith.GetType().GetProperty("Remaining", All).GetValue(faith);
-        internal object FaithState => faith;
+        internal object SwordInstance => sword;
+        private object CurrentFaithState => faith;
+        internal double Faith => (double)CurrentFaithState.GetType().GetProperty("Remaining", All).GetValue(CurrentFaithState);
+        internal object FaithState => CurrentFaithState;
         internal object PluginInstance => plugin;
         internal Player Player => player;
         internal int DeathCalls => player is DeathInterceptPlayer test ? test.Calls : 0;
@@ -1163,19 +1247,63 @@ internal static class FaceLaserPluginTests
                 var input=(Array)(field!=null?field.GetValue(player):prop.GetValue(player)); object current=input.GetValue(0);
                 return (bool)current.GetType().GetField("thrw",All).GetValue(current); }
         }
-        internal bool Meditating => (bool)faith.GetType().GetProperty("IsMeditating", All).GetValue(faith);
+        internal bool Meditating => (bool)CurrentFaithState.GetType().GetProperty("IsMeditating", All).GetValue(CurrentFaithState);
         internal double MeditationRecovery => (double)((ConfigEntry<double>)Plugin.GetField("meditationRecovery", All).GetValue(plugin)).Value;
         internal void SetPaused(bool value) => Set(GetGame(),"pauseUpdate",value);
         internal void SetGamePaused(bool value) => Set(GetGame(),"paused",value);
-        internal void RunPausedGameUpdate(bool keyDown)
+        internal void RunPausedGameUpdate(bool keyDown,KeyCode observedKey=KeyCode.L)
         {
             var boundary=Plugin.Assembly.GetType("TheRadiance.FaceLaserInput",true);
             var reader=boundary.GetField("Reader",All); var old=(Func<KeyCode,bool>)reader.GetValue(null);
-            reader.SetValue(null,new Func<KeyCode,bool>(key=>key==KeyCode.L&&keyDown));
+            reader.SetValue(null,new Func<KeyCode,bool>(key=>key==observedKey&&keyDown));
             try {
-                On.RainWorldGame.orig_Update orig=_=>{};
+                On.RainWorldGame.orig_Update noop=_=>{};
+                On.RainWorldGame.orig_Update orig=game=>Plugin.GetMethod("TeleportGameUpdate",All).Invoke(plugin,new object[]{noop,game});
                 Plugin.GetMethod("RainWorldGameUpdate",All).Invoke(plugin,new object[]{orig,GetGame()});
             } finally { reader.SetValue(null,old); }
+        }
+        internal bool TeleportOccupied => (bool)Plugin.GetField("teleport",All).GetValue(plugin).GetType()
+            .GetMethod("IsOccupied",All).Invoke(Plugin.GetField("teleport",All).GetValue(plugin),new object[]{player});
+        internal bool TeleportPreviewValid => (bool)Plugin.GetField("teleport",All).GetValue(plugin).GetType()
+            .GetMethod("HasValidPreview",All).Invoke(Plugin.GetField("teleport",All).GetValue(plugin),new object[]{player});
+        internal double TeleportPreparationRemaining => (double)Plugin.GetField("teleport",All).GetValue(plugin).GetType()
+            .GetMethod("PreparationRemaining",All).Invoke(Plugin.GetField("teleport",All).GetValue(plugin),new object[]{player});
+        internal bool TeleportPreviewTargetSafe
+        {
+            get {
+                object tele=Plugin.GetField("teleport",All).GetValue(plugin);
+                var sessions=(System.Collections.IDictionary)tele.GetType().GetField("sessions",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(tele);
+                object session=sessions[player];Vector2 target=(Vector2)session.GetType().GetField("Shown",All).GetValue(session);
+                return (bool)tele.GetType().GetMethod("ValidDestination",BindingFlags.Static|BindingFlags.NonPublic)
+                    .Invoke(null,new object[]{room,player,target,120f});
+            }
+        }
+        internal bool TeleportPreviewPresent
+        {
+            get {
+                object tele=Plugin.GetField("teleport",All).GetValue(plugin);
+                var sessions=(System.Collections.IDictionary)tele.GetType().GetField("sessions",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(tele);
+                object session=sessions[player];object preview=session.GetType().GetField("Preview",All).GetValue(session);
+                return preview!=null && !((UpdatableAndDeletable)preview).slatedForDeletetion;
+            }
+        }
+        internal bool TeleportPreviewAcknowledged
+        {
+            get {
+                object tele=Plugin.GetField("teleport",All).GetValue(plugin);
+                var sessions=(System.Collections.IDictionary)tele.GetType().GetField("sessions",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(tele);
+                return sessions.Contains(player) && (bool)sessions[player].GetType().GetField("HasDrawn",All).GetValue(sessions[player]);
+            }
+        }
+        internal void AcknowledgeDisplayedTeleportMarker()
+        {
+            object tele=Plugin.GetField("teleport",All).GetValue(plugin);
+            var sessions=(System.Collections.IDictionary)tele.GetType().GetField("sessions",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(tele);
+            object session=sessions[player];object preview=session.GetType().GetField("Preview",All).GetValue(session);
+            Vector2 target=(Vector2)session.GetType().GetField("Shown",All).GetValue(session);
+            Delegate drawn=(Delegate)preview.GetType().GetField("onDrawn",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(preview);
+            if(drawn==null)throw new Exception("The production preview did not install its draw acknowledgement.");
+            drawn.DynamicInvoke(preview,target,true);
         }
         internal void SetShelterDoorMoving(bool moving)
         {
