@@ -230,7 +230,7 @@ internal static class Program
         cases = cases.Concat(ProgressionBoundaryCases.Cases).ToArray();
         cases = cases.Concat(SwordVolleyBoundaryCases.Cases).ToArray();
         cases = cases.Concat(SwordTrajectoryBoundaryCases.Cases).ToArray();
-        cases = cases.Concat(PlagueSeverityBoundaryCases.Cases).ToArray();
+        cases = cases.Concat(PlagueSeverityBoundaryCases.Cases).Concat(PlagueSeverityBoundaryCases.CWindowCases).ToArray();
         int total = 0, failed = 0;
         foreach (var test in cases) {
             if (args.Length > 0 && test.Name.IndexOf(args[0], StringComparison.OrdinalIgnoreCase) < 0) continue;
@@ -477,8 +477,14 @@ internal sealed class ProbeCreature : Creature
     internal int AcceptedHits;
     internal float AppliedDamage;
     internal BodyChunk LastSource;
+    internal Action<BodyChunk, float> DamageReceiver;
     public override void Violence(BodyChunk source, Vector2? momentum, BodyChunk hitChunk,
         PhysicalObject.Appendage.Pos appendage, DamageType type, float damage, float stun)
+    {
+        if (DamageReceiver != null) { DamageReceiver(source, damage); return; }
+        ReceiveDamage(source, damage);
+    }
+    internal void ReceiveDamage(BodyChunk source, float damage)
     {
         LastSource = source;
         if (!RippleViolenceCheck(source)) return;

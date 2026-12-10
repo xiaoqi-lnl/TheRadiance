@@ -6,7 +6,7 @@ using System.Runtime.Serialization;
 using TheRadiance;
 using UnityEngine;
 
-internal static class PlagueSeverityBoundaryCases
+internal static partial class PlagueSeverityBoundaryCases
 {
     private const BindingFlags Private = BindingFlags.Instance | BindingFlags.NonPublic;
     private const BindingFlags All = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
@@ -186,6 +186,11 @@ internal static class PlagueSeverityBoundaryCases
             f.Owner.room = null;
             f.Call("DamagePulse", host, target);
             f.Owner.room = f.Room;
+            Near(0.75f, ((HealthState)target.State).health);
+            Near(1, f.Recovered); // C: an immediate direct pulse is suppressed inside the new window.
+            object state = State(host);
+            state.GetType().GetMethod("Advance", Private).Invoke(state, new object[] { 8d, true, true });
+            f.Call("DamagePulse", host, target);
             Near(0.25f, ((HealthState)target.State).health);
             Near(2.5, f.Recovered); // 1.0 Light pulse + 1.5 Heavy pulse; damage itself remains 2x.
             var empty = f.Creature(false);
@@ -193,6 +198,10 @@ internal static class PlagueSeverityBoundaryCases
             object emptyHost = f.Host(empty.abstractCreature);
             f.Call("SkillHit", empty, f.Owner);
             f.Owner.room = null;
+            f.Call("DamagePulse", emptyHost, empty);
+            Near(0, empty.AppliedDamage);
+            object emptyState = State(emptyHost);
+            emptyState.GetType().GetMethod("Advance", Private).Invoke(emptyState, new object[] { 8d, true, true });
             f.Call("DamagePulse", emptyHost, empty);
             Near(0.5, empty.AppliedDamage); // one heavy pulse; no reward for an empty/failed native hit is asserted by later pulse tests
         }),

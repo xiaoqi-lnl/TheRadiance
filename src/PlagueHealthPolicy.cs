@@ -5,6 +5,15 @@ namespace TheRadiance;
 internal static class PlagueHealthPolicy
 {
     internal const double DefaultEndurance = 1d;
+    // Match HealthState's native float boundary, including exactly 0.60f.
+    internal const float HeavyHealthFloor = 0.60f;
+
+    internal static void RestoreHeavyHealthFloor(Creature creature)
+    {
+        if (creature != null && !creature.dead && creature.State.alive &&
+            creature.State is HealthState health && !float.IsNaN(health.health) && !float.IsInfinity(health.health))
+            health.health = Math.Max(health.health, HeavyHealthFloor);
+    }
     private const double FullHealthMarker = 1d;
 
     // HealthState.health is a normalized current fraction, not cross-species HP.

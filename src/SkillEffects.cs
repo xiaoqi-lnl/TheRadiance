@@ -19,9 +19,11 @@ internal static class SkillEffectMath
         float damage, Creature.DamageType type, PlagueSystem plague, Vector2? momentum=null)
     {
         if (creature==null || chunk==null || owner==null || owner.dead || !Eligible(creature,owner)) return false;
-        plague.ExplicitSkillHit(creature,owner);
-        creature.SetKillTag(owner.abstractCreature);
-        creature.Violence(owner.mainBodyChunk, momentum, chunk, null, type, damage, 0f);
+        plague.ScopeSkillHit(creature, owner, () => {
+            plague.ExplicitSkillHit(creature,owner);
+            creature.SetKillTag(owner.abstractCreature);
+            creature.Violence(owner.mainBodyChunk, momentum, chunk, null, type, damage, 0f);
+        });
         return true;
     }
 }
