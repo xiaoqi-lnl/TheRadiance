@@ -13,6 +13,8 @@ internal static class Program
     private static int Main(string[] args)
     {
         var cases = new (string Name, Action Test)[] {
+            ("BigSpider HookGen typed static handler registers and detaches", BigSpiderTypedHookLifecycle),
+            ("Plague production C hook registration attaches every declared Violence event and detaches", PlagueHookRegistrationLifecycle),
             ("DamageDiag snapshots capture current rank and actual damage once per session event", FaceLaserPluginTests.DamageDiagnosticSnapshotsAreBounded),
             ("D1 HUD feedback dims and bobs real native food pips without changing channels", FaithHudFeedbackNativeCases.RunAll),
             ("Beam attachment cancels flight before native physics", FlightBeamTests.CancelBeforeNativeUpdate),
@@ -240,6 +242,62 @@ internal static class Program
         }
         Console.WriteLine($"{total - failed}/{total} native-boundary regressions passed");
         return failed == 0 && total > 0 ? 0 : 1;
+    }
+
+    private static void PlagueHookRegistrationLifecycle()
+    {
+        var messages = new System.Collections.Generic.List<string>();
+        var type = typeof(TheRadiance.Plugin).Assembly.GetType("TheRadiance.PlagueSystem", true);
+        var system = Activator.CreateInstance(type, BindingFlags.Instance | BindingFlags.NonPublic, null,
+            new object[] { new Func<Player, bool>(_ => false), new Func<Player, double, double>((_, amount) => amount),
+                0.25f, 1d, 5d, 30d, 120f, new Action<string>(messages.Add) }, null);
+        try
+        {
+            var hooksType = typeof(TheRadiance.Plugin).Assembly.GetType("TheRadiance.PlagueDamageHooks", true);
+            var damageHooks = hooksType.GetConstructor(BindingFlags.Instance | BindingFlags.NonPublic, null,
+                new[] { typeof(Action<Creature, Action>), typeof(Action<string>) }, null)
+                .Invoke(new object[] { new Action<Creature, Action>((_, action) => action()), new Action<string>(messages.Add) });
+            var events = (System.Collections.IEnumerable)hooksType.GetMethod("NativeEvents", BindingFlags.Static | BindingFlags.NonPublic).Invoke(null, null);
+            EventInfo bigSpider = null;
+            foreach (EventInfo candidate in events) if (candidate.DeclaringType.FullName == "On.BigSpider") bigSpider = candidate;
+            if (bigSpider != null)
+            {
+                Delegate adapter = (Delegate)hooksType.GetMethod("CreateHandler", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(damageHooks, new object[] { bigSpider });
+                Console.WriteLine("production adapter method=" + adapter.Method + " target=" + (adapter.Target == null ? "<null>" : adapter.Target.GetType().FullName) +
+                    " parameters=" + string.Join(",", adapter.Method.GetParameters().Select(p => p.ParameterType.FullName)));
+            }
+            try { type.GetMethod("Attach", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(system, null); }
+            catch (TargetInvocationException exception) { throw new Exception(string.Join("\n", messages) + "\n" + exception.InnerException); }
+            int count = 0;
+            foreach (EventInfo hook in events)
+            {
+                count++;
+                if (!messages.Contains("Plague C native hook registered: " + hook.DeclaringType.FullName + "." + hook.Name))
+                    throw new Exception("C registration log missing for " + hook.DeclaringType.FullName + "." + hook.Name);
+            }
+            if (count == 0) throw new Exception("No declared native Violence events were registered.");
+        }
+        finally
+        {
+            type.GetMethod("Detach", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(system, null);
+        }
+    }
+
+    private static void BigSpiderTypedHookLifecycle()
+    {
+        On.BigSpider.hook_Violence handler = BigSpiderViolenceProbe;
+        Console.WriteLine("typed handler method=" + handler.Method + " target=" + (handler.Target == null ? "<null>" : handler.Target.GetType().FullName) +
+            " parameters=" + string.Join(",", handler.Method.GetParameters().Select(p => p.ParameterType.FullName)));
+        On.BigSpider.Violence += handler;
+        try { On.BigSpider.Violence -= handler; }
+        catch { throw; }
+    }
+
+    private static void BigSpiderViolenceProbe(On.BigSpider.orig_Violence orig, BigSpider self,
+        BodyChunk source, Vector2? momentum, BodyChunk hitChunk, PhysicalObject.Appendage.Pos appendage,
+        Creature.DamageType type, float damage, float stun)
+    {
+        orig(self, source, momentum, hitChunk, appendage, type, damage, stun);
     }
 
     internal static T Bare<T>() => (T)FormatterServices.GetUninitializedObject(typeof(T));

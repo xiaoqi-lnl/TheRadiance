@@ -95,7 +95,7 @@ internal sealed class PlagueSystem
         this.deathRewardCap = deathRewardCap;
         this.burstRadius = burstRadius;
         this.log = log;
-        damageHooks = new PlagueDamageHooks(ScopeNativeDamage);
+        damageHooks = new PlagueDamageHooks(ScopeNativeDamage, log);
     }
 
     internal void Attach()

@@ -171,7 +171,9 @@ public sealed class Plugin : BaseUnityPlugin
         plague.ConfigureRingArt(new PlagueRingArt(auraImage.Value, deathImage.Value, ringRotation.Value,
             message => Logger.LogWarning(message)));
         plague.OwnerDamageMultiplier = player => (float)WeaknessFor(player).DamageMultiplier;
+        Logger.LogInfo("Initialization stage: registering Plague hooks (C damage interceptors first).");
         plague.Attach();
+        Logger.LogInfo("Initialization stage complete: Plague hooks registered.");
         var featherEnabled = Config.Bind("FeatherTail", "Enabled", true, "Render custom tail feathers when artwork is installed. Tail physics are unchanged.");
         var featherScale = Config.Bind("FeatherTail", "Scale", 1f,
             new ConfigDescription("Feather length multiplier.", new AcceptableValueRange<float>(0.25f, 3f)));
