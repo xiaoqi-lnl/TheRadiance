@@ -57,6 +57,8 @@ internal static class MeditationEyesTests
         int originalEyesClosedTime = player.eyesClosedTime;
         int draws = 0;
         int armExpectation = 0;
+        bool capturePausedRender = false, hasPausedRender = false;
+        Vector2 pausedRender = Vector2.zero;
         On.PlayerGraphics.orig_DrawSprites next = (self, leaser, camera, time, cameraPosition) => {
             Same(graphics, self);
             Equal(new Color(0.2f, 0.3f, 0.4f, 1f), graphics.lastBodyColor);
@@ -65,6 +67,14 @@ internal static class MeditationEyesTests
             Equal(expectedEyes, player.eyesClosedTime);
             if (armExpectation == 1) { Near(77.5, hands[0].pos.x); Near(122.5, hands[1].pos.x); }
             if (armExpectation == 2) { True(hands[0].pos.x < 91 && hands[0].pos.x > 77.5 && hands[1].pos.x > 109 && hands[1].pos.x < 122.5); }
+            if (capturePausedRender)
+            {
+                Vector2 rendered = Vector2.Lerp(hands[0].lastPos, hands[0].pos, time);
+                if (hasPausedRender && Vector2.Distance(pausedRender, rendered) > .001f)
+                    throw new Exception("native hand lerp drifted across paused timeStacker values");
+                pausedRender = rendered;
+                hasPausedRender = true;
+            }
             if (armExpectation == 3) { Near(91, hands[0].pos.x); Near(109, hands[1].pos.x); }
             draws++;
         };
@@ -77,7 +87,9 @@ internal static class MeditationEyesTests
         for (int i = 0; i < 4; i++) armStep.Invoke(armPose, new object[] { false, false });
         Set(game, "pauseUpdate", true);
         armExpectation = 2;
+        capturePausedRender = true;
         foreach (float stacker in new[] { 0f, .5f, 1f }) Invoke(draw, plugin, next, graphics, null, null, stacker, Vector2.zero);
+        capturePausedRender = false;
         armExpectation = 0;
         Equal(4, draws);
         Equal(new Vector2(91f, 87f), hands[0].pos);
@@ -144,7 +156,7 @@ internal static class MeditationEyesTests
     private static SlugcatHand TestHand(float x, float y)
     {
         var hand = (SlugcatHand)FormatterServices.GetUninitializedObject(typeof(SlugcatHand));
-        Set(hand, "pos", new Vector2(x, y)); Set(hand, "lastPos", new Vector2(x, y));
+        Set(hand, "pos", new Vector2(x, y)); Set(hand, "lastPos", new Vector2(x - 1f, y - .25f));
         Set(hand, "mode", Limb.Mode.Retracted); Set(hand, "retractCounter", 2); Set(hand, "reachedSnapPosition", true);
         return hand;
     }

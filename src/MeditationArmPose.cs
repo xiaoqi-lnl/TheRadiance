@@ -68,8 +68,8 @@ internal sealed class MeditationArmPose
         var right = new HandPose(hands[1]);
         try
         {
-            BlendPose(hands[0], left, leftShoulder + Vector2.left * HalfSpan, amount);
-            BlendPose(hands[1], right, rightShoulder + Vector2.right * HalfSpan, amount);
+            BlendPose(hands[0], left, leftShoulder + Vector2.left * HalfSpan, amount, drawStacker);
+            BlendPose(hands[1], right, rightShoulder + Vector2.right * HalfSpan, amount, drawStacker);
             draw();
         }
         finally
@@ -87,13 +87,15 @@ internal sealed class MeditationArmPose
         return Mathf.Clamp01(float.IsNaN(timeStacker) || float.IsInfinity(timeStacker) ? 1f : timeStacker);
     }
 
-    private static void BlendPose(SlugcatHand hand, HandPose native, Vector2 position, float amount)
+    private static void BlendPose(SlugcatHand hand, HandPose native, Vector2 position, float amount, float drawStacker)
     {
         hand.mode = Limb.Mode.HuntAbsolutePosition;
         hand.reachedSnapPosition = false;
         hand.retractCounter = 0;
-        hand.pos = Vector2.Lerp(native.Pos, position, amount);
-        hand.lastPos = Vector2.Lerp(native.LastPos, position, amount);
+        Vector2 nativeRenderPosition = Vector2.Lerp(native.LastPos, native.Pos, drawStacker);
+        Vector2 renderedPosition = Vector2.Lerp(nativeRenderPosition, position, amount);
+        hand.pos = renderedPosition;
+        hand.lastPos = renderedPosition;
     }
 
     private sealed class HandPose
