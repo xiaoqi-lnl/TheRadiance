@@ -8,10 +8,13 @@ try {
     $tick=$plugin.Methods | Where-Object Name -eq 'UpdateTeleport'
     if (!$tick -or !($player.Body.Instructions | Where-Object { $_.Operand -is [Mono.Cecil.MethodReference] -and $_.Operand.Name -eq 'UpdateTeleport' })) { throw 'PlayerUpdate does not call the production teleport input path.' }
     $ops=@($tick.Body.Instructions | Where-Object { $null -ne $_.Operand } | ForEach-Object { $_.Operand.ToString() })
-    if (!($ops -match 'ControlSetup::GetActive') -or !($ops -match 'ControlSetup::GetButton') -or !($ops -match 'TeleportSystem::Tick')) { throw 'Teleport must use player-specific active physical controls and the production session.' }
-    $button=@($tick.Body.Instructions | Where-Object { $_.Operand -is [Mono.Cecil.MethodReference] -and $_.Operand.Name -eq 'GetButton' })
+    if (!($ops -match 'PhysicalGrabDown') -or !($ops -match 'TeleportSystem::Tick')) { throw 'Teleport must use the player-specific physical Grab helper and production session.' }
+    $physical=$plugin.Methods | Where-Object Name -eq 'PhysicalGrabDown'
+    $physicalOps=@($physical.Body.Instructions | Where-Object { $null -ne $_.Operand } | ForEach-Object { $_.Operand.ToString() })
+    if (!($physicalOps -match 'ControlSetup::GetActive') -or !($physicalOps -match 'ControlSetup::GetButton')) { throw 'Physical Grab must use active remapped controls.' }
+    $button=@($physical.Body.Instructions | Where-Object { $_.Operand -is [Mono.Cecil.MethodReference] -and $_.Operand.Name -eq 'GetButton' })
     if ($button.Count -ne 1 -or $button[0].Previous.OpCode.Name -ne 'ldc.i4.3') { throw 'Teleport physical input must read remapped Grab action 3.' }
-    'PASS teleport input: native PlayerUpdate calls active player-specific physical Grab action 3'
+    'PASS teleport input: native PlayerUpdate uses active player-specific physical Grab action 3'
     foreach ($name in @('get_Consious','get_Sleeping','get_inShortcut','Creature::enteringShortCut','PhysicalObject::grabbedBy')) {
         if (!($ops -match [regex]::Escape($name))) { throw ('Teleport eligibility missing native state: ' + $name) }
     }
@@ -26,6 +29,7 @@ try {
     $cast=($assembly.MainModule.Types | Where-Object Name -eq 'TeleportSystem').Methods | Where-Object Name -eq 'TryCast'
     $castOps=@($cast.Body.Instructions | Where-Object { $null -ne $_.Operand } | ForEach-Object { $_.Operand.ToString() })
     if (!($castOps -match 'HardSetPosition') -or !($castOps -match 'FaithState::TrySpend') -or !($castOps -match 'ValidDestination')) { throw 'Teleport must revalidate, spend and synchronize actual native chunks.' }
+    if (!($castOps -match 'TeleportRestraints::ReleasePlayerRestraints') -or !($castOps -match 'TeleportGoldParticles::.ctor') -or !($castOps -match 'Room::AddObject')) { throw 'A committed teleport must release matching native restraints and add its room-owned gold effect.' }
     'PASS teleport contract: native eligibility, game cleanup and chunk relocation are wired'
     if (!($castOps -match 'PlayerInAntlers::playerDisconnected') -or !($castOps -match 'Player::playerInAntlers')) {
         throw 'Successful teleport must disconnect both sides of the native deer attachment.'

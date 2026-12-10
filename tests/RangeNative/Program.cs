@@ -188,6 +188,7 @@ internal static partial class Program
                 deer.playersInAntlers.RemoveAt(0);
                 Near(220,f.Owner.mainBodyChunk.pos.x); Near(2,f.Owner.mainBodyChunk.vel.x); Near(3,f.Owner.mainBodyChunk.vel.y);
             }),
+            ("Successful teleport releases only native player-bound restraints", TeleportNativeRestraints),
             ("Failed teleport leaves native deer attachment intact", () => {
                 var f=new Fixture(); OpenRoom(f.Room); Pair(f.Owner);
                 var deer=Bare<Deer>(); var link=Bare<Deer.PlayerInAntlers>();
@@ -1469,6 +1470,7 @@ internal static partial class Program
         TeleportTick(system, f.Owner, faith, true, true, false, new Vector2(1, 0));
         Near(220, f.Owner.bodyChunks[0].pos.x); Near(15, FaithLeft(faith));
         Equal(1, CountSkillAudioName("PlayerAppear"));
+        Equal(1, f.Room.updateList.FindAll(item => item.GetType().Name == "TeleportGoldParticles").Count);
         TeleportTick(system, f.Owner, faith, true, true, false, new Vector2(1, 0));
         Equal(1, CountSkillAudioName("PlayerAppear"));
 
@@ -2198,5 +2200,9 @@ public static class RoomSoundCallProbe
     public static float LastVolume, LastPitch;
     public static void Record(Room room, SoundID sound, Vector2 position, float volume, float pitch)
     { Count++; LastSound = sound; LastVolume = volume; LastPitch = pitch; }
+    public static void RecordNative(Room room, SoundID sound, Vector2 position, AbstractPhysicalObject source)
+    { Count++; LastSound = sound; }
+    public static ChunkSoundEmitter RecordChunk(Room room, SoundID sound, BodyChunk chunk)
+    { Count++; LastSound = sound; return null; }
     public static void Reset() { Count = 0; LastSound = default; LastVolume = LastPitch = 0f; }
 }

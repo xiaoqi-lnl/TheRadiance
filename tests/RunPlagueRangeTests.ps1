@@ -14,7 +14,7 @@ $patched = $false
 $module = $null
 $inputStream = $null
 $outputStream = $null
-function Patch-TestAssemblyMethod([string]$path,[string]$typeName,[string]$methodName,[int]$parameterCount,[string]$probeName,[string]$probeMethodName,[bool]$probeReturnsBool,[string[]]$parameterTypes) {
+function Patch-TestAssemblyMethod([string]$path,[string]$typeName,[string]$methodName,[int]$parameterCount,[string]$probeName,[string]$probeMethodName,[bool]$probeReturnsBool,[string[]]$parameterTypes,[string]$probeReturnType) {
     $fullPath=[IO.Path]::GetFullPath($path)
     if (!$fullPath.StartsWith($allowedDirectory,[StringComparison]::OrdinalIgnoreCase)) { throw "Refusing to patch test dependency outside RangeNative output: $fullPath" }
     $bytes=[IO.File]::ReadAllBytes($fullPath)
@@ -40,7 +40,7 @@ function Patch-TestAssemblyMethod([string]$path,[string]$typeName,[string]$metho
         $runnerRef=[Mono.Cecil.AssemblyNameReference]::new($runnerName.Name,$runnerName.Version)
         $testModule.AssemblyReferences.Add($runnerRef)
         $probeType=[Mono.Cecil.TypeReference]::new('', $probeName, $testModule, $runnerRef, $false)
-        $returnType=if($probeReturnsBool){$testModule.TypeSystem.Boolean}else{$testModule.TypeSystem.Void}
+        $returnType=if($probeReturnsBool){$testModule.TypeSystem.Boolean}elseif($probeReturnType){$testModule.ImportReference($testModule.GetType($probeReturnType))}else{$testModule.TypeSystem.Void}
         $probe=[Mono.Cecil.MethodReference]::new($probeMethodName,$returnType,$probeType)
         $probe.HasThis=$false
         if (!$target.IsStatic) { $probe.Parameters.Add([Mono.Cecil.ParameterDefinition]::new($testModule.ImportReference($target.DeclaringType))) }
@@ -88,6 +88,8 @@ try {
     # Instrument only isolated RangeNative copies so actual production methods exercise real call sites.
     Patch-TestAssemblyMethod (Join-Path $rangeDirectory 'TheRadiance.dll') 'TheRadiance.SkillAudio' 'Play' 3 'SkillAudioCallProbe' 'Play' $true $null
     Patch-TestAssemblyMethod (Join-Path $rangeDirectory 'Assembly-CSharp.dll') 'Room' 'PlaySound' 4 'RoomSoundCallProbe' 'Record' $false @('SoundID','UnityEngine.Vector2','System.Single','System.Single')
+    Patch-TestAssemblyMethod (Join-Path $rangeDirectory 'Assembly-CSharp.dll') 'Room' 'PlaySound' 3 'RoomSoundCallProbe' 'RecordNative' $false @('SoundID','UnityEngine.Vector2','AbstractPhysicalObject')
+    Patch-TestAssemblyMethod (Join-Path $rangeDirectory 'Assembly-CSharp.dll') 'Room' 'PlaySound' 2 'RoomSoundCallProbe' 'RecordChunk' $false @('SoundID','BodyChunk') 'ChunkSoundEmitter'
 
     $env:COMPlus_JitMinOpts = '1'
     if ($Filter) { & (Join-Path $rangeDirectory 'RangeNativeTests.exe') $Filter 2>&1 | ForEach-Object { Write-Host $_ } }

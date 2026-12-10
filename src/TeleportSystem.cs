@@ -113,7 +113,7 @@ internal sealed class TeleportSystem
         if(requested)
         {
             session.Weakness=WeaknessProfile?.Invoke(player)??DarknessProfile.Normal;session.HasWeakness=true;
-            session.DrawnValid=ValidDestination(room,player,session.Drawn,effectiveRange)&&session.State.Ready
+            session.DrawnValid=session.DrawnValid&&ValidDestination(room,player,session.Drawn,effectiveRange)&&session.State.Ready
                 &&faith.Remaining>0&&faith.Remaining>=session.Weakness.Cost(cost);
             requested=session.DrawnValid;
         }
@@ -164,6 +164,7 @@ internal sealed class TeleportSystem
 
     internal void Clear(RainWorldGame game)
     {
+        TeleportGoldParticles.Clear(game);
         foreach (Player player in new List<Player>(sessions.Keys))
             if (game == null || sessions[player].Game == game)
             {
@@ -213,6 +214,8 @@ internal sealed class TeleportSystem
         float range, double cost, double cooldown, Action<PlayerGraphics> resetFeathers)
     {
         if (!state.Ready || !ValidDestination(player.room, player, destination, range) || !faith.TrySpend(cost)) return false;
+        Room room = player.room;
+        TeleportRestraints.ReleasePlayerRestraints(room, player);
         Vector2 delta = destination - player.bodyChunks[0].pos;
         if (player.playerInAntlers != null)
         {
@@ -243,6 +246,7 @@ internal sealed class TeleportSystem
             resetFeathers?.Invoke(graphics);
         }
         state.Commit(cooldown);
+        room.AddObject(new TeleportGoldParticles(player, player.mainBodyChunk.pos));
         return true;
     }
 

@@ -66,6 +66,20 @@ internal static partial class Program
         Set(releaseSystem,"WeaknessProfile",ProfileProvider(0));
         TeleportTick(releaseSystem,releaseFixture.Owner,releaseFaith,true,true,false,Vector2.right);
         Near(220,releaseFixture.Owner.mainBodyChunk.pos.x);Near(15,FaithLeft(releaseFaith));
+        var darknessFixture=new Fixture();OpenRoom(darknessFixture.Room);Pair(darknessFixture.Owner);
+        var boundLizard=Make<Lizard>(darknessFixture.Room,280,100);
+        boundLizard.tongue=Bare<LizardTongue>();boundLizard.tongue.lizard=boundLizard;
+        boundLizard.tongue.attached=darknessFixture.Owner.mainBodyChunk;boundLizard.tongue.state=LizardTongue.State.Attatched;
+        darknessFixture.Room.updateList.Add(boundLizard);
+        var darknessSystem=NewTeleportSystem();Set(darknessSystem,"WeaknessProfile",ProfileProvider(3));
+        object darknessFaith=NewFaith(20);
+        TeleportTick(darknessSystem,darknessFixture.Owner,darknessFaith,true,true,true,Vector2.right);
+        DrawMarker(TeleportMarker(darknessFixture.Room),darknessFixture.Room);
+        TeleportTick(darknessSystem,darknessFixture.Owner,darknessFaith,true,true,false,Vector2.right);
+        for(int i=0;i<10;i++)TeleportTick(darknessSystem,darknessFixture.Owner,darknessFaith,true,true,false,Vector2.zero);
+        True(boundLizard.tongue.state==LizardTongue.State.Retracting&&boundLizard.tongue.attached==null);
+        Equal(1,darknessFixture.Room.updateList.FindAll(item=>item.GetType().Name=="TeleportGoldParticles").Count);
+        Near(11.25,FaithLeft(darknessFaith));
     }
     private static void DarknessPlagueNative()
     {
