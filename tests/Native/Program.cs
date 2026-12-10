@@ -14,6 +14,7 @@ internal static class Program
     {
         var cases = new (string Name, Action Test)[] {
             ("DamageDiag snapshots capture current rank and actual damage once per session event", FaceLaserPluginTests.DamageDiagnosticSnapshotsAreBounded),
+            ("D1 HUD feedback dims and bobs real native food pips without changing channels", FaithHudFeedbackNativeCases.RunAll),
             ("Beam attachment cancels flight before native physics", FlightBeamTests.CancelBeforeNativeUpdate),
             ("Beam body and animation states count as flight support", FlightBeamTests.SupportStates),
             ("Beam departure jump requires a fresh airborne press for flight", FlightBeamTests.JumpOffNeedsNewPress),

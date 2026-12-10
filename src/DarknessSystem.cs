@@ -82,7 +82,7 @@ internal sealed class DarknessSystem
         var s=For(player);
         if(enabled.Value)
         {
-            s.Sample=Sample(player,s.Sample);
+            if(TrySampleEnvironment(player,out double currentSample))s.Sample=currentSample;
             var bounds=new[]{thresholds[0].Value,thresholds[1].Value,thresholds[2].Value};
             Array.Sort(bounds);
             s.Band.Advance(s.Sample,dt,true,bounds,hysteresis.Value,dwell.Value);
@@ -165,11 +165,18 @@ internal sealed class DarknessSystem
         return "  "+level+"  FLIGHT "+(double.IsPositiveInfinity(remaining)?"INF":remaining<=1e-8?"FAITH "+overtimeRate.Value.ToString("F1",System.Globalization.CultureInfo.InvariantCulture)+"/s":remaining.ToString("F1",System.Globalization.CultureInfo.InvariantCulture)+"s");
     }
     internal int VisualTick(Player player)=>player?.abstractCreature==null?0:For(player).Ticks;
-    private double Sample(Player player,double previous)
+    internal bool TrySampleEnvironment(Player player,out double value)
     {
-        if(diagnostic.Value>=0)return diagnostic.Value;
-        Room room=player.room;if(room==null)return previous;
-        double ambient=previous;
+        value=0;
+        if(player?.abstractCreature==null)return false;
+        return TrySample(player,out value);
+    }
+    private bool TrySample(Player player,out double value)
+    {
+        value=0;
+        if(diagnostic.Value>=0){value=diagnostic.Value;return true;}
+        Room room=player.room;if(room==null)return false;
+        double ambient;
         if(!string.IsNullOrWhiteSpace(gradientRoom.Value)&&string.Equals(room.abstractRoom.name,gradientRoom.Value,StringComparison.OrdinalIgnoreCase))
             ambient=DarknessRules.Gradient(player.mainBodyChunk.pos.y,bottomY.Value,topY.Value,bottomDark.Value,topDark.Value);
         else
@@ -182,7 +189,7 @@ internal sealed class DarknessSystem
                     Vector2 q=player.mainBodyChunk.pos-camera.pos;
                     if(chosen==null&&q.x>=0&&q.y>=0&&q.x<=camera.sSize.x&&q.y<=camera.sSize.y)chosen=camera;
                 }
-            if(chosen==null)return previous;
+            if(chosen==null)return false;
             ambient=chosen.PaletteDarkness();
         }
         double exposure=0;
@@ -192,6 +199,7 @@ internal sealed class DarknessSystem
             bool own=light.noGameplayImpact||(light.tiedToObject is Player p&&isRadiance(p));
             exposure+=DarknessRules.Exposure(Vector2.Distance(player.mainBodyChunk.pos,light.Pos),light.Rad,light.Lightness,own);
         }
-        return DarknessRules.Effective(ambient,exposure);
+        value=DarknessRules.Effective(ambient,exposure);
+        return true;
     }
 }
