@@ -97,7 +97,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Plague range/render regressions failed.' }
 } finally {
     if ($module) { $module.Dispose() }
-    foreach($entry in $patchedAssemblies){[IO.File]::WriteAllBytes($entry.Path,$entry.Bytes)}
+    for($i=$patchedAssemblies.Count-1;$i -ge 0;$i--){$entry=$patchedAssemblies[$i];[IO.File]::WriteAllBytes($entry.Path,$entry.Bytes)}
     if ($inputStream) { $inputStream.Dispose() }
     if ($outputStream) { $outputStream.Dispose() }
     if ($patched) { [IO.File]::WriteAllBytes($testCoreModule, $originalBytes) }
