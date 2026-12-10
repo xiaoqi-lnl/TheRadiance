@@ -29,6 +29,7 @@ internal static class Program
             ("Face laser priority, exact spend, cooldown and true throw release run through Plugin.PlayerUpdate", FaceLaserPluginTests.ValidIntentAndLowFaithBlockSwordThroughPlayerUpdate),
             ("Curved feather mesh preserves artwork geometry", FeatherGraphicsTests.Run),
             ("Meditation closed-eye draw uses production graphics hook and restores native state", MeditationEyesTests.Run),
+            ("Meditation arm draw uses interpolated native shoulders and restores temporary pose", MeditationArmPoseTests.Run),
             ("C meditation presentation: real edge, pause, rank, independent views and room reset", MeditationPresentationTests.Run),
             ("C meditation presentation: actual PlayerUpdate edge and audio request boundary", FaceLaserPluginTests.MeditationPresentationThroughPlayerUpdate),
             ("Shared teleport preview, source-change cancellation, real pause observation and preparing mutual exclusion run through Plugin.PlayerUpdate", FaceLaserPluginTests.SharedTeleportMeditationThroughPlayerUpdate),

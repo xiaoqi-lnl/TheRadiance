@@ -47,6 +47,7 @@ public sealed class Plugin : BaseUnityPlugin
     private readonly ConditionalWeakTable<AbstractCreature, SwordAttackState> swordStates = new();
     private readonly ConditionalWeakTable<AbstractCreature, FlightState> flightStates = new();
     private readonly ConditionalWeakTable<Player, LightSource> meditationLights = new();
+    private static readonly ConditionalWeakTable<Player, MeditationArmPose> meditationArmPoses = new();
     private readonly ConditionalWeakTable<Player, MeditationTeleportGesture> meditationTeleportGestures = new();
     private ConfigEntry<KeyCode> faceLaserKey;
     private ConfigEntry<double> faceLaserCost, faceLaserTelegraph, faceLaserCooldown, faceLaserFlash;
@@ -561,6 +562,7 @@ public sealed class Plugin : BaseUnityPlugin
         bool depleted=faith.Tick(SimulationStep,active,meditate,meditationRecovery.Value);
         meditationPresentation?.Observe(self, room, room != null && simulationFrozen,
             faith.IsMeditating, hasTier ? currentTier : 0);
+        meditationArmPoses.GetValue(self, _ => new MeditationArmPose()).Step(faith.IsMeditating, simulationFrozen);
         if(wasMeditating!=faith.IsMeditating)Logger.LogInfo($"Meditation {(faith.IsMeditating?"started":"stopped")}: faith={faith.Remaining:F2}.");
         MirrorFood(self,faith);UpdateMeditationLight(self,faith.IsMeditating);
         plague.PlayerTick(self,faith.IsMeditating,canAttack && !input.BlockMeditation && !laserState.IsActive);
@@ -843,7 +845,11 @@ public sealed class Plugin : BaseUnityPlugin
         // maps FaceB through the active skin atlas, so no skin or input override is needed.
         int previousEyesClosedTime = player.eyesClosedTime;
         player.eyesClosedTime = Math.Max(previousEyesClosedTime, 2);
-        try { orig(self, sLeaser, rCam, timeStacker, camPos); }
+        try
+        {
+            meditationArmPoses.GetValue(player, _ => new MeditationArmPose())
+                .Draw(player, self, timeStacker, () => orig(self, sLeaser, rCam, timeStacker, camPos));
+        }
         finally { player.eyesClosedTime = previousEyesClosedTime; }
     }
 

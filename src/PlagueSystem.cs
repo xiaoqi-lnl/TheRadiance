@@ -8,7 +8,8 @@ namespace TheRadiance;
 
 internal sealed class PlagueSystem
 {
-    internal const float MeditationRadius = 85f;
+    internal const float MeditationRadius = 106.25f;
+    internal const float RepulsionRadius = 85f;
     internal Func<Player,float> OwnerDamageMultiplier;
     internal Func<Player,float> MeditationRadiusFor;
     private sealed class Host
@@ -309,7 +310,7 @@ internal sealed class PlagueSystem
             if (!InInfectionRange(creature, room, player.abstractCreature, center, radius)) continue;
             Infect(creature, player.abstractCreature);
             // Infection travels through terrain; physical repulsion still requires a clear path.
-            if ((creature.mainBodyChunk.pos - center).sqrMagnitude > MeditationRadius * MeditationRadius) continue;
+            if ((creature.mainBodyChunk.pos - center).sqrMagnitude > RepulsionRadius * RepulsionRadius) continue;
             if (!FlyingSword.ClearPath(room, center, creature.mainBodyChunk.pos)) continue;
             foreach (BodyChunk body in creature.bodyChunks)
             {
