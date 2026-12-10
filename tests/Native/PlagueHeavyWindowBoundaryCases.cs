@@ -91,12 +91,7 @@ internal static partial class PlagueSeverityBoundaryCases
         Type hooks = typeof(Plugin).Assembly.GetType("TheRadiance.PlagueDamageHooks")
             ?? throw new Exception("missing outermost native species damage hooks");
         object bridge = Activator.CreateInstance(hooks, All, null,
-            new object[] { new Action<Creature, Action>((c, action) => f.Call("ScopeNativeDamage", c, action)), null }, null);
-        MethodInfo attach = hooks.GetMethod("Attach", All);
-        MethodInfo detach = hooks.GetMethod("Detach", All);
-        attach.Invoke(bridge, null);
-        try
-        {
+            new object[] { new Action<Creature, Action>((c, action) => f.Call("ScopeNativeDamage", c, action)) }, null);
         MethodInfo create = hooks.GetMethod("CreateHandler", All);
         // Every installed native override must expose a compatible, constructible On adapter.
         var events = (System.Collections.Generic.IEnumerable<EventInfo>)hooks.GetMethod("NativeEvents",
@@ -141,8 +136,6 @@ internal static partial class PlagueSeverityBoundaryCases
         try { lizardHook(throws, lizard, null, null, lizard.mainBodyChunk, null, Creature.DamageType.Blunt, 0.2f, 0f); }
         catch (InvalidOperationException) { }
         Tick(f); Near(before - 0.025, Remaining(f.Host(lizard.abstractCreature)));
-        }
-        finally { detach.Invoke(bridge, null); }
     }
     private static void WindowLifecycle()
     {

@@ -19,8 +19,9 @@ internal sealed class PlagueDamageHooks
 
     private readonly Action<Creature, Action> scope;
     private readonly Action<string> log;
-    private static PlagueDamageHooks active;
     private readonly List<(EventInfo Event, Delegate Handler)> attached = new();
+
+    internal PlagueDamageHooks(Action<Creature, Action> scope) : this(scope, null) { }
 
     internal PlagueDamageHooks(Action<Creature, Action> scope, Action<string> log) { this.scope = scope; this.log = log; }
 
@@ -43,9 +44,9 @@ internal sealed class PlagueDamageHooks
         Type invokerType = typeof(OriginalInvoker<>).MakeGenericType(originalType);
         FieldInfo factoryField = invokerType.GetField(nameof(OriginalInvoker<Delegate>.Factory), BindingFlags.Static | BindingFlags.NonPublic);
         factoryField.GetValue(null); // Force factory construction during registration, not the first hit.
-        MethodInfo method = typeof(PlagueDamageHooks).GetMethod(nameof(HandleNativeDamage), BindingFlags.Static | BindingFlags.NonPublic)
+        MethodInfo method = typeof(PlagueDamageHooks).GetMethod(nameof(HandleNativeDamage), BindingFlags.Instance | BindingFlags.NonPublic)
             .MakeGenericMethod(originalType, parameters[1].ParameterType);
-        return Delegate.CreateDelegate(hook.EventHandlerType, method);
+        return Delegate.CreateDelegate(hook.EventHandlerType, this, method);
     }
 
     private static Func<Delegate, object[], Action> CreateOriginalInvoker(Type originalType)
@@ -60,19 +61,17 @@ internal sealed class PlagueDamageHooks
         return Expression.Lambda<Func<Delegate, object[], Action>>(action, original, arguments).Compile();
     }
 
-    private static void HandleNativeDamage<TOriginal, TCreature>(TOriginal original, TCreature self,
+    private void HandleNativeDamage<TOriginal, TCreature>(TOriginal original, TCreature self,
         BodyChunk source, UnityEngine.Vector2? momentum, BodyChunk hitChunk,
         PhysicalObject.Appendage.Pos appendage, Creature.DamageType type, float damage, float stun)
     {
         var arguments = new object[] { self, source, momentum, hitChunk, appendage, type, damage, stun };
         Action nativeCall = OriginalInvoker<TOriginal>.Factory((Delegate)(object)original, arguments);
-        active.scope((Creature)(object)self, nativeCall);
+        scope((Creature)(object)self, nativeCall);
     }
 
     internal void Attach()
     {
-        if (active != null && active != this) throw new InvalidOperationException("A PlagueDamageHooks instance is already attached.");
-        active = this;
         string current = "enumerating declared Violence overrides";
         EventInfo currentHook = null;
         try
@@ -102,6 +101,5 @@ internal sealed class PlagueDamageHooks
         for (int i = attached.Count - 1; i >= 0; i--)
             attached[i].Event.RemoveEventHandler(null, attached[i].Handler);
         attached.Clear();
-        if (active == this) active = null;
     }
 }

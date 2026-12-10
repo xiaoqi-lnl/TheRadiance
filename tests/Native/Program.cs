@@ -13,6 +13,7 @@ internal static class Program
     private static int Main(string[] args)
     {
         var cases = new (string Name, Action Test)[] {
+            ("Plague adapters retain their owning instance with no Attach and when stacked", PlagueAdapterInstanceOwnership),
             ("BigSpider HookGen typed static handler registers and detaches", BigSpiderTypedHookLifecycle),
             ("Plague production C hook registration attaches every declared Violence event and detaches", PlagueHookRegistrationLifecycle),
             ("DamageDiag snapshots capture current rank and actual damage once per session event", FaceLaserPluginTests.DamageDiagnosticSnapshotsAreBounded),
@@ -293,11 +294,67 @@ internal static class Program
         catch { throw; }
     }
 
+    private static void PlagueAdapterInstanceOwnership()
+    {
+        var hooksType = typeof(TheRadiance.Plugin).Assembly.GetType("TheRadiance.PlagueDamageHooks", true);
+        var constructor = hooksType.GetConstructor(BindingFlags.Instance | BindingFlags.NonPublic, null,
+            new[] { typeof(Action<Creature, Action>) }, null);
+        int firstScopes = 0, secondScopes = 0, nativeCalls = 0;
+        object first = constructor.Invoke(new object[] { new Action<Creature, Action>((_, action) => { firstScopes++; action(); }) });
+        object second = constructor.Invoke(new object[] { new Action<Creature, Action>((_, action) => { secondScopes++; action(); }) });
+        EventInfo hook = typeof(On.BigSpider).GetEvent("Violence");
+        MethodInfo create = hooksType.GetMethod("CreateHandler", BindingFlags.Instance | BindingFlags.NonPublic);
+        On.BigSpider.hook_Violence firstHandler = (On.BigSpider.hook_Violence)create.Invoke(first, new object[] { hook });
+        On.BigSpider.hook_Violence secondHandler = (On.BigSpider.hook_Violence)create.Invoke(second, new object[] { hook });
+        BigSpider target = Bare<NativeHookProbeBigSpider>();
+        var abstractCreature = Bare<AbstractCreature>();
+        Type fixtureType = typeof(PlagueSeverityBoundaryCases).GetNestedType("Fixture", BindingFlags.NonPublic);
+        abstractCreature.creatureTemplate = (CreatureTemplate)fixtureType
+            .GetMethod("Template", BindingFlags.Static | BindingFlags.NonPublic).Invoke(null, null);
+        abstractCreature.state = new HealthState(abstractCreature);
+        abstractCreature.realizedCreature = target;
+        target.abstractPhysicalObject = abstractCreature;
+        typeof(PhysicalObject).GetProperty("bodyChunks").GetSetMethod(true).Invoke(target,
+            new object[] { new[] { new BodyChunk(target, 0, Vector2.zero, 5f, 1f) } });
+        On.BigSpider.orig_Violence native = (self, source, momentum, chunk, appendage, type, damage, stun) => nativeCalls++;
+
+        // Original contract: a newly created adapter is immediately usable without global Attach.
+        secondHandler(native, target, null, null, null, null, Creature.DamageType.Blunt, 0f, 0f);
+        Equal(0, firstScopes); Equal(1, secondScopes); Equal(1, nativeCalls);
+
+        MethodInfo attach = hooksType.GetMethod("Attach", BindingFlags.Instance | BindingFlags.NonPublic);
+        MethodInfo detach = hooksType.GetMethod("Detach", BindingFlags.Instance | BindingFlags.NonPublic);
+        bool firstAttached = false, secondAttached = false;
+        try
+        {
+            attach.Invoke(first, null); firstAttached = true;
+            secondHandler = (On.BigSpider.hook_Violence)create.Invoke(second, new object[] { hook });
+            attach.Invoke(second, null); secondAttached = true;
+            target.Violence(null, null, target.mainBodyChunk, null, Creature.DamageType.Blunt, 0f, 0f);
+            Equal(1, firstScopes); Equal(2, secondScopes);
+
+            detach.Invoke(first, null); firstAttached = false;
+            target.Violence(null, null, target.mainBodyChunk, null, Creature.DamageType.Blunt, 0f, 0f);
+            Equal(1, firstScopes); Equal(3, secondScopes);
+        }
+        finally
+        {
+            if (secondAttached) detach.Invoke(second, null);
+            if (firstAttached) detach.Invoke(first, null);
+        }
+    }
+
     private static void BigSpiderViolenceProbe(On.BigSpider.orig_Violence orig, BigSpider self,
         BodyChunk source, Vector2? momentum, BodyChunk hitChunk, PhysicalObject.Appendage.Pos appendage,
         Creature.DamageType type, float damage, float stun)
     {
         orig(self, source, momentum, hitChunk, appendage, type, damage, stun);
+    }
+
+    private sealed class NativeHookProbeBigSpider : BigSpider
+    {
+        private NativeHookProbeBigSpider() : base(null, null) { }
+        public override void Stun(int st) { }
     }
 
     internal static T Bare<T>() => (T)FormatterServices.GetUninitializedObject(typeof(T));
