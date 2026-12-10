@@ -112,10 +112,18 @@ public sealed class Plugin : BaseUnityPlugin
         orbHoldSeconds = Config.Bind("HomingOrb", "HoldSeconds", .35d, new ConfigDescription("Hold L without a direction this long to launch the first homing orb; continue holding to repeat on cooldown.", new AcceptableValueRange<double>(.05, 2)));
         orbCost = Config.Bind("HomingOrb", "FaithCost", 6d, new ConfigDescription("Spent when a targetable orb launches.", new AcceptableValueRange<double>(0,100)));
         orbDamage = Config.Bind("HomingOrb", "Damage", 10f, new ConfigDescription("Configured explosion damage at current tiers 1–9; current tier 10 uses a fixed 10,000,000 base before environmental modifiers.", new AcceptableValueRange<float>(0,100)));
-        orbCooldown = Config.Bind("HomingOrb", "CooldownSeconds", 1.5d, new ConfigDescription("Active simulation cooldown after launch.", new AcceptableValueRange<double>(0,10)));
+        orbCooldown = Config.Bind("HomingOrb", "CooldownSeconds", 1d, new ConfigDescription("Active simulation cooldown after launch.", new AcceptableValueRange<double>(0,10)));
         orbRadius = Config.Bind("HomingOrb", "ExplosionRadius", 100f, new ConfigDescription("Explosion radius in room pixels.", new AcceptableValueRange<float>(10,400)));
-        orbSpeed = Config.Bind("HomingOrb", "SpeedPerTick", 12f, new ConfigDescription("Projectile speed per 40Hz simulation tick.", new AcceptableValueRange<float>(1,40)));
-        orbLifetime = Config.Bind("HomingOrb", "LifetimeSeconds", 4d, new ConfigDescription("Maximum active flight time.", new AcceptableValueRange<double>(.1,20)));
+        orbSpeed = Config.Bind("HomingOrb", "SpeedPerTick", 14.4f, new ConfigDescription("Projectile speed per 40Hz simulation tick.", new AcceptableValueRange<float>(1,40)));
+        orbLifetime = Config.Bind("HomingOrb", "LifetimeSeconds", OrbConfigMigration.DefaultLifetimeSeconds, new ConfigDescription("Maximum active flight time.", new AcceptableValueRange<double>(.1,20)));
+        var orbDefaultsVersion = Config.Bind("Migration", "HomingOrbDefaultsVersion", 0, "Versioned one-time migration marker for HomingOrb default tuning.");
+        int previousOrbDefaultsVersion = orbDefaultsVersion.Value;
+        OrbConfigDefaults orbDefaults = OrbConfigMigration.Migrate(previousOrbDefaultsVersion, orbCooldown.Value, orbSpeed.Value, orbLifetime.Value);
+        orbCooldown.Value = orbDefaults.CooldownSeconds;
+        orbSpeed.Value = orbDefaults.SpeedPerTick;
+        orbLifetime.Value = orbDefaults.LifetimeSeconds;
+        orbDefaultsVersion.Value = orbDefaults.MigrationVersion;
+        if (previousOrbDefaultsVersion < OrbConfigMigration.CurrentVersion) Config.Save();
         spikesCost = Config.Bind("GroundSpikes", "FaithCost", 8d, new ConfigDescription("Spent when floor spikes appear.", new AcceptableValueRange<double>(0,100)));
         spikesDamage = Config.Bind("GroundSpikes", "Damage", 10f, new ConfigDescription("Configured stab damage at current tiers 1–9; current tier 10 uses a fixed 10,000,000 base before environmental modifiers.", new AcceptableValueRange<float>(0,100)));
         spikesTelegraph = Config.Bind("GroundSpikes", "TelegraphSeconds", .3d, new ConfigDescription("Active-time warning before spikes rise.", new AcceptableValueRange<double>(0,3)));
@@ -733,7 +741,9 @@ public sealed class Plugin : BaseUnityPlugin
         UpdatableAndDeletable effect;
         switch(intent)
         {
-            case SkillIntent.Orb:effect=new HomingOrb(player,orbTarget,skills.Weakness.Damage(SkillDamageRules.ConfiguredAttackBase(player,orbDamage.Value)),orbRadius.Value,orbSpeed.Value,orbLifetime.Value,plague,item=>skillObjects.Add(item),skillArtwork?.Orb());break;
+            case SkillIntent.Orb:
+                int orbTier = DivineProgression.TryGetTier(player, out int currentOrbTier) ? currentOrbTier : 1;
+                effect=new HomingOrb(player,orbTarget,skills.Weakness.Damage(SkillDamageRules.ConfiguredAttackBase(player,orbDamage.Value)),orbRadius.Value,orbSpeed.Value,orbLifetime.Value,plague,item=>skillObjects.Add(item),skillArtwork?.Orb(),OrbWallWindowRules.TicksForTier(orbTier));break;
             case SkillIntent.GroundSpikes:effect=new GroundSpikesEffect(player,skills.Weakness.Damage(SkillDamageRules.ConfiguredAttackBase(player,spikesDamage.Value)),maxSpikeAnchors.Value,spikeSpacing.Value,spikeHeight.Value,spikeActiveTicks.Value,plague,skillArtwork?.Spike());if(!((GroundSpikesEffect)effect).HasAnyAnchor){skills.ClearCast();return;}break;
             case SkillIntent.SwordRain:effect=new SwordRainEffect(player,skills.Weakness.Damage(SkillDamageRules.ConfiguredAttackBase(player,rainDamage.Value)),RainLaneCount(player.room),rainWidth.Value,rainTravel.Value,plague,skillArtwork?.RainSword(),rainSwordRotate180.Value);break;
             default:skills.ClearCast();return;
