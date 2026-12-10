@@ -499,7 +499,7 @@ internal static class PlagueSeverityBoundaryCases
             creature.room = Room;
             typeof(Creature).GetProperty("dead").GetSetMethod(true).Invoke(creature, new object[] { false });
             typeof(Creature).GetProperty("grasps").GetSetMethod(true).Invoke(creature, new object[] { null });
-            creature.GetType().GetProperty("canBeHitByWeapons", All).GetSetMethod(true).Invoke(creature, new object[] { true });
+            creature.canBeHitByWeapons = true;
             SetChunks(creature);
             AbstractRoom.creatures.Add(abs);
             return creature;
@@ -563,8 +563,7 @@ internal static class PlagueSeverityBoundaryCases
 
         internal void SetArenaSession()
         {
-            Type arenaType = typeof(RainWorldGame).Assembly.GetType("ArenaGameSession", true);
-            object arena = FormatterServices.GetUninitializedObject(arenaType);
+            object arena = FormatterServices.GetUninitializedObject(typeof(SandboxGameSession));
             typeof(RainWorldGame).GetField("session", All).SetValue(Room.game, arena);
         }
 
@@ -644,7 +643,8 @@ internal static class PlagueSeverityBoundaryCases
             template.defaultRelationship = new CreatureTemplate.Relationship(CreatureTemplate.Relationship.Type.Ignores, 0f);
             template.quantified = true;
             template.mappedNodeTypes = new bool[1];
-            template.damageRestistances = new float[ExtEnum<Creature.DamageType>.values.Count, 2];
+            System.Runtime.CompilerServices.RuntimeHelpers.RunClassConstructor(typeof(global::Creature.DamageType).TypeHandle);
+            template.damageRestistances = new float[ExtEnum<global::Creature.DamageType>.values.Count, 2];
             template.relationships = new CreatureTemplate.Relationship[Math.Max(128, CreatureTemplate.Type.Slugcat.Index + 1)];
             for (int i = 0; i < template.relationships.Length; i++)
                 template.relationships[i] = new CreatureTemplate.Relationship(CreatureTemplate.Relationship.Type.Ignores, 0f);
