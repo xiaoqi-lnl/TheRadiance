@@ -13,7 +13,7 @@ internal static class ProgressionCases
             stage = SkillLearningRules.ObserveTier(stage, 7);
             stage = SkillLearningRules.ObserveTier(stage, 10);
             if (!SkillLearningRules.IsLearned(stage, RadianceSkill.FlyingSword) || !SkillLearningRules.IsLearned(stage, RadianceSkill.GroundSpikes) || !SkillLearningRules.IsLearned(stage, RadianceSkill.SwordRain)) throw new Exception("later unlock groups missing");
-            foreach (var sample in new[] { (1,85f,false,1f), (3,85f,false,1f), (4,127.5f,false,1f), (6,127.5f,false,1f), (7,170f,true,1f), (9,170f,true,1f), (10,255f,true,1.5f) })
+            foreach (var sample in new[] { (1,106.25f,false,1f), (3,106.25f,false,1f), (4,159.375f,false,1f), (6,159.375f,false,1f), (7,212.5f,true,1f), (9,212.5f,true,1f), (10,318.75f,true,1.5f) })
             {
                 Near(sample.Item2, SkillLearningRules.MeditationRadius(sample.Item1));
                 Equal(sample.Item3, SkillLearningRules.AllowsAirborneMeditation(sample.Item1));
