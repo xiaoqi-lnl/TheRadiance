@@ -3,6 +3,25 @@ using System.Globalization;
 
 var cases = new (string, Action)[] {
     ("Orb art fits arbitrary aspect ratios and rotates on active simulation time", OrbArtworkPresentationCases.RunAll),
+    ("Orb wall windows follow the launch tier and migrate old defaults once", () => {
+        Equal(80, OrbWallWindowRules.TicksForTier(1));
+        Equal(80, OrbWallWindowRules.TicksForTier(6));
+        Equal(160, OrbWallWindowRules.TicksForTier(7));
+        Equal(160, OrbWallWindowRules.TicksForTier(9));
+        Equal(240, OrbWallWindowRules.TicksForTier(10));
+        var migrated=OrbConfigMigration.Migrate(0,1.5d,12f);
+        Near(1,migrated.CooldownSeconds); NearFloat(14.4,migrated.SpeedPerTick); Equal(OrbConfigMigration.CurrentVersion,migrated.MigrationVersion);
+        var custom=OrbConfigMigration.Migrate(0,2d,16f);
+        Near(2,custom.CooldownSeconds); NearFloat(16,custom.SpeedPerTick);
+        var customCooldown=OrbConfigMigration.Migrate(0,2d,12f);
+        Near(2,customCooldown.CooldownSeconds); NearFloat(14.4,customCooldown.SpeedPerTick);
+        var customSpeed=OrbConfigMigration.Migrate(0,1.5d,16f);
+        Near(1,customSpeed.CooldownSeconds); NearFloat(16,customSpeed.SpeedPerTick);
+        var repeat=OrbConfigMigration.Migrate(migrated.MigrationVersion,migrated.CooldownSeconds,migrated.SpeedPerTick);
+        Near(1,repeat.CooldownSeconds); NearFloat(14.4,repeat.SpeedPerTick);
+        var markedOldValue=OrbConfigMigration.Migrate(OrbConfigMigration.CurrentVersion,1.5d,12f);
+        Near(1.5,markedOldValue.CooldownSeconds); NearFloat(12,markedOldValue.SpeedPerTick);
+    }),
     ("Face laser fires once after telegraph and spends at fire time", () => {
         var s=new FaceLaserState(); var f=new FaithState(4,0);
         Equal((int)FaceLaserAction.Started,(int)s.TryStart(true,true,0,-1,0.2));

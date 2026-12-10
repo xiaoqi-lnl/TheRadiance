@@ -66,6 +66,8 @@ internal static partial class Program
             ("Native spike anchors include solid floors and one-way floor tiles with room-wide cap and spacing", SkillSpikeAnchorsNative),
             ("Native homing orb retarget/explosion hits each eligible creature once with plague first", OrbNative),
             ("Production HomingOrb body impact reaches BigEel native damage at a distant tail chunk", BigEelOrbBodyHitNative),
+            ("Actual Plugin Orb launch captures current tier window and retains old learned access after downgrade", OrbLaunchTierSnapshotNative),
+            ("HomingOrb wall window snapshots 80, 160, and 240 active ticks and restores terrain collision", OrbWallWindowNative),
             ("Native orb explosion cannot pass through terrain, while sword rain pierces terrain once per creature", OrbAndRainTerrainNative),
             ("Sword rain uses configured active travel ticks for collision and interpolated draw without advancing while paused", SwordRainTimingNative),
             ("Actual Plugin laser dispatch holds faith during warning, spends once at spawn, and preserves zero-faith death", PluginSkillDispatchNative),
@@ -993,6 +995,94 @@ internal static partial class Program
     }
 
     private static int CountOrbBursts(Room room) => room.updateList.FindAll(x=>x.GetType().Name=="OrbBurstEffect").Count;
+
+    private static void OrbLaunchTierSnapshotNative()
+    {
+        var f=new Fixture();ClearTiles(f.Room);f.Owner.SlugCatClass=new SlugcatStats.Name("Radiance");
+        var target=(RangeCreature)Creature(f.Room,180,100);f.Room.abstractRoom.creatures.Add(target.abstractCreature);f.InstallSwordCallbacks();
+        var plugin=(TheRadiance.Plugin)Bare<TheRadiance.Plugin>();InitSkillDispatchPlugin(plugin,f);
+        SetConfig(plugin,"orbCost",6d);SetConfig(plugin,"orbCooldown",1d);SetConfig(plugin,"orbDamage",10f);
+        SetConfig(plugin,"orbRadius",100f);SetConfig(plugin,"orbSpeed",14.4f);SetConfig(plugin,"orbLifetime",10d);
+        var data=f.Owner.room.game.GetStorySession.saveState.deathPersistentSaveData;
+        data.unrecognizedSaveStrings.Clear();data.unrecognizedSaveStrings.Add("THERADIANCE_SKILL_LEARNING_V1<dpB>4");
+        var objects=(IList)typeof(TheRadiance.Plugin).GetField("skillObjects",Hidden).GetValue(plugin);
+        Type stateType=Plugin.GetType("TheRadiance.SkillPlayerState",true),orbType=Plugin.GetType("TheRadiance.HomingOrb",true);
+        object latestState=null;
+        object ResolveAtTier(int tier)
+        {
+            data.karma=tier-1;
+            object state=Activator.CreateInstance(stateType,true);
+            latestState=state;
+            Set(state,"Cast",Enum.Parse(Plugin.GetType("TheRadiance.SkillIntent",true),"Orb"));Set(state,"CastRoom",f.Room);
+            object faith=NewFaith(20);
+            typeof(TheRadiance.Plugin).GetMethod("ResolveSkill",Hidden).Invoke(plugin,new[]{(object)f.Owner,faith,state});
+            True(FaithLeft(faith)<20,"A learned Orb should still spend its configured launch cost.");
+            return objects.Cast<object>().Last(x=>x.GetType().Name=="HomingOrb");
+        }
+        object tierTen=ResolveAtTier(10);
+        Equal(240,(int)orbType.GetField("wallWindowTicks",Hidden).GetValue(tierTen));
+        Near(14.4,(float)orbType.GetField("speed",Hidden).GetValue(tierTen));
+        object tierOne=ResolveAtTier(1);
+        Equal(80,(int)orbType.GetField("wallWindowTicks",Hidden).GetValue(tierOne));
+        Equal(240,(int)orbType.GetField("wallWindowTicks",Hidden).GetValue(tierTen));
+        Equal(80,(int)orbType.GetField("wallWindowTicks",Hidden).GetValue(ResolveAtTier(6)));
+        Equal(160,(int)orbType.GetField("wallWindowTicks",Hidden).GetValue(ResolveAtTier(7)));
+        object tierNine=ResolveAtTier(9);
+        Equal(160,(int)orbType.GetField("wallWindowTicks",Hidden).GetValue(tierNine));
+        Near(1d,(double)stateType.GetField("OrbCooldown",Hidden).GetValue(latestState));
+        for(int tick=0;tick<39;tick++)stateType.GetMethod("TickCooldowns",Hidden).Invoke(latestState,new object[]{.025d});
+        True((double)stateType.GetField("OrbCooldown",Hidden).GetValue(latestState)>0,"Orb cooldown expired before 40 active ticks.");
+        stateType.GetMethod("TickCooldowns",Hidden).Invoke(latestState,new object[]{.025d});
+        Near(0,(double)stateType.GetField("OrbCooldown",Hidden).GetValue(latestState));
+
+        Set(f.Room.game,"pauseUpdate",true);
+        ((UpdatableAndDeletable)tierTen).Update(false);
+        Equal(0,(int)orbType.GetField("age",Hidden).GetValue(tierTen));
+        Set(f.Room.game,"pauseUpdate",false);
+        ((UpdatableAndDeletable)tierTen).Update(false);
+        Equal(1,(int)orbType.GetField("age",Hidden).GetValue(tierTen));
+    }
+
+    private static void OrbWallWindowNative()
+    {
+        foreach(int window in new[]{80,160,240})
+        {
+            var f=new Fixture();ClearTiles(f.Room);
+            for(int y=0;y<f.Room.TileHeight;y++)f.Room.Tiles[7,y].Terrain=Room.Tile.TerrainType.Solid;
+            var target=(RangeCreature)Creature(f.Room,300,100);
+            Type orbType=Plugin.GetType("TheRadiance.HomingOrb",true);
+            var orb=Activator.CreateInstance(orbType,Hidden,null,new object[]{f.Owner,target,10f,100f,12f,10d,f.Plague,null,null,window},null);
+            Set(orb,"target",null);Set(orb,"pos",new Vector2(130,100));Set(orb,"lastPos",new Vector2(130,100));Set(orb,"vel",Vector2.zero);
+            f.Room.AddObject((UpdatableAndDeletable)orb);
+            for(int tick=0;tick<window-1;tick++)((UpdatableAndDeletable)orb).Update(false);
+            Set(orb,"pos",new Vector2(130,100));Set(orb,"lastPos",new Vector2(130,100));Set(orb,"vel",new Vector2(12,0));
+            ((UpdatableAndDeletable)orb).Update(false);
+            Equal(window,(int)orbType.GetField("age",Hidden).GetValue(orb));
+            True(!((UpdatableAndDeletable)orb).slatedForDeletetion,"Orb expired before its tier's wall window ended.");
+            Vector2 crossed=(Vector2)orbType.GetField("pos",Hidden).GetValue(orb);
+            True(f.Room.GetTile(crossed).Solid,"The final active window tick did not permit entering solid terrain.");
+
+            var boundaryFixture=new Fixture();ClearTiles(boundaryFixture.Room);
+            for(int y=0;y<boundaryFixture.Room.TileHeight;y++)boundaryFixture.Room.Tiles[7,y].Terrain=Room.Tile.TerrainType.Solid;
+            var boundaryOrb=Activator.CreateInstance(orbType,Hidden,null,new object[]{boundaryFixture.Owner,target,10f,100f,12f,10d,boundaryFixture.Plague,null,null,window},null);
+            Set(boundaryOrb,"target",null);Set(boundaryOrb,"pos",new Vector2(130,100));Set(boundaryOrb,"lastPos",new Vector2(130,100));Set(boundaryOrb,"vel",Vector2.zero);
+            boundaryFixture.Room.AddObject((UpdatableAndDeletable)boundaryOrb);
+            for(int tick=0;tick<window;tick++)((UpdatableAndDeletable)boundaryOrb).Update(false);
+            Set(boundaryOrb,"pos",new Vector2(130,100));Set(boundaryOrb,"lastPos",new Vector2(130,100));Set(boundaryOrb,"vel",new Vector2(12,0));
+            Vector2? expectedWall=SharedPhysics.ExactTerrainRayTracePos(boundaryFixture.Room,new Vector2(130,100),new Vector2(142,100));
+            True(expectedWall.HasValue,"The terrain fixture did not expose the expected wall intersection.");
+            ((UpdatableAndDeletable)boundaryOrb).Update(false);
+            True(((UpdatableAndDeletable)boundaryOrb).slatedForDeletetion,"After the window, terrain collision from open space must return to normal.");
+            Vector2 impact=(Vector2)orbType.GetField("pos",Hidden).GetValue(boundaryOrb);
+            Near(expectedWall.Value.x,impact.x);Near(expectedWall.Value.y,impact.y);
+            Equal(1,CountOrbBursts(boundaryFixture.Room));
+
+            Set(orb,"pos",new Vector2(150,100));Set(orb,"lastPos",new Vector2(150,100));Set(orb,"vel",Vector2.zero);
+            ((UpdatableAndDeletable)orb).Update(false);
+            True(((UpdatableAndDeletable)orb).slatedForDeletetion,"An orb already embedded in solid terrain at window expiry must explode.");
+            Equal(1,CountOrbBursts(f.Room));
+        }
+    }
 
     // A bare actual BigEel with a minimal controlled template; this is not a game-constructed creature/template.
     private static BigEel MakeBigEelTarget(Room room,params Vector2[] positions)
