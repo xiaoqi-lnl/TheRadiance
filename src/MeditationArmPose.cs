@@ -6,15 +6,25 @@ namespace TheRadiance;
 internal sealed class MeditationArmPose
 {
     private const int PeriodTicks = 120;
-    private int phase;
+    private const int TransitionTicks = 8;
+    private int phase, openTicks, previousOpenTicks;
 
     internal float HalfSpan => 18f + 1.5f * Mathf.Sin(phase * (2f * Mathf.PI / PeriodTicks));
 
     internal void Step(bool meditating, bool frozen)
     {
         if (frozen) return;
-        if (!meditating) phase = 0;
-        else phase = (phase + 1) % PeriodTicks;
+        previousOpenTicks = openTicks;
+        if (meditating)
+        {
+            if (openTicks < TransitionTicks) openTicks++;
+            phase = (phase + 1) % PeriodTicks;
+        }
+        else if (openTicks > 0)
+        {
+            openTicks--;
+            if (openTicks == 0) phase = 0;
+        }
     }
 
     internal void Draw(Player player, PlayerGraphics graphics, float timeStacker, System.Action draw)
@@ -26,17 +36,18 @@ internal sealed class MeditationArmPose
             return;
         }
 
+        float drawStacker = DrawStacker(player, timeStacker);
         Vector2[,] positions = graphics.drawPositions;
         Vector2 body, hips;
         if (positions != null && positions.GetLength(0) > 1 && positions.GetLength(1) > 1)
         {
-            body = Vector2.Lerp(positions[0, 1], positions[0, 0], timeStacker);
-            hips = Vector2.Lerp(positions[1, 1], positions[1, 0], timeStacker);
+            body = Vector2.Lerp(positions[0, 1], positions[0, 0], drawStacker);
+            hips = Vector2.Lerp(positions[1, 1], positions[1, 0], drawStacker);
         }
         else if (player?.bodyChunks != null && player.bodyChunks.Length > 1)
         {
-            body = Vector2.Lerp(player.bodyChunks[0].lastPos, player.bodyChunks[0].pos, timeStacker);
-            hips = Vector2.Lerp(player.bodyChunks[1].lastPos, player.bodyChunks[1].pos, timeStacker);
+            body = Vector2.Lerp(player.bodyChunks[0].lastPos, player.bodyChunks[0].pos, drawStacker);
+            hips = Vector2.Lerp(player.bodyChunks[1].lastPos, player.bodyChunks[1].pos, drawStacker);
         }
         else
         {
@@ -44,15 +55,23 @@ internal sealed class MeditationArmPose
             return;
         }
 
+        float tickAmount = previousOpenTicks + (openTicks - previousOpenTicks) * drawStacker;
+        float linearAmount = Mathf.Clamp01(tickAmount / TransitionTicks);
+        float amount = linearAmount * linearAmount * (3f - 2f * linearAmount);
+        if (amount <= 0f) { draw(); return; }
+
         float angle = Custom.AimFromOneVectorToAnother(hips, body);
         float shoulderHalfWidth = 4.5f * Mathf.Abs(Mathf.Cos(angle / 360f * 2f * Mathf.PI));
         Vector2 leftShoulder = body + Custom.RotateAroundOrigo(new Vector2(-shoulderHalfWidth, -3.5f), angle);
         Vector2 rightShoulder = body + Custom.RotateAroundOrigo(new Vector2(shoulderHalfWidth, -3.5f), angle);
         var left = new HandPose(hands[0]);
         var right = new HandPose(hands[1]);
-        SetPose(hands[0], leftShoulder + Vector2.left * HalfSpan);
-        SetPose(hands[1], rightShoulder + Vector2.right * HalfSpan);
-        try { draw(); }
+        try
+        {
+            BlendPose(hands[0], left, leftShoulder + Vector2.left * HalfSpan, amount);
+            BlendPose(hands[1], right, rightShoulder + Vector2.right * HalfSpan, amount);
+            draw();
+        }
         finally
         {
             left.Restore();
@@ -60,18 +79,28 @@ internal sealed class MeditationArmPose
         }
     }
 
-    private static void SetPose(SlugcatHand hand, Vector2 position)
+    private static float DrawStacker(Player player, float timeStacker)
+    {
+        Room room = player?.room;
+        if (room?.game != null && SwordMath.IsSimulationPaused(
+            room.game.pauseMenu != null, room.game.pauseUpdate, room.game.GamePaused)) return 1f;
+        return Mathf.Clamp01(float.IsNaN(timeStacker) || float.IsInfinity(timeStacker) ? 1f : timeStacker);
+    }
+
+    private static void BlendPose(SlugcatHand hand, HandPose native, Vector2 position, float amount)
     {
         hand.mode = Limb.Mode.HuntAbsolutePosition;
         hand.reachedSnapPosition = false;
         hand.retractCounter = 0;
-        hand.pos = position;
-        hand.lastPos = position;
+        hand.pos = Vector2.Lerp(native.Pos, position, amount);
+        hand.lastPos = Vector2.Lerp(native.LastPos, position, amount);
     }
 
     private sealed class HandPose
     {
         private readonly SlugcatHand hand;
+        internal Vector2 Pos => pos;
+        internal Vector2 LastPos => lastPos;
         private readonly Vector2 pos, lastPos;
         private readonly Limb.Mode mode;
         private readonly int retractCounter;

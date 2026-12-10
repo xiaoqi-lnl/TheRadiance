@@ -48,15 +48,15 @@ internal sealed class FaithHudFeedback : IDisposable
     {
         enabled = config.Bind("FaithHudFeedback", "Enabled", true, "Enable low-faith and darkness visuals on Radiance food icons.");
         blinkEnabled = config.Bind("FaithHudFeedback", "BlinkEnabled", true, "Blink food icons below the low-faith threshold.");
-        darknessEnabled = config.Bind("FaithHudFeedback", "DarknessEnabled", true, "Dim and independently bob food icons in darkness.");
+        darknessEnabled = config.Bind("FaithHudFeedback", "DarknessEnabled", true, "Dim food icons in darkness; bob is driven by low faith.");
         threshold = Bind(config, "LowFaithThreshold", 20, 1, 100, "Faith value at or below which icon blinking begins.");
         blinkMinHz = Bind(config, "BlinkMinHz", .75, .1, 5, "Blink frequency at the threshold, in cycles per second.");
         blinkMaxHz = Bind(config, "BlinkMaxHz", 2.5, .1, 5, "Blink frequency near zero faith, in cycles per second.");
         blinkMinimumGain = Bind(config, "BlinkMinimumGain", .55, .2, 1, "Minimum icon brightness during a blink.");
         darknessStart = Bind(config, "DarknessStart", .15, 0, .95, "Environment darkness below which the HUD remains unchanged.");
         darknessMinimumGain = Bind(config, "DarknessMinimumGain", .45, .2, 1, "Icon brightness at full environmental darkness.");
-        bobPixels = Bind(config, "DarknessBobPixels", 1.5, 0, 6, "Maximum one-sided vertical icon motion in HUD pixels.");
-        bobHz = Bind(config, "DarknessBobHz", 2.2, .1, 5, "Vertical bob frequency, in cycles per second.");
+        bobPixels = Bind(config, "DarknessBobPixels", 1.5, 0, 6, "Maximum one-sided low-faith bob in HUD pixels (legacy DarknessBobPixels key).");
+        bobHz = Bind(config, "DarknessBobHz", 2.2, .1, 5, "Low-faith bob frequency, in cycles per second (legacy DarknessBobHz key).");
         responseSeconds = Bind(config, "DarknessResponseSeconds", .2, 0, 1, "Smoothing time for entering and leaving darkness.");
     }
 

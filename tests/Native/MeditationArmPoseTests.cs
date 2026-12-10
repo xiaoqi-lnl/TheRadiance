@@ -20,6 +20,15 @@ internal static class MeditationArmPoseTests
         var hands = new[] { Hand(91f, 87f, 90f, 87f, 4), Hand(109f, 87f, 110f, 87f, 5) };
         Set(graphics, "hands", hands);
         MethodInfo draw = poseType.GetMethod("Draw", All);
+        MethodInfo step = poseType.GetMethod("Step", All);
+        for (int i = 0; i < 4; i++) step.Invoke(pose, new object[] { true, false });
+        Invoke(draw, pose, player, graphics, 1f, () =>
+        {
+            True(hands[0].pos.x < 91f && hands[0].pos.x > 77.5f, "arm opening skipped its native-to-pose midpoint");
+            True(hands[1].pos.x > 109f && hands[1].pos.x < 122.5f, "right arm opening skipped its midpoint");
+        });
+        Restore(hands);
+        for (int i = 0; i < 116; i++) step.Invoke(pose, new object[] { true, false });
         Action observe = () =>
         {
             Near(67.5f, hands[0].pos.x); Near(86.5f, hands[0].pos.y);
@@ -32,6 +41,14 @@ internal static class MeditationArmPoseTests
 
         Invoke(draw, pose, player, graphics, 0f, observe);
         Restore(hands);
+        for (int i = 0; i < 4; i++) step.Invoke(pose, new object[] { false, false });
+        Invoke(draw, pose, player, graphics, 1f, () =>
+        {
+            True(hands[0].pos.x < 91f && hands[0].pos.x > 77.5f, "arm closing skipped its native-to-pose midpoint");
+            True(hands[1].pos.x > 109f && hands[1].pos.x < 122.5f, "right arm closing skipped its midpoint");
+        });
+        Restore(hands);
+        for (int i = 0; i < 120; i++) step.Invoke(pose, new object[] { true, false });
         CheckAnchor(draw, pose, player, graphics, 0.5f, 72.5f, 117.5f, 91.5f, hands);
         CheckAnchor(draw, pose, player, graphics, 1f, 77.5f, 122.5f, 96.5f, hands);
         CheckAnchor(draw, pose, player, graphics, 0.5f, 72.5f, 117.5f, 91.5f, hands); // second camera uses identical pose
@@ -52,15 +69,20 @@ internal static class MeditationArmPoseTests
         Restore(hands);
 
         PropertyInfo halfSpan = poseType.GetProperty("HalfSpan", All);
-        MethodInfo step = poseType.GetMethod("Step", All);
-                Near(18f, (float)halfSpan.GetValue(pose));
+        Near(18f, (float)halfSpan.GetValue(pose));
         step.Invoke(pose, new object[] { true, false });
         if ((float)halfSpan.GetValue(pose) <= 18f) throw new Exception("arm pose did not open during simulation");
         float openSpan = (float)halfSpan.GetValue(pose);
         step.Invoke(pose, new object[] { false, true }); // pause freezes the current phase even when input is suspended
         Near(openSpan, (float)halfSpan.GetValue(pose));
-        step.Invoke(pose, new object[] { false, false });
+        for (int i = 0; i < 8; i++) step.Invoke(pose, new object[] { false, false });
         Near(18f, (float)halfSpan.GetValue(pose));
+        Invoke(draw, pose, player, graphics, 1f, () =>
+        {
+            Near(91f, hands[0].pos.x); Near(87f, hands[0].pos.y);
+            Near(109f, hands[1].pos.x); Near(87f, hands[1].pos.y);
+        });
+        Restore(hands);
     }
 
     private static SlugcatHand Hand(float x, float y, float lastX, float lastY, int counter)
@@ -109,6 +131,7 @@ internal static class MeditationArmPoseTests
         throw new Exception("Could not initialize fixture member " + name);
     }
 
+    private static void True(bool value, string message) { if (!value) throw new Exception(message); }
     private static void Near(float expected, float actual) { if (Math.Abs(expected - actual) > 0.001f) throw new Exception($"expected {expected}, got {actual}"); }
     private static void Equal(object expected, object actual) { if (!object.Equals(expected, actual)) throw new Exception($"expected {expected}, got {actual}"); }
     private static void Equal(int expected, int actual) { if (expected != actual) throw new Exception($"expected {expected}, got {actual}"); }

@@ -139,13 +139,14 @@ internal sealed class FaithHudVisualState
         double t = Clamp01(float.IsNaN(timeStacker) || float.IsInfinity(timeStacker) ? 1 : timeStacker);
         double d = settings.DarknessEnabled ? previousDarkness + (darkness - previousDarkness) * t : 0;
         double phase = previousBlinkAngle + (blinkAngle - previousBlinkAngle) * t;
-        double u = settings.BlinkEnabled ? LowFaithFraction(currentFaith, settings.LowFaithThreshold) : 0;
+        double lowFaith = LowFaithFraction(currentFaith, settings.LowFaithThreshold);
+        double u = settings.BlinkEnabled ? lowFaith : 0;
         double blinkGain = u <= 0 ? 1 : 1 - u * (1 - settings.BlinkMinimumGain) * (1 - Math.Cos(phase)) * .5;
         double darknessGain = 1 - (1 - settings.DarknessMinimumGain) * d;
         double elapsedAtDraw = previousElapsed + (elapsed - previousElapsed) * t;
         double iconPhase = UnitHash(identitySeed, (uint)iconIndex, 0x9e3779b9u) * Math.PI * 2;
         double rate = .9 + UnitHash(identitySeed, (uint)iconIndex, 0x85ebca6bu) * .2;
-        double offsetY = d * settings.DarknessBobPixels * Math.Sin(Math.PI * 2 * settings.DarknessBobHz * rate * elapsedAtDraw + iconPhase);
+        double offsetY = lowFaith * settings.DarknessBobPixels * Math.Sin(Math.PI * 2 * settings.DarknessBobHz * rate * elapsedAtDraw + iconPhase);
         return new FaithHudFrame(blinkGain * darknessGain, darknessGain, offsetY);
     }
 

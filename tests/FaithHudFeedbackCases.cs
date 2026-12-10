@@ -26,35 +26,46 @@ internal static class FaithHudFeedbackCases
         Equal(0d, first.OffsetX);
 
         var calm = new FaithHudVisualState(1234);
-        calm.Advance(.025, true, 100, .15, settings);
-        Near(1d, calm.Sample(.5f, 100, 0, settings).Gain);
-        Equal(0d, calm.Sample(.5f, 100, 0, settings).OffsetY);
+        calm.Advance(.025, true, 10, .15, settings);
+        True(calm.Sample(.5f, 10, 0, settings).Gain > .99d); // low-faith blink remains enabled in bright conditions
+        True(Math.Abs(calm.Sample(.5f, 10, 0, settings).OffsetY) > .001d);
+        Equal(0d, calm.Sample(.5f, 20, 0, settings).OffsetY); // recovered threshold takes effect without another tick
+        var blinkOff = new FaithHudSettings(blinkEnabled: false);
+        var noBlink = new FaithHudVisualState(1234);
+        noBlink.Advance(.025, true, 10, 0, blinkOff);
+        Near(1d, noBlink.Sample(.5f, 10, 0, blinkOff).Gain);
+        True(Math.Abs(noBlink.Sample(.5f, 10, 0, blinkOff).OffsetY) > .001d);
 
         var dark = new FaithHudVisualState(1234);
-        for (var i = 0; i < 300; i++) dark.Advance(.025, true, 100, 1, settings);
-        var dark0 = dark.Sample(.5f, 100, 0, settings);
-        var dark1 = dark.Sample(.5f, 100, 1, settings);
-        var dark2 = dark.Sample(.5f, 100, 2, settings);
+        for (var i = 0; i < 300; i++) dark.Advance(.025, true, 10, 1, settings);
+        var dark0 = dark.Sample(.5f, 10, 0, settings);
+        var dark1 = dark.Sample(.5f, 10, 1, settings);
+        var dark2 = dark.Sample(.5f, 10, 2, settings);
         Near(.45, dark0.DarknessGain, 1e-5);
         Near(.45, dark1.DarknessGain, 1e-5);
         True(Math.Abs(dark0.OffsetY) <= 1.5);
         True(Math.Abs(dark1.OffsetY) <= 1.5);
         True(Math.Abs(dark2.OffsetY) <= 1.5);
         True(dark0.OffsetY != dark1.OffsetY || dark0.OffsetY != dark2.OffsetY);
-        Near(dark0.OffsetY, dark.Sample(.5f, 100, 0, settings).OffsetY);
+        Near(dark0.OffsetY, dark.Sample(.5f, 10, 0, settings).OffsetY);
 
-        dark.Advance(10, false, 100, 0, settings);
-        var darkPaused = dark.Sample(0, 100, 0, settings);
+        var highFaithDark = new FaithHudVisualState(1234);
+        for (var i = 0; i < 300; i++) highFaithDark.Advance(.025, true, 100, 1, settings);
+        Near(.45, highFaithDark.Sample(.5f, 100, 0, settings).DarknessGain, 1e-5);
+        Equal(0d, highFaithDark.Sample(.5f, 100, 0, settings).OffsetY);
+
+        dark.Advance(10, false, 10, 0, settings);
+        var darkPaused = dark.Sample(0, 10, 0, settings);
         foreach (float stacker in new[] { 0f, .5f, 1f })
         {
-            var paused = dark.Sample(stacker, 100, 0, settings);
+            var paused = dark.Sample(stacker, 10, 0, settings);
             Near(darkPaused.OffsetY, paused.OffsetY);
             Near(darkPaused.DarknessGain, paused.DarknessGain);
         }
 
         var disabled = new FaithHudSettings(enabled: false);
         dark.Advance(.025, true, 100, 1, disabled);
-        var off = dark.Sample(.5f, 100, 0, disabled);
+        var off = dark.Sample(.5f, 10, 0, disabled);
         Near(1, off.Gain);
         Equal(0, off.OffsetY);
         Near(1, off.DarknessGain);

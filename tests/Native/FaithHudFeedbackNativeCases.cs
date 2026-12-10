@@ -181,6 +181,7 @@ internal static class FaithHudFeedbackNativeCases
         diagnostic.Value = 1;
         for (int i = 0; i < 600; i++) Call(feedback, "Tick", player, highFaith, .025, true, environment);
         float darkFullFaithAlpha = DrawAlphaFor(player, highFaith, 1);
+        Near(first.DrawPos(1).y, first.circles[0].sprite.y, "high faith bobbed in full darkness");
         var secondPlayer = Uninitialized<Player>();
         var secondCreature = Uninitialized<AbstractCreature>();
         secondPlayer.abstractPhysicalObject = secondCreature;
@@ -191,11 +192,16 @@ internal static class FaithHudFeedbackNativeCases
         for (int i = 0; i < 600; i++) Call(feedback, "Tick", secondPlayer, secondFaith, .025, true, environment);
         float brightSecondPlayerAlpha = DrawAlphaFor(secondPlayer, secondFaith, 1);
         True(darkFullFaithAlpha < brightSecondPlayerAlpha, "players shared darkness HUD state");
+        var brightLowFaith = Activator.CreateInstance(faithType, All, null, new object[] { 10d, 0d }, null);
+        for (int i = 0; i < 601; i++) Call(feedback, "Tick", secondPlayer, brightLowFaith, .025, true, environment);
+        DrawAlphaFor(secondPlayer, brightLowFaith, 1);
+        True(Math.Abs(second.circles[0].sprite.y - second.DrawPos(1).y) > .05f || Math.Abs(second.circles[1].sprite.y - second.DrawPos(1).y) > .05f, "low faith did not bob native food pips in a bright room: " + (second.circles[0].sprite.y - second.DrawPos(1).y));
 
         float lowFaithAlphaBeforeRecovery = DrawAlphaFor(player, faith, 1);
         for (int i = 0; i < 4; i++) Call(feedback, "Tick", player, faith, .025, true, environment);
         float lowFaithAlertAlpha = DrawAlphaFor(player, faith, 1);
         float recoveredFaithAlpha = DrawAlphaFor(player, highFaith, 1);
+        Near(first.DrawPos(1).y, first.circles[0].sprite.y, "faith recovery without a new tick did not clear bob immediately");
         True(lowFaithAlertAlpha < recoveredFaithAlpha, "current faith crossing the threshold did not change the icon immediately");
         True(lowFaithAlphaBeforeRecovery >= 0, "low-faith sample was invalid");
 

@@ -140,6 +140,7 @@ DMS仍可调整骨架的长度/宽度；羽片跟随当前骨架，但PNG显示�
 - `[Faith] DecayPerSecond = 0.8`：每个模拟秒消耗量，范围 0～20；0 表示关闭自然消耗。
 - `[Meditation] Key = F`：按住冥想的键，可改为其他 Unity KeyCode（例如 C）。
 - `[Meditation] RecoveryPerSecond = 2.8`：每个模拟秒的额外回复量，范围 0～100；自然消耗仍会扣除。
+- `[FaithHudFeedback]`：信仰低于 `LowFaithThreshold`（默认20）时食物格上下轻摆；恢复到阈值后立即停止。`DarknessEnabled` 只控制暗区变暗，明亮处低信仰仍会轻摆，满信仰在全黑中也不摆。旧键 `DarknessBobPixels`／`DarknessBobHz` 为兼容保留，现在分别表示低信仰摆动幅度与频率；`BlinkEnabled` 只控制闪烁。
 
 以上为当前安装配置；插件内置默认仍为自然消耗 0.4、额外回复 2.4，现有配置优先生效。
 

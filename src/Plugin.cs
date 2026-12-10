@@ -851,15 +851,20 @@ public sealed class Plugin : BaseUnityPlugin
     {
         Player player = self?.owner as Player;
         if (player == null || !IsRadiance(player) || player.dead || !player.Consious
-            || !states.TryGetValue(player.abstractCreature, out FaithState state) || !state.IsMeditating)
+            || player.abstractCreature == null || !states.TryGetValue(player.abstractCreature, out FaithState state))
         {
             orig(self, sLeaser, rCam, timeStacker, camPos);
             return;
         }
 
-        // Native PlayerGraphics.DefaultFaceSprite selects the B (closed-eye) family when
-        // eyesClosedTime > 0. DMS captures that native frame name inside DrawSprites and
-        // maps FaceB through the active skin atlas, so no skin or input override is needed.
+        // The pose retains its closing tail after meditation stops; eyes use the live meditation state only.
+        if (!state.IsMeditating)
+        {
+            meditationArmPoses.GetValue(player, _ => new MeditationArmPose())
+                .Draw(player, self, timeStacker, () => orig(self, sLeaser, rCam, timeStacker, camPos));
+            return;
+        }
+
         int previousEyesClosedTime = player.eyesClosedTime;
         player.eyesClosedTime = Math.Max(previousEyesClosedTime, 2);
         try
@@ -869,7 +874,6 @@ public sealed class Plugin : BaseUnityPlugin
         }
         finally { player.eyesClosedTime = previousEyesClosedTime; }
     }
-
     private void CreatureViolence(On.Creature.orig_Violence orig, Creature self, BodyChunk source,
         Vector2? directionAndMomentum, BodyChunk hitChunk, PhysicalObject.Appendage.Pos hitAppendage,
         Creature.DamageType type, float damage, float stunBonus)
