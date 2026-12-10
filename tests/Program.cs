@@ -9,18 +9,22 @@ var cases = new (string, Action)[] {
         Equal(160, OrbWallWindowRules.TicksForTier(7));
         Equal(160, OrbWallWindowRules.TicksForTier(9));
         Equal(240, OrbWallWindowRules.TicksForTier(10));
-        var migrated=OrbConfigMigration.Migrate(0,1.5d,12f);
-        Near(1,migrated.CooldownSeconds); NearFloat(14.4,migrated.SpeedPerTick); Equal(OrbConfigMigration.CurrentVersion,migrated.MigrationVersion);
-        var custom=OrbConfigMigration.Migrate(0,2d,16f);
-        Near(2,custom.CooldownSeconds); NearFloat(16,custom.SpeedPerTick);
-        var customCooldown=OrbConfigMigration.Migrate(0,2d,12f);
-        Near(2,customCooldown.CooldownSeconds); NearFloat(14.4,customCooldown.SpeedPerTick);
-        var customSpeed=OrbConfigMigration.Migrate(0,1.5d,16f);
-        Near(1,customSpeed.CooldownSeconds); NearFloat(16,customSpeed.SpeedPerTick);
-        var repeat=OrbConfigMigration.Migrate(migrated.MigrationVersion,migrated.CooldownSeconds,migrated.SpeedPerTick);
-        Near(1,repeat.CooldownSeconds); NearFloat(14.4,repeat.SpeedPerTick);
-        var markedOldValue=OrbConfigMigration.Migrate(OrbConfigMigration.CurrentVersion,1.5d,12f);
-        Near(1.5,markedOldValue.CooldownSeconds); NearFloat(12,markedOldValue.SpeedPerTick);
+        var migrated=OrbConfigMigration.Migrate(0,1.5d,12f,4d);
+        Near(1,migrated.CooldownSeconds); NearFloat(14.4,migrated.SpeedPerTick); Near(8,migrated.LifetimeSeconds); Equal(OrbConfigMigration.CurrentVersion,migrated.MigrationVersion);
+        var custom=OrbConfigMigration.Migrate(0,2d,16f,6d);
+        Near(2,custom.CooldownSeconds); NearFloat(16,custom.SpeedPerTick); Near(6,custom.LifetimeSeconds);
+        var customCooldown=OrbConfigMigration.Migrate(0,2d,12f,5d);
+        Near(2,customCooldown.CooldownSeconds); NearFloat(14.4,customCooldown.SpeedPerTick); Near(5,customCooldown.LifetimeSeconds);
+        var customSpeed=OrbConfigMigration.Migrate(0,1.5d,16f,5d);
+        Near(1,customSpeed.CooldownSeconds); NearFloat(16,customSpeed.SpeedPerTick); Near(5,customSpeed.LifetimeSeconds);
+        var versionOne=OrbConfigMigration.Migrate(1,1.5d,12f,4d);
+        Near(1.5,versionOne.CooldownSeconds); NearFloat(12,versionOne.SpeedPerTick); Near(8,versionOne.LifetimeSeconds); Equal(OrbConfigMigration.CurrentVersion,versionOne.MigrationVersion);
+        var repeat=OrbConfigMigration.Migrate(migrated.MigrationVersion,migrated.CooldownSeconds,migrated.SpeedPerTick,migrated.LifetimeSeconds);
+        Near(1,repeat.CooldownSeconds); NearFloat(14.4,repeat.SpeedPerTick); Near(8,repeat.LifetimeSeconds);
+        var markedOldValue=OrbConfigMigration.Migrate(OrbConfigMigration.CurrentVersion,1.5d,12f,4d);
+        Near(1.5,markedOldValue.CooldownSeconds); NearFloat(12,markedOldValue.SpeedPerTick); Near(4,markedOldValue.LifetimeSeconds);
+        var fresh=OrbConfigMigration.Migrate(0,1d,14.4f,OrbConfigMigration.DefaultLifetimeSeconds);
+        Near(1,fresh.CooldownSeconds); NearFloat(14.4,fresh.SpeedPerTick); Near(8,fresh.LifetimeSeconds);
     }),
     ("Face laser fires once after telegraph and spends at fire time", () => {
         var s=new FaceLaserState(); var f=new FaithState(4,0);

@@ -68,6 +68,7 @@ internal static partial class Program
             ("Production HomingOrb body impact reaches BigEel native damage at a distant tail chunk", BigEelOrbBodyHitNative),
             ("Actual Plugin Orb launch captures current tier window and retains old learned access after downgrade", OrbLaunchTierSnapshotNative),
             ("HomingOrb wall window snapshots 80, 160, and 240 active ticks and restores terrain collision", OrbWallWindowNative),
+            ("Default eight-second tier-ten Orb retains its wall window, pause-safe time, and expiry", OrbDefaultLifetimeNative),
             ("Native orb explosion cannot pass through terrain, while sword rain pierces terrain once per creature", OrbAndRainTerrainNative),
             ("Sword rain uses configured active travel ticks for collision and interpolated draw without advancing while paused", SwordRainTimingNative),
             ("Actual Plugin laser dispatch holds faith during warning, spends once at spawn, and preserves zero-faith death", PluginSkillDispatchNative),
@@ -1002,7 +1003,7 @@ internal static partial class Program
         var target=(RangeCreature)Creature(f.Room,180,100);f.Room.abstractRoom.creatures.Add(target.abstractCreature);f.InstallSwordCallbacks();
         var plugin=(TheRadiance.Plugin)Bare<TheRadiance.Plugin>();InitSkillDispatchPlugin(plugin,f);
         SetConfig(plugin,"orbCost",6d);SetConfig(plugin,"orbCooldown",1d);SetConfig(plugin,"orbDamage",10f);
-        SetConfig(plugin,"orbRadius",100f);SetConfig(plugin,"orbSpeed",14.4f);SetConfig(plugin,"orbLifetime",10d);
+        SetConfig(plugin,"orbRadius",100f);SetConfig(plugin,"orbSpeed",14.4f);SetConfig(plugin,"orbLifetime",8d);
         var data=f.Owner.room.game.GetStorySession.saveState.deathPersistentSaveData;
         data.unrecognizedSaveStrings.Clear();data.unrecognizedSaveStrings.Add("THERADIANCE_SKILL_LEARNING_V1<dpB>4");
         var objects=(IList)typeof(TheRadiance.Plugin).GetField("skillObjects",Hidden).GetValue(plugin);
@@ -1021,6 +1022,7 @@ internal static partial class Program
         }
         object tierTen=ResolveAtTier(10);
         Equal(240,(int)orbType.GetField("wallWindowTicks",Hidden).GetValue(tierTen));
+        Equal(320,(int)orbType.GetField("lifetimeTicks",Hidden).GetValue(tierTen));
         Near(14.4,(float)orbType.GetField("speed",Hidden).GetValue(tierTen));
         object tierOne=ResolveAtTier(1);
         Equal(80,(int)orbType.GetField("wallWindowTicks",Hidden).GetValue(tierOne));
@@ -1082,6 +1084,41 @@ internal static partial class Program
             True(((UpdatableAndDeletable)orb).slatedForDeletetion,"An orb already embedded in solid terrain at window expiry must explode.");
             Equal(1,CountOrbBursts(f.Room));
         }
+    }
+
+    private static void OrbDefaultLifetimeNative()
+    {
+        Type orbType=Plugin.GetType("TheRadiance.HomingOrb",true);
+        var wallFixture=new Fixture();ClearTiles(wallFixture.Room);
+        for(int y=0;y<wallFixture.Room.TileHeight;y++)wallFixture.Room.Tiles[7,y].Terrain=Room.Tile.TerrainType.Solid;
+        var wallTarget=(RangeCreature)Creature(wallFixture.Room,300,100);
+        var wallOrb=Activator.CreateInstance(orbType,Hidden,null,new object[]{wallFixture.Owner,wallTarget,10f,100f,12f,8d,wallFixture.Plague,null,null,240},null);
+        Set(wallOrb,"target",null);Set(wallOrb,"pos",new Vector2(130,100));Set(wallOrb,"lastPos",new Vector2(130,100));Set(wallOrb,"vel",Vector2.zero);
+        wallFixture.Room.AddObject((UpdatableAndDeletable)wallOrb);
+        Equal(320,(int)orbType.GetField("lifetimeTicks",Hidden).GetValue(wallOrb));
+        Set(wallFixture.Room.game,"pauseUpdate",true);((UpdatableAndDeletable)wallOrb).Update(false);
+        Equal(0,(int)orbType.GetField("age",Hidden).GetValue(wallOrb));Set(wallFixture.Room.game,"pauseUpdate",false);
+        for(int tick=0;tick<239;tick++)((UpdatableAndDeletable)wallOrb).Update(false);
+        Set(wallOrb,"pos",new Vector2(130,100));Set(wallOrb,"lastPos",new Vector2(130,100));Set(wallOrb,"vel",new Vector2(12,0));
+        ((UpdatableAndDeletable)wallOrb).Update(false);
+        Equal(240,(int)orbType.GetField("age",Hidden).GetValue(wallOrb));
+        True(!((UpdatableAndDeletable)wallOrb).slatedForDeletetion&&wallFixture.Room.GetTile((Vector2)orbType.GetField("pos",Hidden).GetValue(wallOrb)).Solid,
+            "The tier-ten wall window should remain open for all 240 active ticks.");
+        ((UpdatableAndDeletable)wallOrb).Update(false);
+        Equal(241,(int)orbType.GetField("age",Hidden).GetValue(wallOrb));
+        True(((UpdatableAndDeletable)wallOrb).slatedForDeletetion,"Terrain collision should resume at tick 241 with 79 ticks of lifetime remaining.");
+
+        var lifeFixture=new Fixture();ClearTiles(lifeFixture.Room);
+        var lifeTarget=(RangeCreature)Creature(lifeFixture.Room,300,100);
+        var lifeOrb=Activator.CreateInstance(orbType,Hidden,null,new object[]{lifeFixture.Owner,lifeTarget,10f,100f,12f,8d,lifeFixture.Plague,null,null,240},null);
+        Set(lifeOrb,"target",null);Set(lifeOrb,"pos",new Vector2(130,100));Set(lifeOrb,"lastPos",new Vector2(130,100));Set(lifeOrb,"vel",Vector2.zero);
+        lifeFixture.Room.AddObject((UpdatableAndDeletable)lifeOrb);
+        for(int tick=0;tick<320;tick++)((UpdatableAndDeletable)lifeOrb).Update(false);
+        Equal(320,(int)orbType.GetField("age",Hidden).GetValue(lifeOrb));
+        True(!((UpdatableAndDeletable)lifeOrb).slatedForDeletetion,"An eight-second Orb should remain active through its 320th simulation tick.");
+        ((UpdatableAndDeletable)lifeOrb).Update(false);
+        Equal(321,(int)orbType.GetField("age",Hidden).GetValue(lifeOrb));
+        True(((UpdatableAndDeletable)lifeOrb).slatedForDeletetion,"The Orb should be cleaned up on the active tick after its 320-tick lifetime.");
     }
 
     // A bare actual BigEel with a minimal controlled template; this is not a game-constructed creature/template.

@@ -13,25 +13,36 @@ internal readonly struct OrbConfigDefaults
 {
     internal double CooldownSeconds { get; }
     internal float SpeedPerTick { get; }
+    internal double LifetimeSeconds { get; }
     internal int MigrationVersion { get; }
 
-    internal OrbConfigDefaults(double cooldownSeconds, float speedPerTick, int migrationVersion)
+    internal OrbConfigDefaults(double cooldownSeconds, float speedPerTick, double lifetimeSeconds, int migrationVersion)
     {
         CooldownSeconds = cooldownSeconds;
         SpeedPerTick = speedPerTick;
+        LifetimeSeconds = lifetimeSeconds;
         MigrationVersion = migrationVersion;
     }
 }
 
 internal static class OrbConfigMigration
 {
-    internal const int CurrentVersion = 1;
+    internal const int CurrentVersion = 2;
+    internal const double DefaultLifetimeSeconds = 8d;
 
-    internal static OrbConfigDefaults Migrate(int version, double cooldownSeconds, float speedPerTick)
+    internal static OrbConfigDefaults Migrate(int version, double cooldownSeconds, float speedPerTick, double lifetimeSeconds)
     {
-        if (version >= CurrentVersion) return new OrbConfigDefaults(cooldownSeconds, speedPerTick, version);
-        if (cooldownSeconds == 1.5d) cooldownSeconds = 1d;
-        if (speedPerTick == 12f) speedPerTick = 14.4f;
-        return new OrbConfigDefaults(cooldownSeconds, speedPerTick, CurrentVersion);
+        if (version < 1)
+        {
+            if (cooldownSeconds == 1.5d) cooldownSeconds = 1d;
+            if (speedPerTick == 12f) speedPerTick = 14.4f;
+            version = 1;
+        }
+        if (version < 2)
+        {
+            if (lifetimeSeconds == 4d) lifetimeSeconds = DefaultLifetimeSeconds;
+            version = 2;
+        }
+        return new OrbConfigDefaults(cooldownSeconds, speedPerTick, lifetimeSeconds, version);
     }
 }

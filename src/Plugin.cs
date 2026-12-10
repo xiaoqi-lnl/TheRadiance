@@ -112,14 +112,15 @@ public sealed class Plugin : BaseUnityPlugin
         orbCooldown = Config.Bind("HomingOrb", "CooldownSeconds", 1d, new ConfigDescription("Active simulation cooldown after launch.", new AcceptableValueRange<double>(0,10)));
         orbRadius = Config.Bind("HomingOrb", "ExplosionRadius", 100f, new ConfigDescription("Explosion radius in room pixels.", new AcceptableValueRange<float>(10,400)));
         orbSpeed = Config.Bind("HomingOrb", "SpeedPerTick", 14.4f, new ConfigDescription("Projectile speed per 40Hz simulation tick.", new AcceptableValueRange<float>(1,40)));
-        var orbDefaultsVersion = Config.Bind("Migration", "HomingOrbDefaultsVersion", 0, "One-time migration marker for HomingOrb default tuning.");
+        orbLifetime = Config.Bind("HomingOrb", "LifetimeSeconds", OrbConfigMigration.DefaultLifetimeSeconds, new ConfigDescription("Maximum active flight time.", new AcceptableValueRange<double>(.1,20)));
+        var orbDefaultsVersion = Config.Bind("Migration", "HomingOrbDefaultsVersion", 0, "Versioned one-time migration marker for HomingOrb default tuning.");
         int previousOrbDefaultsVersion = orbDefaultsVersion.Value;
-        OrbConfigDefaults orbDefaults = OrbConfigMigration.Migrate(previousOrbDefaultsVersion, orbCooldown.Value, orbSpeed.Value);
+        OrbConfigDefaults orbDefaults = OrbConfigMigration.Migrate(previousOrbDefaultsVersion, orbCooldown.Value, orbSpeed.Value, orbLifetime.Value);
         orbCooldown.Value = orbDefaults.CooldownSeconds;
         orbSpeed.Value = orbDefaults.SpeedPerTick;
+        orbLifetime.Value = orbDefaults.LifetimeSeconds;
         orbDefaultsVersion.Value = orbDefaults.MigrationVersion;
         if (previousOrbDefaultsVersion < OrbConfigMigration.CurrentVersion) Config.Save();
-        orbLifetime = Config.Bind("HomingOrb", "LifetimeSeconds", 4d, new ConfigDescription("Maximum active flight time.", new AcceptableValueRange<double>(.1,20)));
         spikesCost = Config.Bind("GroundSpikes", "FaithCost", 8d, new ConfigDescription("Spent when floor spikes appear.", new AcceptableValueRange<double>(0,100)));
         spikesDamage = Config.Bind("GroundSpikes", "Damage", 10f, new ConfigDescription("Configured stab damage at current tiers 1–9; current tier 10 uses a fixed 10,000,000 base before environmental modifiers.", new AcceptableValueRange<float>(0,100)));
         spikesTelegraph = Config.Bind("GroundSpikes", "TelegraphSeconds", .3d, new ConfigDescription("Active-time warning before spikes rise.", new AcceptableValueRange<double>(0,3)));
