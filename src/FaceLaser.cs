@@ -56,9 +56,11 @@ internal sealed class FaceLaser : CosmeticSprite
             if (hitChunk == null) continue;
             hit.Add(creature);
             Vector2 hitPosition = hitChunk.pos;
-            plague.ExplicitSkillHit(creature, owner);
-            creature.SetKillTag(owner.abstractCreature);
-            creature.Violence(null, null, hitChunk, null, Creature.DamageType.Blunt, damage, 0f);
+            plague.ScopeSkillHit(creature, owner, () => {
+                plague.ExplicitSkillHit(creature, owner);
+                creature.SetKillTag(owner.abstractCreature);
+                creature.Violence(null, null, hitChunk, null, Creature.DamageType.Blunt, damage, 0f);
+            });
             SkillAudio.PlayLaserHit(firingRoom, hitPosition);
         }
         // The beam extends beyond the room for rendering; only its in-room span is visible.
