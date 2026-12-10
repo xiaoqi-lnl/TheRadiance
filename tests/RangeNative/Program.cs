@@ -49,6 +49,7 @@ internal static partial class Program
             ("Darkness infection scales actual damage and zero scale does no hit", DarknessPlagueNative),
             ("Darkness actual sword respects preparation and one multiplied payment", DarknessSwordNative),
             ("Darkness native sensor excludes self light and preserves base faith drain", DarknessSensorNative),
+            ("D1 HUD environment sampling ignores gameplay immunity and honors lights and camera availability", FaithHudEnvironmentSamplingNative),
             ("Darkness body pose does not accumulate across repeated views and missing graphics", DarknessShiverNative),
             ("SkillAudio derives the active mod root from the actual plugin DLL layout", SkillAudioModRootNative),
             ("Actual FaceLaser Fire emits one success sound and a rejected fire emits none", LaserAudioEventNative),

@@ -2,6 +2,7 @@ using TheRadiance;
 using System.Globalization;
 
 var cases = new (string, Action)[] {
+    ("Faith HUD visual feedback rules and simulation clock", FaithHudFeedbackCases.RunAll),
     ("Orb art fits arbitrary aspect ratios and rotates on active simulation time", OrbArtworkPresentationCases.RunAll),
     ("Face laser fires once after telegraph and spends at fire time", () => {
         var s=new FaceLaserState(); var f=new FaithState(4,0);

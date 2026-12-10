@@ -27,6 +27,7 @@ public sealed class Plugin : BaseUnityPlugin
     private readonly ConditionalWeakTable<AbstractCreature, FaithState> states = new();
     private readonly Dictionary<FoodMeter, FLabel> labels = new();
     private DarknessSystem darkness;
+    private FaithHudFeedback faithHudFeedback;
     private MeditationPresentation meditationPresentation;
     private DarknessProfile WeaknessFor(Player player) => darkness?.Profile(player) ?? DarknessProfile.Normal;
     private ConfigEntry<double> initialFaith;
@@ -73,6 +74,7 @@ public sealed class Plugin : BaseUnityPlugin
     private void OnEnable()
     {
         darkness = new DarknessSystem(Config, IsRadiance);
+        faithHudFeedback = new FaithHudFeedback(Config);
         SkillAudio.Attach(Config, SkillAudio.ModRootFromPluginLocation(Info.Location), message => Logger.LogWarning(message));
         meditationPresentation = new MeditationPresentation(message => Logger.LogWarning(message));
         On.RainWorld.OnModsInit += DmsModsInit;
@@ -226,6 +228,8 @@ public sealed class Plugin : BaseUnityPlugin
 
     private void OnDisable()
     {
+        faithHudFeedback?.Dispose();
+        faithHudFeedback = null;
         meditationPresentation?.Clear();
         meditationPresentation = null;
         DamageDiagnostics.Clear();
@@ -567,6 +571,7 @@ public sealed class Plugin : BaseUnityPlugin
         MirrorFood(self,faith);UpdateMeditationLight(self,faith.IsMeditating);
         plague.PlayerTick(self,faith.IsMeditating,canAttack && !input.BlockMeditation && !laserState.IsActive);
         if(depleted){Logger.LogInfo("Radiance faith depleted: triggering death.");self.Die();}
+        faithHudFeedback?.Tick(self,faith,SimulationStep,active && !depleted && !self.dead,darkness);
     }
 
     private bool TryFireDarkVolley(Player self,Room room,PhysicalObject target,bool attacking,bool canAttack,
@@ -1060,11 +1065,14 @@ public sealed class Plugin : BaseUnityPlugin
             label.color = state.Remaining <= 20 ? new Color(1f, 0.4f, 0.2f) : new Color(1f, 0.86f, 0.5f);
             label.alpha = 1f;
         }
-        orig(self, timeStacker);
+        if (IsRadiance(player) && !self.IsPupFoodMeter && faithHudFeedback != null)
+            faithHudFeedback.Draw(self, player, StateFor(player), timeStacker, () => orig(self, timeStacker));
+        else orig(self, timeStacker);
     }
 
     private void ClearFoodMeter(On.HUD.FoodMeter.orig_ClearSprites orig, FoodMeter self)
     {
+        faithHudFeedback?.Clear(self);
         if (labels.TryGetValue(self, out FLabel label))
         {
             label.RemoveFromContainer();
