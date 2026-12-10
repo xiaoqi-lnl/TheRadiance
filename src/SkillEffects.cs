@@ -19,9 +19,11 @@ internal static class SkillEffectMath
         float damage, Creature.DamageType type, PlagueSystem plague, Vector2? momentum=null)
     {
         if (creature==null || chunk==null || owner==null || owner.dead || !Eligible(creature,owner)) return false;
-        plague.ExplicitSkillHit(creature,owner);
-        creature.SetKillTag(owner.abstractCreature);
-        creature.Violence(owner.mainBodyChunk, momentum, chunk, null, type, damage, 0f);
+        plague.ScopeSkillHit(creature, owner, () => {
+            plague.ExplicitSkillHit(creature,owner);
+            creature.SetKillTag(owner.abstractCreature);
+            creature.Violence(owner.mainBodyChunk, momentum, chunk, null, type, damage, 0f);
+        });
         return true;
     }
 }
@@ -59,17 +61,23 @@ internal sealed class SkillWarning : CosmeticSprite
 }
 internal sealed class HomingOrb : CosmeticSprite
 {
-    private readonly Player owner; private readonly PlagueSystem plague; private readonly Action<UpdatableAndDeletable> track; private readonly FAtlasElement artwork; private readonly OrbArtworkClock artworkClock=new(); private readonly float damage,explosionRadius,speed; private readonly int lifetimeTicks; private readonly HashSet<AbstractCreature> hit=new(); private Creature target; private int age; private bool exploded;
-    internal HomingOrb(Player owner,Creature target,float damage,float explosionRadius,float speed,double lifetimeSeconds,PlagueSystem plague,Action<UpdatableAndDeletable> track=null):this(owner,target,damage,explosionRadius,speed,lifetimeSeconds,plague,track,null){}
-    internal HomingOrb(Player owner,Creature target,float damage,float explosionRadius,float speed,double lifetimeSeconds,PlagueSystem plague,Action<UpdatableAndDeletable> track,FAtlasElement artwork){this.owner=owner;this.artwork=artwork;this.target=target;this.damage=damage;this.explosionRadius=explosionRadius;this.speed=speed;this.lifetimeTicks=Math.Max(1,Mathf.RoundToInt((float)lifetimeSeconds*40f));this.plague=plague;this.track=track;pos=lastPos=Plugin.FaceLaserHeadOrigin(owner,(target.mainBodyChunk.pos-owner.mainBodyChunk.pos).normalized);vel=(target.mainBodyChunk.pos-pos).normalized*speed;if(vel.sqrMagnitude<0.01f)vel=Vector2.up*speed;}
+    private readonly Player owner; private readonly PlagueSystem plague; private readonly Action<UpdatableAndDeletable> track; private readonly FAtlasElement artwork; private readonly OrbArtworkClock artworkClock=new(); private readonly float damage,explosionRadius,speed; private readonly int lifetimeTicks,wallWindowTicks; private readonly HashSet<AbstractCreature> hit=new(); private Creature target; private int age; private bool exploded;
+    internal HomingOrb(Player owner,Creature target,float damage,float explosionRadius,float speed,double lifetimeSeconds,PlagueSystem plague,Action<UpdatableAndDeletable> track=null):this(owner,target,damage,explosionRadius,speed,lifetimeSeconds,plague,track,null,0){}
+    internal HomingOrb(Player owner,Creature target,float damage,float explosionRadius,float speed,double lifetimeSeconds,PlagueSystem plague,Action<UpdatableAndDeletable> track,FAtlasElement artwork):this(owner,target,damage,explosionRadius,speed,lifetimeSeconds,plague,track,artwork,0){}
+    internal HomingOrb(Player owner,Creature target,float damage,float explosionRadius,float speed,double lifetimeSeconds,PlagueSystem plague,Action<UpdatableAndDeletable> track,FAtlasElement artwork,int wallWindowTicks){this.owner=owner;this.artwork=artwork;this.target=target;this.damage=damage;this.explosionRadius=explosionRadius;this.speed=speed;this.lifetimeTicks=Math.Max(1,Mathf.RoundToInt((float)lifetimeSeconds*40f));this.wallWindowTicks=Math.Max(0,wallWindowTicks);this.plague=plague;this.track=track;pos=lastPos=Plugin.FaceLaserHeadOrigin(owner,(target.mainBodyChunk.pos-owner.mainBodyChunk.pos).normalized);vel=(target.mainBodyChunk.pos-pos).normalized*speed;if(vel.sqrMagnitude<0.01f)vel=Vector2.up*speed;}
     public override void Update(bool eu)
     {
         if(owner.dead||owner.room!=room||owner.inShortcut||owner.enteringShortCut.HasValue){Destroy();return;}if(SwordMath.IsSimulationPaused(room.game.pauseMenu!=null,room.game.pauseUpdate,room.game.GamePaused))return;
         if(++age>lifetimeTicks){Destroy();return;} if(!SkillEffectMath.Eligible(target,owner))target=NearestTarget();
         if(target!=null){Vector2 aim=target.mainBodyChunk.pos-pos;if(aim.sqrMagnitude>1)vel=Vector2.Lerp(vel,aim.normalized*speed,.16f);if(vel.sqrMagnitude>1)vel=vel.normalized*speed;}
         lastPos=pos;pos+=vel;
-        Vector2? wall=SharedPhysics.ExactTerrainRayTracePos(room,lastPos,pos);
-        if(wall.HasValue){pos=wall.Value;Explode();return;}
+        if(age>wallWindowTicks)
+        {
+            if(room.GetTile(lastPos).Solid){pos=lastPos;Explode();return;}
+            Vector2? wall=SharedPhysics.ExactTerrainRayTracePos(room,lastPos,pos);
+            if(wall.HasValue){pos=wall.Value;Explode();return;}
+            if(room.GetTile(pos).Solid){Explode();return;}
+        }
         if(pos.x<0||pos.y<0||pos.x>room.PixelWidth||pos.y>room.PixelHeight){Destroy();return;}
         foreach(AbstractCreature abs in room.abstractRoom.creatures){Creature c=abs.realizedCreature;if(!SkillEffectMath.Eligible(c,owner))continue;foreach(BodyChunk chunk in c.bodyChunks)if(SkillEffectMath.DistanceToSegment(chunk.pos,lastPos,pos)<=chunk.rad+5){pos=chunk.pos;Explode();return;}}
     }

@@ -13,7 +13,11 @@ internal static class Program
     private static int Main(string[] args)
     {
         var cases = new (string Name, Action Test)[] {
+            ("Plague adapters retain their owning instance with no Attach and when stacked", PlagueAdapterInstanceOwnership),
+            ("BigSpider HookGen typed static handler registers and detaches", BigSpiderTypedHookLifecycle),
+            ("Plague production C hook registration attaches every declared Violence event and detaches", PlagueHookRegistrationLifecycle),
             ("DamageDiag snapshots capture current rank and actual damage once per session event", FaceLaserPluginTests.DamageDiagnosticSnapshotsAreBounded),
+            ("D1 HUD feedback dims and bobs real native food pips without changing channels", FaithHudFeedbackNativeCases.RunAll),
             ("Beam attachment cancels flight before native physics", FlightBeamTests.CancelBeforeNativeUpdate),
             ("Beam body and animation states count as flight support", FlightBeamTests.SupportStates),
             ("Beam departure jump requires a fresh airborne press for flight", FlightBeamTests.JumpOffNeedsNewPress),
@@ -29,6 +33,7 @@ internal static class Program
             ("Face laser priority, exact spend, cooldown and true throw release run through Plugin.PlayerUpdate", FaceLaserPluginTests.ValidIntentAndLowFaithBlockSwordThroughPlayerUpdate),
             ("Curved feather mesh preserves artwork geometry", FeatherGraphicsTests.Run),
             ("Meditation closed-eye draw uses production graphics hook and restores native state", MeditationEyesTests.Run),
+            ("Meditation arm draw uses interpolated native shoulders and restores temporary pose", MeditationArmPoseTests.Run),
             ("C meditation presentation: real edge, pause, rank, independent views and room reset", MeditationPresentationTests.Run),
             ("C meditation presentation: actual PlayerUpdate edge and audio request boundary", FaceLaserPluginTests.MeditationPresentationThroughPlayerUpdate),
             ("Shared teleport preview, source-change cancellation, real pause observation and preparing mutual exclusion run through Plugin.PlayerUpdate", FaceLaserPluginTests.SharedTeleportMeditationThroughPlayerUpdate),
@@ -228,7 +233,7 @@ internal static class Program
         cases = cases.Concat(ProgressionBoundaryCases.Cases).ToArray();
         cases = cases.Concat(SwordVolleyBoundaryCases.Cases).ToArray();
         cases = cases.Concat(SwordTrajectoryBoundaryCases.Cases).ToArray();
-        cases = cases.Concat(PlagueSeverityBoundaryCases.Cases).ToArray();
+        cases = cases.Concat(PlagueSeverityBoundaryCases.Cases).Concat(PlagueSeverityBoundaryCases.CWindowCases).ToArray();
         int total = 0, failed = 0;
         foreach (var test in cases) {
             if (args.Length > 0 && test.Name.IndexOf(args[0], StringComparison.OrdinalIgnoreCase) < 0) continue;
@@ -238,6 +243,118 @@ internal static class Program
         }
         Console.WriteLine($"{total - failed}/{total} native-boundary regressions passed");
         return failed == 0 && total > 0 ? 0 : 1;
+    }
+
+    private static void PlagueHookRegistrationLifecycle()
+    {
+        var messages = new System.Collections.Generic.List<string>();
+        var type = typeof(TheRadiance.Plugin).Assembly.GetType("TheRadiance.PlagueSystem", true);
+        var system = Activator.CreateInstance(type, BindingFlags.Instance | BindingFlags.NonPublic, null,
+            new object[] { new Func<Player, bool>(_ => false), new Func<Player, double, double>((_, amount) => amount),
+                0.25f, 1d, 5d, 30d, 120f, new Action<string>(messages.Add) }, null);
+        try
+        {
+            var hooksType = typeof(TheRadiance.Plugin).Assembly.GetType("TheRadiance.PlagueDamageHooks", true);
+            var damageHooks = hooksType.GetConstructor(BindingFlags.Instance | BindingFlags.NonPublic, null,
+                new[] { typeof(Action<Creature, Action>), typeof(Action<string>) }, null)
+                .Invoke(new object[] { new Action<Creature, Action>((_, action) => action()), new Action<string>(messages.Add) });
+            var events = (System.Collections.IEnumerable)hooksType.GetMethod("NativeEvents", BindingFlags.Static | BindingFlags.NonPublic).Invoke(null, null);
+            EventInfo bigSpider = null;
+            foreach (EventInfo candidate in events) if (candidate.DeclaringType.FullName == "On.BigSpider") bigSpider = candidate;
+            if (bigSpider != null)
+            {
+                Delegate adapter = (Delegate)hooksType.GetMethod("CreateHandler", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(damageHooks, new object[] { bigSpider });
+                Console.WriteLine("production adapter method=" + adapter.Method + " target=" + (adapter.Target == null ? "<null>" : adapter.Target.GetType().FullName) +
+                    " parameters=" + string.Join(",", adapter.Method.GetParameters().Select(p => p.ParameterType.FullName)));
+            }
+            try { type.GetMethod("Attach", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(system, null); }
+            catch (TargetInvocationException exception) { throw new Exception(string.Join("\n", messages) + "\n" + exception.InnerException); }
+            int count = 0;
+            foreach (EventInfo hook in events)
+            {
+                count++;
+                if (!messages.Contains("Plague C native hook registered: " + hook.DeclaringType.FullName + "." + hook.Name))
+                    throw new Exception("C registration log missing for " + hook.DeclaringType.FullName + "." + hook.Name);
+            }
+            if (count == 0) throw new Exception("No declared native Violence events were registered.");
+        }
+        finally
+        {
+            type.GetMethod("Detach", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(system, null);
+        }
+    }
+
+    private static void BigSpiderTypedHookLifecycle()
+    {
+        On.BigSpider.hook_Violence handler = BigSpiderViolenceProbe;
+        Console.WriteLine("typed handler method=" + handler.Method + " target=" + (handler.Target == null ? "<null>" : handler.Target.GetType().FullName) +
+            " parameters=" + string.Join(",", handler.Method.GetParameters().Select(p => p.ParameterType.FullName)));
+        On.BigSpider.Violence += handler;
+        try { On.BigSpider.Violence -= handler; }
+        catch { throw; }
+    }
+
+    private static void PlagueAdapterInstanceOwnership()
+    {
+        var hooksType = typeof(TheRadiance.Plugin).Assembly.GetType("TheRadiance.PlagueDamageHooks", true);
+        var constructor = hooksType.GetConstructor(BindingFlags.Instance | BindingFlags.NonPublic, null,
+            new[] { typeof(Action<Creature, Action>) }, null);
+        int firstScopes = 0, secondScopes = 0, nativeCalls = 0;
+        object first = constructor.Invoke(new object[] { new Action<Creature, Action>((_, action) => { firstScopes++; action(); }) });
+        object second = constructor.Invoke(new object[] { new Action<Creature, Action>((_, action) => { secondScopes++; action(); }) });
+        EventInfo hook = typeof(On.BigSpider).GetEvent("Violence");
+        MethodInfo create = hooksType.GetMethod("CreateHandler", BindingFlags.Instance | BindingFlags.NonPublic);
+        On.BigSpider.hook_Violence firstHandler = (On.BigSpider.hook_Violence)create.Invoke(first, new object[] { hook });
+        On.BigSpider.hook_Violence secondHandler = (On.BigSpider.hook_Violence)create.Invoke(second, new object[] { hook });
+        BigSpider target = Bare<NativeHookProbeBigSpider>();
+        var abstractCreature = Bare<AbstractCreature>();
+        Type fixtureType = typeof(PlagueSeverityBoundaryCases).GetNestedType("Fixture", BindingFlags.NonPublic);
+        abstractCreature.creatureTemplate = (CreatureTemplate)fixtureType
+            .GetMethod("Template", BindingFlags.Static | BindingFlags.NonPublic).Invoke(null, null);
+        abstractCreature.state = new HealthState(abstractCreature);
+        abstractCreature.realizedCreature = target;
+        target.abstractPhysicalObject = abstractCreature;
+        typeof(PhysicalObject).GetProperty("bodyChunks").GetSetMethod(true).Invoke(target,
+            new object[] { new[] { new BodyChunk(target, 0, Vector2.zero, 5f, 1f) } });
+        On.BigSpider.orig_Violence native = (self, source, momentum, chunk, appendage, type, damage, stun) => nativeCalls++;
+
+        // Original contract: a newly created adapter is immediately usable without global Attach.
+        secondHandler(native, target, null, null, null, null, Creature.DamageType.Blunt, 0f, 0f);
+        Equal(0, firstScopes); Equal(1, secondScopes); Equal(1, nativeCalls);
+
+        MethodInfo attach = hooksType.GetMethod("Attach", BindingFlags.Instance | BindingFlags.NonPublic);
+        MethodInfo detach = hooksType.GetMethod("Detach", BindingFlags.Instance | BindingFlags.NonPublic);
+        bool firstAttached = false, secondAttached = false;
+        try
+        {
+            attach.Invoke(first, null); firstAttached = true;
+            secondHandler = (On.BigSpider.hook_Violence)create.Invoke(second, new object[] { hook });
+            attach.Invoke(second, null); secondAttached = true;
+            target.Violence(null, null, target.mainBodyChunk, null, Creature.DamageType.Blunt, 0f, 0f);
+            Equal(1, firstScopes); Equal(2, secondScopes);
+
+            detach.Invoke(first, null); firstAttached = false;
+            target.Violence(null, null, target.mainBodyChunk, null, Creature.DamageType.Blunt, 0f, 0f);
+            Equal(1, firstScopes); Equal(3, secondScopes);
+        }
+        finally
+        {
+            if (secondAttached) detach.Invoke(second, null);
+            if (firstAttached) detach.Invoke(first, null);
+        }
+    }
+
+    private static void BigSpiderViolenceProbe(On.BigSpider.orig_Violence orig, BigSpider self,
+        BodyChunk source, Vector2? momentum, BodyChunk hitChunk, PhysicalObject.Appendage.Pos appendage,
+        Creature.DamageType type, float damage, float stun)
+    {
+        orig(self, source, momentum, hitChunk, appendage, type, damage, stun);
+    }
+
+    private sealed class NativeHookProbeBigSpider : BigSpider
+    {
+        private NativeHookProbeBigSpider() : base(null, null) { }
+        public override void Stun(int st) { }
     }
 
     internal static T Bare<T>() => (T)FormatterServices.GetUninitializedObject(typeof(T));
@@ -298,7 +415,7 @@ internal static class Program
             plagueType = typeof(TheRadiance.Plugin).Assembly.GetType("TheRadiance.PlagueSystem", true);
             swordType = typeof(TheRadiance.Plugin).Assembly.GetType("TheRadiance.FlyingSword", true);
             plague = Activator.CreateInstance(plagueType, BindingFlags.Instance | BindingFlags.NonPublic, null,
-                new object[] { new Func<Player, bool>(_ => true), new Func<Player, double, double>((_, amount) => amount), 0.25f, 1d, 5d, 120f, null }, null);
+                new object[] { new Func<Player, bool>(_ => true), new Func<Player, double, double>((_, amount) => amount), 0.25f, 1d, 5d, 30d, 120f, null }, null);
             hosts = (IDictionary)plagueType.GetField("hosts", All).GetValue(plague);
             hostType = plagueType.GetNestedType("Host", BindingFlags.NonPublic);
             host = Activator.CreateInstance(hostType, true);
@@ -389,7 +506,7 @@ internal static class Program
             system = Activator.CreateInstance(SystemType, PrivateInstance, null, new object[] {
                 new Func<Player, bool>(player => ReferenceEquals(player, Owner)),
                 new Func<Player, double, double>((player, amount) => { Recovered += amount; return amount; }),
-                0.25f, 1d, 5d, 120f, null
+                0.25f, 1d, 5d, 30d, 120f, null
             }, null);
             Hosts = (IDictionary)SystemType.GetField("hosts", PrivateInstance).GetValue(system);
             Attacker = Creature(health);
@@ -475,8 +592,14 @@ internal sealed class ProbeCreature : Creature
     internal int AcceptedHits;
     internal float AppliedDamage;
     internal BodyChunk LastSource;
+    internal Action<BodyChunk, float> DamageReceiver;
     public override void Violence(BodyChunk source, Vector2? momentum, BodyChunk hitChunk,
         PhysicalObject.Appendage.Pos appendage, DamageType type, float damage, float stun)
+    {
+        if (DamageReceiver != null) { DamageReceiver(source, damage); return; }
+        ReceiveDamage(source, damage);
+    }
+    internal void ReceiveDamage(BodyChunk source, float damage)
     {
         LastSource = source;
         if (!RippleViolenceCheck(source)) return;

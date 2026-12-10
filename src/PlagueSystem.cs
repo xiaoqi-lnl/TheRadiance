@@ -8,7 +8,8 @@ namespace TheRadiance;
 
 internal sealed class PlagueSystem
 {
-    internal const float MeditationRadius = 85f;
+    internal const float MeditationRadius = 106.25f;
+    internal const float RepulsionRadius = 85f;
     internal Func<Player,float> OwnerDamageMultiplier;
     internal Func<Player,float> MeditationRadiusFor;
     private sealed class Host
@@ -21,13 +22,20 @@ internal sealed class PlagueSystem
         internal CreatureTemplate OriginalTemplate, InfectionTemplate;
         internal Leech.LeechSchool LeechSchool;
         internal bool ReportedDamage;
+        internal double HealthEndurance;
+        internal int DamageDepth;
+        internal long WindowStartedUpdate = -1;
     }
 
     private sealed class Death
     {
         internal Host Host;
+        internal AbstractCreature Target, Owner;
+        internal RainWorldGame Game;
         internal Room Room;
         internal Vector2 Pos;
+        internal double HealthEndurance, Reward;
+        internal PlagueRewardSnapshot RewardSnapshot;
     }
 
     private sealed class SkillHitContext
@@ -38,18 +46,27 @@ internal sealed class PlagueSystem
         internal SkillHitContext Previous;
     }
     private SkillHitContext skillHitContext;
+    private RainWorldGame updatingGame;
+    private long updateSerial;
 
-    private void ScopeSkillHit(Creature target, Player owner, Action action)
+    internal void ScopeSkillHit(Creature target, Player owner, Action action)
     {
         var context = new SkillHitContext { Target = target, Owner = owner, Previous = skillHitContext };
         skillHitContext = context;
-        try { action(); }
-        finally { skillHitContext = context.Previous; }
+        bool completed = false;
+        try { action(); completed = true; }
+        finally
+        {
+            skillHitContext = context.Previous;
+            if (completed && target?.abstractCreature != null && hosts.TryGetValue(target.abstractCreature, out Host host))
+                UpdateHeavyTransition(host, target);
+        }
     }
 
     private sealed class AuraClock { internal int Remaining; }
     private readonly Dictionary<AbstractCreature, Host> hosts = new();
     private readonly Queue<Death> deaths = new();
+    private ConditionalWeakTable<AbstractCreature, object> settledDeaths = new();
     private readonly ConditionalWeakTable<AbstractCreature, AuraClock> auras = new();
     private readonly Dictionary<Player, PlagueRing> auraRings = new();
     private readonly Dictionary<PlagueRing, RainWorldGame> rangeRings = new();
@@ -60,25 +77,30 @@ internal sealed class PlagueSystem
     private readonly Func<Player, double, double> recover;
     private readonly Action<string> log;
     private readonly float damagePerSecond, burstRadius;
-    private readonly double pulseFaith, deathFaith;
+    private readonly double pulseFaith, deathRewardCoefficient, deathRewardCap;
     private PlagueRingArt ringArt;
+    private readonly PlagueDamageHooks damageHooks;
 
     internal void ConfigureRingArt(PlagueRingArt art) => ringArt = art;
 
     internal PlagueSystem(Func<Player, bool> isRadiance, Func<Player, double, double> recover,
-        float damagePerSecond, double pulseFaith, double deathFaith, float burstRadius, Action<string> log)
+        float damagePerSecond, double pulseFaith, double deathRewardCoefficient, double deathRewardCap,
+        float burstRadius, Action<string> log)
     {
         this.isRadiance = isRadiance;
         this.recover = recover;
         this.damagePerSecond = damagePerSecond;
         this.pulseFaith = pulseFaith;
-        this.deathFaith = deathFaith;
+        this.deathRewardCoefficient = deathRewardCoefficient;
+        this.deathRewardCap = deathRewardCap;
         this.burstRadius = burstRadius;
         this.log = log;
+        damageHooks = new PlagueDamageHooks(ScopeNativeDamage, log);
     }
 
     internal void Attach()
     {
+        damageHooks.Attach();
         On.Creature.Violence += Violence;
         On.UnderwaterShock.ctor_Room_PhysicalObject_Vector2_int_float_float_PhysicalObject_Color += ShockCreated;
         On.UnderwaterShock.Update += ShockUpdate;
@@ -106,6 +128,7 @@ internal sealed class PlagueSystem
 
     internal void Detach()
     {
+        damageHooks.Detach();
         On.Creature.Violence -= Violence;
         On.UnderwaterShock.ctor_Room_PhysicalObject_Vector2_int_float_float_PhysicalObject_Color -= ShockCreated;
         On.UnderwaterShock.Update -= ShockUpdate;
@@ -133,6 +156,7 @@ internal sealed class PlagueSystem
         foreach (Host host in hosts.Values) RestoreHost(host);
         hosts.Clear();
         deaths.Clear();
+        settledDeaths = new ConditionalWeakTable<AbstractCreature, object>();
     }
 
     internal void SkillHit(Creature target, Player owner) => ExplicitSkillHit(target, owner);
@@ -149,7 +173,7 @@ internal sealed class PlagueSystem
             }
             if (hosts.TryGetValue(target.abstractCreature, out Host existing))
             {
-                if (existing.State.TryUpgradeToHeavy()) ActivateHeavy(existing, target);
+                UpdateHeavyTransition(existing, target, explicitHit: true);
             }
             else Infect(target, owner.abstractCreature);
         }
@@ -157,6 +181,18 @@ internal sealed class PlagueSystem
 
     private bool Heavy(AbstractCreature creature) => creature != null &&
         hosts.TryGetValue(creature, out Host host) && host.State.Severity == PlagueState.InfectionSeverity.Heavy;
+
+    // C consumes this immutable pre-event severity/multiplier snapshot for its recovery window.
+    internal bool TryGetInfectionRewardSnapshot(AbstractCreature creature, out PlagueRewardSnapshot snapshot)
+    {
+        if (creature != null && hosts.TryGetValue(creature, out Host host))
+        {
+            snapshot = PlagueRewardRules.Snapshot(host.State.Severity);
+            return true;
+        }
+        snapshot = PlagueRewardRules.Snapshot(PlagueState.InfectionSeverity.Light);
+        return false;
+    }
 
     private bool IsRadiance(AbstractCreature creature) =>
         creature?.realizedCreature is Player player ? isRadiance(player) :
@@ -176,13 +212,33 @@ internal sealed class PlagueSystem
             Creature = creature.abstractCreature, Owner = owner, Game = creature.room.game,
             OriginallyAttackable = FlyingSword.IsAttackable(creature, owner),
             OriginalTemplate = creature.Template,
-            InfectionTemplate = PlagueNativePolicy.CloneTemplate(creature.Template)
+            InfectionTemplate = PlagueNativePolicy.CloneTemplate(creature.Template),
+            HealthEndurance = PlagueHealthPolicy.CaptureStandardDamageEndurance(creature)
         };
         hosts.Add(creature.abstractCreature, host);
         creature.abstractCreature.creatureTemplate = host.InfectionTemplate;
         EnsureEyes(host, creature);
+        UpdateHeavyTransition(host, creature);
         log?.Invoke($"Plague infected {creature.Template.type}.");
         return true;
+    }
+
+    // All promotions share native AI/protection activation and this host's one-time recovery.
+    private void UpdateHeavyTransition(Host host, Creature creature, bool explicitHit = false)
+    {
+        if (creature == null || creature.dead || !host.Creature.state.alive) return;
+        bool pendingDamage = host.DamageDepth > 0;
+        for (SkillHitContext context = skillHitContext; context != null; context = context.Previous)
+            if (context.Target == creature) { pendingDamage = true; break; }
+
+        bool threshold = !pendingDamage && PlagueHealthPolicy.TryGetHealthFraction(creature, out double fraction)
+            && fraction <= PlagueHealthPolicy.HeavyHealthFloor;
+        if ((explicitHit || threshold) && host.State.TryUpgradeToHeavy()) ActivateHeavy(host, creature);
+        if (!pendingDamage && host.State.TryStartHeavyWindow())
+        {
+            PlagueHealthPolicy.RestoreHeavyHealthFloor(creature);
+            host.WindowStartedUpdate = updatingGame == host.Game ? updateSerial : -1;
+        }
     }
 
     private void ActivateHeavy(Host host, Creature creature)
@@ -215,6 +271,23 @@ internal sealed class PlagueSystem
             (source == null && type == Creature.DamageType.Electric && infectedShockUpdate);
     }
 
+    private void ScopeNativeDamage(Creature creature, Action original)
+    {
+        if (creature?.abstractCreature == null || !hosts.TryGetValue(creature.abstractCreature, out Host host))
+        {
+            original();
+            return;
+        }
+        host.DamageDepth++;
+        bool completed = false;
+        try { original(); completed = true; }
+        finally
+        {
+            host.DamageDepth--;
+            if (completed) UpdateHeavyTransition(host, creature);
+        }
+    }
+
     private void Violence(On.Creature.orig_Violence orig, Creature self, BodyChunk source, Vector2? momentum,
         BodyChunk hitChunk, PhysicalObject.Appendage.Pos appendage, Creature.DamageType type, float damage, float stun)
     {
@@ -225,6 +298,8 @@ internal sealed class PlagueSystem
         if (context != null && context.Target == self && context.Owner == attacker && !context.Registered && damage > 0f)
             SkillHit(self, context.Owner);
         orig(self, source, momentum, hitChunk, appendage, type, damage, stun);
+        if (self?.abstractCreature != null && hosts.TryGetValue(self.abstractCreature, out Host host))
+            UpdateHeavyTransition(host, self);
     }
 
     private void ShockCreated(On.UnderwaterShock.orig_ctor_Room_PhysicalObject_Vector2_int_float_float_PhysicalObject_Color orig,
@@ -250,8 +325,17 @@ internal sealed class PlagueSystem
 
     private void Die(On.Creature.orig_Die orig, Creature self)
     {
+        // Freeze owner, severity and H before native death processing can alter the template/state.
+        Host host = self?.abstractCreature != null && hosts.TryGetValue(self.abstractCreature, out Host found)
+            ? found : null;
+        AbstractCreature owner = host?.Owner ?? self?.killTag;
+        PlagueRewardSnapshot rewardSnapshot = host != null
+            ? PlagueRewardRules.Snapshot(host.State.Severity)
+            : PlagueRewardRules.Snapshot(PlagueState.InfectionSeverity.Light);
+        double endurance = host?.HealthEndurance ?? PlagueHealthPolicy.CaptureStandardDamageEndurance(self);
+
         orig(self);
-        if (self.dead) QueueDeath(self);
+        if (self.dead) QueueDeath(self, host, owner, rewardSnapshot, endurance);
     }
 
     private bool Grab(On.Creature.orig_Grab orig, Creature self, PhysicalObject obj, int grasp, int chunk,
@@ -278,7 +362,7 @@ internal sealed class PlagueSystem
             if (!InInfectionRange(creature, room, player.abstractCreature, center, radius)) continue;
             Infect(creature, player.abstractCreature);
             // Infection travels through terrain; physical repulsion still requires a clear path.
-            if ((creature.mainBodyChunk.pos - center).sqrMagnitude > MeditationRadius * MeditationRadius) continue;
+            if ((creature.mainBodyChunk.pos - center).sqrMagnitude > RepulsionRadius * RepulsionRadius) continue;
             if (!FlyingSword.ClearPath(room, center, creature.mainBodyChunk.pos)) continue;
             foreach (BodyChunk body in creature.bodyChunks)
             {
@@ -519,39 +603,56 @@ internal sealed class PlagueSystem
 
     private void GameUpdate(On.RainWorldGame.orig_Update orig, RainWorldGame self)
     {
-        orig(self);
-        PruneRings();
-        if (!self.IsStorySession || SwordMath.IsSimulationPaused(self.pauseMenu != null, self.pauseUpdate, self.GamePaused)) return;
-        stepHosts.Clear();
-        foreach (Host host in hosts.Values) if (host.Game == self) stepHosts.Add(host);
-        foreach (Host host in stepHosts)
+        RainWorldGame previous = updatingGame;
+        updatingGame = self;
+        updateSerial++;
+        try
         {
-            Creature creature = host.Creature.realizedCreature;
-            bool activeRoom = creature?.room != null && creature.room.world.activeRooms.Contains(creature.room);
-            if (!host.Creature.state.alive || (creature?.dead ?? false)) { QueueDeath(host, creature); continue; }
-            if (creature == null || !activeRoom || creature.slatedForDeletetion)
+            orig(self);
+            PruneRings();
+            if (SwordMath.IsSimulationPaused(self.pauseMenu != null, self.pauseUpdate, self.GamePaused)) return;
+
+            // Infection hosts exist only in story sessions; direct kill rewards also work in Arena.
+            if (self.IsStorySession)
             {
-                host.Eyes?.Destroy();
-                host.Eyes = null;
-                host.LeechSchool = null;
-                continue;
+                stepHosts.Clear();
+                foreach (Host host in hosts.Values) if (host.Game == self) stepHosts.Add(host);
+                foreach (Host host in stepHosts)
+                {
+                    Creature creature = host.Creature.realizedCreature;
+                    bool activeRoom = creature?.room != null && creature.room.world.activeRooms.Contains(creature.room);
+                    if (!host.Creature.state.alive || (creature?.dead ?? false)) { QueueDeath(host, creature); continue; }
+                    if (creature == null || !activeRoom || creature.slatedForDeletetion)
+                    {
+                        host.Eyes?.Destroy();
+                        host.Eyes = null;
+                        host.LeechSchool = null;
+                        continue;
+                    }
+                    EnsureEyes(host, creature);
+                    UpdateHeavyTransition(host, creature);
+                    if (host.State.HeavyWindowRemaining > 0m && host.WindowStartedUpdate == updateSerial) continue;
+                    int pulses = host.State.Advance(1d / 40d, true, true);
+                    for (int i = 0; i < pulses && !creature.dead; i++) DamagePulse(host, creature);
+                }
             }
-            EnsureEyes(host, creature);
-            int pulses = host.State.Advance(1d / 40d, true, true);
-            for (int i = 0; i < pulses && !creature.dead; i++) DamagePulse(host, creature);
+
+            int pending = deaths.Count;
+            for (int i = 0; i < pending; i++)
+            {
+                Death death = deaths.Dequeue();
+                if (death.Game != self) { deaths.Enqueue(death); continue; }
+                ProcessDeath(death);
+            }
         }
-        int pending = deaths.Count;
-        for (int i = 0; i < pending; i++)
-        {
-            Death death = deaths.Dequeue();
-            if (death.Host.Game != self) { deaths.Enqueue(death); continue; }
-            ProcessDeath(death);
-        }
+        finally { updatingGame = previous; }
     }
 
     private void DamagePulse(Host host, Creature creature)
     {
-        if (damagePerSecond <= 0f) return;
+        if (damagePerSecond <= 0f || host.State.HeavyWindowRemaining > 0m) return;
+        // Snapshot before Violence: a severity change during the native hit belongs to the next pulse.
+        PlagueRewardSnapshot rewardSnapshot = PlagueRewardRules.Snapshot(host.State.Severity);
         HealthState health = creature.abstractCreature.state as HealthState;
         float before = health?.health ?? 0f;
         float rate = damagePerSecond * host.State.DamageMultiplier * (OwnerDamageMultiplier?.Invoke(host.Owner?.realizedCreature as Player) ?? 1f);
@@ -561,49 +662,128 @@ internal sealed class PlagueSystem
         BodyChunk victim = creature.bodyChunks.Length > 1 ? creature.bodyChunks[1] : creature.mainBodyChunk;
         // Infection is internal damage; the owner's current ripple layer must not reject an existing DOT.
         // SetKillTag above retains credit without supplying a physical cross-layer attacker.
-        creature.Violence(null, null, victim, null, Creature.DamageType.Blunt, damage, 0f);
-        if (health == null || health.health < before)
+        bool damaged;
+        float after;
+        host.DamageDepth++;
+        try
         {
-            GiveFaith(host, pulseFaith, creature.room, creature.mainBodyChunk.pos, 2);
+            creature.Violence(null, null, victim, null, Creature.DamageType.Blunt, damage, 0f);
+            after = health?.health ?? 0f;
+            damaged = health == null || after < before;
+        }
+        finally { host.DamageDepth--; }
+        // Measure real damage before C's recovery can raise health above the pre-pulse value.
+        UpdateHeavyTransition(host, creature);
+        if (damaged)
+        {
+            GiveFaith(host.Owner, PlagueRewardRules.Apply(pulseFaith, rewardSnapshot),
+                creature.room, creature.mainBodyChunk.pos, 2);
             if (!host.ReportedDamage)
             {
-                log?.Invoke($"Plague DOT confirmed {creature.Template.type}: {(health == null ? "poison load" : before.ToString("F3") + " -> " + health.health.ToString("F3"))}.");
+                log?.Invoke($"Plague DOT confirmed {creature.Template.type}: {(health == null ? "poison load" : before.ToString("F3") + " -> " + after.ToString("F3"))}.");
                 host.ReportedDamage = true;
             }
         }
         if (creature.dead) QueueDeath(creature);
     }
 
+    private bool TryMarkDeath(AbstractCreature creature)
+    {
+        if (creature == null || settledDeaths.TryGetValue(creature, out _)) return false;
+        settledDeaths.Add(creature, new object());
+        return true;
+    }
+
     private void QueueDeath(Creature creature)
     {
-        if (hosts.TryGetValue(creature.abstractCreature, out Host host)) QueueDeath(host, creature);
+        if (creature == null || creature.abstractCreature == null) return;
+        if (hosts.TryGetValue(creature.abstractCreature, out Host host))
+        {
+            QueueDeath(host, creature);
+            return;
+        }
+        AbstractCreature owner = creature.killTag;
+        QueueDeath(creature, null, owner,
+            PlagueRewardRules.Snapshot(PlagueState.InfectionSeverity.Light),
+            PlagueHealthPolicy.CaptureStandardDamageEndurance(creature));
     }
 
     private void QueueDeath(Host host, Creature creature)
     {
-        if (!host.State.TryHandleDeath()) return;
+        if (host == null) return;
+        QueueDeath(creature, host, host.Owner,
+            PlagueRewardRules.Snapshot(host.State.Severity), host.HealthEndurance);
+    }
+
+    private void QueueDeath(Creature creature, Host host, AbstractCreature owner,
+        PlagueRewardSnapshot rewardSnapshot, double endurance)
+    {
+        AbstractCreature target = creature?.abstractCreature ?? host?.Creature;
+        if (target == null) return;
+        if (host != null && !host.State.TryHandleDeath()) return;
+
         bool activeRoom = creature?.room != null && creature.room.world.activeRooms.Contains(creature.room);
         if (!PlagueRules.CanSettleDeath(creature != null, activeRoom))
         {
-            RestoreHost(host);
-            hosts.Remove(host.Creature);
+            TryMarkDeath(target);
+            if (host != null)
+            {
+                RestoreHost(host);
+                hosts.Remove(host.Creature);
+            }
             return;
         }
-        deaths.Enqueue(new Death { Host = host, Room = creature.room, Pos = creature.mainBodyChunk.pos });
+
+        // Every confirmed death is marked, including natural/non-Radiance deaths, so a later
+        // duplicate Die callback cannot turn a non-rewarding death into a reward.
+        // Infected targets keep their first infection owner; uninfected targets use only
+        // the native killTag captured before Die. Nearby Radiance players receive nothing.
+        if (host == null && !IsRadiance(owner))
+        {
+            TryMarkDeath(target);
+            return;
+        }
+        if (!TryMarkDeath(target)) return;
+
+        double reward = IsRadiance(owner)
+            ? PlagueRewardRules.Apply(
+                PlagueRewardRules.BaseDeathReward(endurance, deathRewardCoefficient, deathRewardCap),
+                rewardSnapshot)
+            : 0d;
+
+        deaths.Enqueue(new Death {
+            Host = host,
+            Target = target,
+            Owner = owner,
+            Game = host?.Game ?? creature.room.game,
+            Room = creature.room,
+            Pos = creature.mainBodyChunk.pos,
+            HealthEndurance = endurance,
+            RewardSnapshot = rewardSnapshot,
+            Reward = reward
+        });
     }
 
     private void ProcessDeath(Death death)
     {
         Host host = death.Host;
-        GiveFaith(host, deathFaith, death.Room, death.Pos, 7);
-        if (death.Room != null && host.State.Severity == PlagueState.InfectionSeverity.Heavy)
+        if (death.Reward > 0d)
+            GiveFaith(death.Owner, death.Reward, death.Room, death.Pos, 7);
+
+        if (host == null)
+        {
+            log?.Invoke($"Radiance kill reward: {death.Target.creatureTemplate.type} ({death.Reward:F2}).");
+            return;
+        }
+
+        if (death.Room != null && death.RewardSnapshot.Severity == PlagueState.InfectionSeverity.Heavy)
         {
             EmitBurst(death);
             SpreadInfection(death);
         }
         RestoreHost(host);
         hosts.Remove(host.Creature);
-        log?.Invoke($"Plague death burst: {host.Creature.creatureTemplate.type}.");
+        log?.Invoke($"Plague death reward: {host.Creature.creatureTemplate.type} ({death.Reward:F2}).");
     }
 
     private void EmitBurst(Death death)
@@ -623,9 +803,9 @@ internal sealed class PlagueSystem
         }
     }
 
-    private void GiveFaith(Host host, double amount, Room room, Vector2 origin, int motes)
+    private void GiveFaith(AbstractCreature owner, double amount, Room room, Vector2 origin, int motes)
     {
-        if (host.Owner.realizedCreature is not Player player || player.dead) return;
+        if (amount <= 0d || owner?.realizedCreature is not Player player || player.dead || !isRadiance(player)) return;
         recover(player, amount);
         if (!PlagueRules.ShowMotes(!player.dead, room != null && player.room == room)) return;
         for (int i = 0; i < motes; i++) room.AddObject(new FaithMote(origin, player));
@@ -651,7 +831,7 @@ internal sealed class PlagueSystem
         foreach (Host host in new List<Host>(hosts.Values))
             if (host.Game == self) { RestoreHost(host); hosts.Remove(host.Creature); }
         int pending = deaths.Count;
-        for (int i = 0; i < pending; i++) { Death death = deaths.Dequeue(); if (death.Host.Game != self) deaths.Enqueue(death); }
+        for (int i = 0; i < pending; i++) { Death death = deaths.Dequeue(); if (death.Game != self) deaths.Enqueue(death); }
         orig(self);
     }
 }

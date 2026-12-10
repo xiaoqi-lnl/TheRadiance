@@ -49,6 +49,7 @@ internal static partial class Program
             ("Darkness infection scales actual damage and zero scale does no hit", DarknessPlagueNative),
             ("Darkness actual sword respects preparation and one multiplied payment", DarknessSwordNative),
             ("Darkness native sensor excludes self light and preserves base faith drain", DarknessSensorNative),
+            ("D1 HUD environment sampling ignores gameplay immunity and honors lights and camera availability", FaithHudEnvironmentSamplingNative),
             ("Darkness body pose does not accumulate across repeated views and missing graphics", DarknessShiverNative),
             ("SkillAudio derives the active mod root from the actual plugin DLL layout", SkillAudioModRootNative),
             ("Actual FaceLaser Fire emits one success sound and a rejected fire emits none", LaserAudioEventNative),
@@ -66,6 +67,9 @@ internal static partial class Program
             ("Native spike anchors include solid floors and one-way floor tiles with room-wide cap and spacing", SkillSpikeAnchorsNative),
             ("Native homing orb retarget/explosion hits each eligible creature once with plague first", OrbNative),
             ("Production HomingOrb body impact reaches BigEel native damage at a distant tail chunk", BigEelOrbBodyHitNative),
+            ("Actual Plugin Orb launch captures current tier window and retains old learned access after downgrade", OrbLaunchTierSnapshotNative),
+            ("HomingOrb wall window snapshots 80, 160, and 240 active ticks and restores terrain collision", OrbWallWindowNative),
+            ("Default eight-second tier-ten Orb retains its wall window, pause-safe time, and expiry", OrbDefaultLifetimeNative),
             ("Native orb explosion cannot pass through terrain, while sword rain pierces terrain once per creature", OrbAndRainTerrainNative),
             ("Sword rain uses configured active travel ticks for collision and interpolated draw without advancing while paused", SwordRainTimingNative),
             ("Actual Plugin laser dispatch holds faith during warning, spends once at spawn, and preserves zero-faith death", PluginSkillDispatchNative),
@@ -995,6 +999,130 @@ internal static partial class Program
 
     private static int CountOrbBursts(Room room) => room.updateList.FindAll(x=>x.GetType().Name=="OrbBurstEffect").Count;
 
+    private static void OrbLaunchTierSnapshotNative()
+    {
+        var f=new Fixture();ClearTiles(f.Room);f.Owner.SlugCatClass=new SlugcatStats.Name("Radiance");
+        var target=(RangeCreature)Creature(f.Room,180,100);f.Room.abstractRoom.creatures.Add(target.abstractCreature);f.InstallSwordCallbacks();
+        var plugin=(TheRadiance.Plugin)Bare<TheRadiance.Plugin>();InitSkillDispatchPlugin(plugin,f);
+        SetConfig(plugin,"orbCost",6d);SetConfig(plugin,"orbCooldown",1d);SetConfig(plugin,"orbDamage",10f);
+        SetConfig(plugin,"orbRadius",100f);SetConfig(plugin,"orbSpeed",14.4f);SetConfig(plugin,"orbLifetime",8d);
+        var data=f.Owner.room.game.GetStorySession.saveState.deathPersistentSaveData;
+        data.unrecognizedSaveStrings.Clear();data.unrecognizedSaveStrings.Add("THERADIANCE_SKILL_LEARNING_V1<dpB>4");
+        var objects=(IList)typeof(TheRadiance.Plugin).GetField("skillObjects",Hidden).GetValue(plugin);
+        Type stateType=Plugin.GetType("TheRadiance.SkillPlayerState",true),orbType=Plugin.GetType("TheRadiance.HomingOrb",true);
+        object latestState=null;
+        object ResolveAtTier(int tier)
+        {
+            data.karma=tier-1;
+            object state=Activator.CreateInstance(stateType,true);
+            latestState=state;
+            Set(state,"Cast",Enum.Parse(Plugin.GetType("TheRadiance.SkillIntent",true),"Orb"));Set(state,"CastRoom",f.Room);
+            object faith=NewFaith(20);
+            typeof(TheRadiance.Plugin).GetMethod("ResolveSkill",Hidden).Invoke(plugin,new[]{(object)f.Owner,faith,state});
+            True(FaithLeft(faith)<20,"A learned Orb should still spend its configured launch cost.");
+            return objects.Cast<object>().Last(x=>x.GetType().Name=="HomingOrb");
+        }
+        object tierTen=ResolveAtTier(10);
+        Equal(240,(int)orbType.GetField("wallWindowTicks",Hidden).GetValue(tierTen));
+        Equal(320,(int)orbType.GetField("lifetimeTicks",Hidden).GetValue(tierTen));
+        Near(14.4,(float)orbType.GetField("speed",Hidden).GetValue(tierTen));
+        object tierOne=ResolveAtTier(1);
+        Equal(80,(int)orbType.GetField("wallWindowTicks",Hidden).GetValue(tierOne));
+        Equal(240,(int)orbType.GetField("wallWindowTicks",Hidden).GetValue(tierTen));
+        Equal(80,(int)orbType.GetField("wallWindowTicks",Hidden).GetValue(ResolveAtTier(6)));
+        Equal(160,(int)orbType.GetField("wallWindowTicks",Hidden).GetValue(ResolveAtTier(7)));
+        object tierNine=ResolveAtTier(9);
+        Equal(160,(int)orbType.GetField("wallWindowTicks",Hidden).GetValue(tierNine));
+        Near(1d,(double)stateType.GetField("OrbCooldown",Hidden).GetValue(latestState));
+        for(int tick=0;tick<39;tick++)stateType.GetMethod("TickCooldowns",Hidden).Invoke(latestState,new object[]{.025d});
+        True((double)stateType.GetField("OrbCooldown",Hidden).GetValue(latestState)>0,"Orb cooldown expired before 40 active ticks.");
+        stateType.GetMethod("TickCooldowns",Hidden).Invoke(latestState,new object[]{.025d});
+        Near(0,(double)stateType.GetField("OrbCooldown",Hidden).GetValue(latestState));
+
+        Set(f.Room.game,"pauseUpdate",true);
+        ((UpdatableAndDeletable)tierTen).Update(false);
+        Equal(0,(int)orbType.GetField("age",Hidden).GetValue(tierTen));
+        Set(f.Room.game,"pauseUpdate",false);
+        ((UpdatableAndDeletable)tierTen).Update(false);
+        Equal(1,(int)orbType.GetField("age",Hidden).GetValue(tierTen));
+    }
+
+    private static void OrbWallWindowNative()
+    {
+        foreach(int window in new[]{80,160,240})
+        {
+            var f=new Fixture();ClearTiles(f.Room);
+            for(int y=0;y<f.Room.TileHeight;y++)f.Room.Tiles[7,y].Terrain=Room.Tile.TerrainType.Solid;
+            var target=(RangeCreature)Creature(f.Room,300,100);
+            Type orbType=Plugin.GetType("TheRadiance.HomingOrb",true);
+            var orb=Activator.CreateInstance(orbType,Hidden,null,new object[]{f.Owner,target,10f,100f,12f,10d,f.Plague,null,null,window},null);
+            Set(orb,"target",null);Set(orb,"pos",new Vector2(130,100));Set(orb,"lastPos",new Vector2(130,100));Set(orb,"vel",Vector2.zero);
+            f.Room.AddObject((UpdatableAndDeletable)orb);
+            for(int tick=0;tick<window-1;tick++)((UpdatableAndDeletable)orb).Update(false);
+            Set(orb,"pos",new Vector2(130,100));Set(orb,"lastPos",new Vector2(130,100));Set(orb,"vel",new Vector2(12,0));
+            ((UpdatableAndDeletable)orb).Update(false);
+            Equal(window,(int)orbType.GetField("age",Hidden).GetValue(orb));
+            True(!((UpdatableAndDeletable)orb).slatedForDeletetion,"Orb expired before its tier's wall window ended.");
+            Vector2 crossed=(Vector2)orbType.GetField("pos",Hidden).GetValue(orb);
+            True(f.Room.GetTile(crossed).Solid,"The final active window tick did not permit entering solid terrain.");
+
+            var boundaryFixture=new Fixture();ClearTiles(boundaryFixture.Room);
+            for(int y=0;y<boundaryFixture.Room.TileHeight;y++)boundaryFixture.Room.Tiles[7,y].Terrain=Room.Tile.TerrainType.Solid;
+            var boundaryOrb=Activator.CreateInstance(orbType,Hidden,null,new object[]{boundaryFixture.Owner,target,10f,100f,12f,10d,boundaryFixture.Plague,null,null,window},null);
+            Set(boundaryOrb,"target",null);Set(boundaryOrb,"pos",new Vector2(130,100));Set(boundaryOrb,"lastPos",new Vector2(130,100));Set(boundaryOrb,"vel",Vector2.zero);
+            boundaryFixture.Room.AddObject((UpdatableAndDeletable)boundaryOrb);
+            for(int tick=0;tick<window;tick++)((UpdatableAndDeletable)boundaryOrb).Update(false);
+            Set(boundaryOrb,"pos",new Vector2(130,100));Set(boundaryOrb,"lastPos",new Vector2(130,100));Set(boundaryOrb,"vel",new Vector2(12,0));
+            Vector2? expectedWall=SharedPhysics.ExactTerrainRayTracePos(boundaryFixture.Room,new Vector2(130,100),new Vector2(142,100));
+            True(expectedWall.HasValue,"The terrain fixture did not expose the expected wall intersection.");
+            ((UpdatableAndDeletable)boundaryOrb).Update(false);
+            True(((UpdatableAndDeletable)boundaryOrb).slatedForDeletetion,"After the window, terrain collision from open space must return to normal.");
+            Vector2 impact=(Vector2)orbType.GetField("pos",Hidden).GetValue(boundaryOrb);
+            Near(expectedWall.Value.x,impact.x);Near(expectedWall.Value.y,impact.y);
+            Equal(1,CountOrbBursts(boundaryFixture.Room));
+
+            Set(orb,"pos",new Vector2(150,100));Set(orb,"lastPos",new Vector2(150,100));Set(orb,"vel",Vector2.zero);
+            ((UpdatableAndDeletable)orb).Update(false);
+            True(((UpdatableAndDeletable)orb).slatedForDeletetion,"An orb already embedded in solid terrain at window expiry must explode.");
+            Equal(1,CountOrbBursts(f.Room));
+        }
+    }
+
+    private static void OrbDefaultLifetimeNative()
+    {
+        Type orbType=Plugin.GetType("TheRadiance.HomingOrb",true);
+        var wallFixture=new Fixture();ClearTiles(wallFixture.Room);
+        for(int y=0;y<wallFixture.Room.TileHeight;y++)wallFixture.Room.Tiles[7,y].Terrain=Room.Tile.TerrainType.Solid;
+        var wallTarget=(RangeCreature)Creature(wallFixture.Room,300,100);
+        var wallOrb=Activator.CreateInstance(orbType,Hidden,null,new object[]{wallFixture.Owner,wallTarget,10f,100f,12f,8d,wallFixture.Plague,null,null,240},null);
+        Set(wallOrb,"target",null);Set(wallOrb,"pos",new Vector2(130,100));Set(wallOrb,"lastPos",new Vector2(130,100));Set(wallOrb,"vel",Vector2.zero);
+        wallFixture.Room.AddObject((UpdatableAndDeletable)wallOrb);
+        Equal(320,(int)orbType.GetField("lifetimeTicks",Hidden).GetValue(wallOrb));
+        Set(wallFixture.Room.game,"pauseUpdate",true);((UpdatableAndDeletable)wallOrb).Update(false);
+        Equal(0,(int)orbType.GetField("age",Hidden).GetValue(wallOrb));Set(wallFixture.Room.game,"pauseUpdate",false);
+        for(int tick=0;tick<239;tick++)((UpdatableAndDeletable)wallOrb).Update(false);
+        Set(wallOrb,"pos",new Vector2(130,100));Set(wallOrb,"lastPos",new Vector2(130,100));Set(wallOrb,"vel",new Vector2(12,0));
+        ((UpdatableAndDeletable)wallOrb).Update(false);
+        Equal(240,(int)orbType.GetField("age",Hidden).GetValue(wallOrb));
+        True(!((UpdatableAndDeletable)wallOrb).slatedForDeletetion&&wallFixture.Room.GetTile((Vector2)orbType.GetField("pos",Hidden).GetValue(wallOrb)).Solid,
+            "The tier-ten wall window should remain open for all 240 active ticks.");
+        ((UpdatableAndDeletable)wallOrb).Update(false);
+        Equal(241,(int)orbType.GetField("age",Hidden).GetValue(wallOrb));
+        True(((UpdatableAndDeletable)wallOrb).slatedForDeletetion,"Terrain collision should resume at tick 241 with 79 ticks of lifetime remaining.");
+
+        var lifeFixture=new Fixture();ClearTiles(lifeFixture.Room);
+        var lifeTarget=(RangeCreature)Creature(lifeFixture.Room,300,100);
+        var lifeOrb=Activator.CreateInstance(orbType,Hidden,null,new object[]{lifeFixture.Owner,lifeTarget,10f,100f,12f,8d,lifeFixture.Plague,null,null,240},null);
+        Set(lifeOrb,"target",null);Set(lifeOrb,"pos",new Vector2(130,100));Set(lifeOrb,"lastPos",new Vector2(130,100));Set(lifeOrb,"vel",Vector2.zero);
+        lifeFixture.Room.AddObject((UpdatableAndDeletable)lifeOrb);
+        for(int tick=0;tick<320;tick++)((UpdatableAndDeletable)lifeOrb).Update(false);
+        Equal(320,(int)orbType.GetField("age",Hidden).GetValue(lifeOrb));
+        True(!((UpdatableAndDeletable)lifeOrb).slatedForDeletetion,"An eight-second Orb should remain active through its 320th simulation tick.");
+        ((UpdatableAndDeletable)lifeOrb).Update(false);
+        Equal(321,(int)orbType.GetField("age",Hidden).GetValue(lifeOrb));
+        True(((UpdatableAndDeletable)lifeOrb).slatedForDeletetion,"The Orb should be cleaned up on the active tick after its 320-tick lifetime.");
+    }
+
     // A bare actual BigEel with a minimal controlled template; this is not a game-constructed creature/template.
     private static BigEel MakeBigEelTarget(Room room,params Vector2[] positions)
     {
@@ -1239,26 +1367,40 @@ internal static partial class Program
 
     private static void SkillLearningCurrentTierRangeNative()
     {
+        var fallback=new Fixture();ClearTiles(fallback.Room);fallback.ConfigureArt(Art(15));
+        var fallbackTarget=(RangeCreature)Creature(fallback.Room,200,100);fallback.Room.abstractRoom.creatures.Add(fallbackTarget.abstractCreature);
+        fallback.Tick(true);
+        var fallbackRings=(IDictionary)fallback.Plague.GetType().GetField("auraRings",Hidden).GetValue(fallback.Plague);
+        object fallbackRing=fallbackRings[fallback.Owner];
+        Near(106.25,(float)fallbackRing.GetType().GetProperty("Radius",Hidden).GetValue(fallbackRing));
+        True(fallback.Hosts.Contains(fallbackTarget.abstractCreature),"fallback infection did not use the fallback ring radius");
+        Near(0,fallbackTarget.mainBodyChunk.vel.sqrMagnitude);Equal(0,fallbackTarget.stun);
         var f=new Fixture();ClearTiles(f.Room);Pair(f.Owner);
         var data=f.Owner.room.game.GetStorySession.saveState.deathPersistentSaveData;
         Type rules=Plugin.GetType("TheRadiance.SkillLearningRules",true);
         Set(f.Plague,"MeditationRadiusFor",new Func<Player,float>(p=>(float)Call(rules,"MeditationRadius",p.room.game.GetStorySession.saveState.deathPersistentSaveData.karma+1)));
         f.ConfigureArt(Art(15));
         data.karma=3;f.Tick(true);var rings=(IDictionary)f.Plague.GetType().GetField("auraRings",Hidden).GetValue(f.Plague);
-        object ring=rings[f.Owner];PropertyInfo radius=ring.GetType().GetProperty("Radius",Hidden);Near(127.5,(float)radius.GetValue(ring));
+        object ring=rings[f.Owner];PropertyInfo radius=ring.GetType().GetProperty("Radius",Hidden);Near(159.375,(float)radius.GetValue(ring));
         var ringView=View((CosmeticSprite)ring,f.Room);var ringSprite=ringView.Item1.sprites[0];False(ringSprite is TriangleMesh);
-        Near(255,ringSprite.width);Near(255f/512f,ringSprite.scale);
-        data.karma=6;f.Tick(true);if(!ReferenceEquals(ring,rings[f.Owner]))throw new Exception("ring was recreated on tier change");Near(170,(float)radius.GetValue(ring));
-        ((CosmeticSprite)ring).DrawSprites(ringView.Item1,ringView.Item2,1,Vector2.zero);Near(340,ringSprite.width);Near(340f/512f,ringSprite.scale);
-        data.karma=9;f.Tick(true);if(!ReferenceEquals(ring,rings[f.Owner]))throw new Exception("ring was recreated on tier change");Near(255,(float)radius.GetValue(ring));
-        data.karma=2;f.Tick(true);if(!ReferenceEquals(ring,rings[f.Owner]))throw new Exception("ring was recreated on tier change");Near(85,(float)radius.GetValue(ring));
+        Near(318.75,ringSprite.width);Near(318.75f/512f,ringSprite.scale);
+        data.karma=6;f.Tick(true);if(!ReferenceEquals(ring,rings[f.Owner]))throw new Exception("ring was recreated on tier change");Near(212.5,(float)radius.GetValue(ring));
+        ((CosmeticSprite)ring).DrawSprites(ringView.Item1,ringView.Item2,1,Vector2.zero);Near(425,ringSprite.width);Near(425f/512f,ringSprite.scale);
+        data.karma=9;f.Tick(true);if(!ReferenceEquals(ring,rings[f.Owner]))throw new Exception("ring was recreated on tier change");Near(318.75,(float)radius.GetValue(ring));
+        data.karma=2;f.Tick(true);if(!ReferenceEquals(ring,rings[f.Owner]))throw new Exception("ring was recreated on tier change");Near(106.25,(float)radius.GetValue(ring));
 
-        // At tier 4, infection reaches 127.5 px while physical repulsion remains the original 85 px.
+        // At tier 4, infection reaches tier-4 range while physical repulsion remains the original 85 px.
         data.karma=3;var victim=(RangeCreature)Creature(f.Room,220,100);f.Room.abstractRoom.creatures.Add(victim.abstractCreature);f.InstallSwordCallbacks();
         for(int i=0;i<20;i++)f.Tick(true);
         True(f.Hosts.Contains(victim.abstractCreature),"current tier-4 range did not infect at 120 px");
         if(victim.mainBodyChunk.vel.sqrMagnitude>0.001f)throw new Exception("expanded infection unexpectedly expanded repulsion");
-        True((float)radius.GetValue(rings[f.Owner])==127.5f,"ring radius and infection range diverged");
+        True((float)radius.GetValue(rings[f.Owner])==159.375f,"ring radius and infection range diverged");
+
+        // The expanded outer band infects at 150 px without extending the independent repulsion/stun range.
+        var outer=(RangeCreature)Creature(f.Room,250,100);f.Room.abstractRoom.creatures.Add(outer.abstractCreature);
+        for(int i=0;i<20;i++)f.Tick(true);
+        True(f.Hosts.Contains(outer.abstractCreature),"expanded outer meditation band did not infect at 150 px");
+        if(outer.mainBodyChunk.vel.sqrMagnitude>0.001f || outer.stun>0)throw new Exception("expanded meditation band unexpectedly repelled or stunned the target");
 
         // The same non-default 120 px base range is multiplied once for tier 10 and revalidated at tier 9.
         data.karma=9;object system=Activator.CreateInstance(TeleportType,Hidden,null,
@@ -1596,9 +1738,12 @@ internal static partial class Program
     private static void PluginSkillPrecheckNative()
     {
         var f=new Fixture();ClearTiles(f.Room);Set(f.Owner,"stun",0);Set(f.Owner,"grabbedBy",Activator.CreateInstance(typeof(Player).GetField("grabbedBy",Hidden).FieldType));
+        f.Owner.SlugCatClass=new SlugcatStats.Name("Radiance");
+        var saveData=f.Owner.room.game.GetStorySession.saveState.deathPersistentSaveData;
+        saveData.unrecognizedSaveStrings.Clear();saveData.unrecognizedSaveStrings.Add("THERADIANCE_SKILL_LEARNING_V1<dpB>4");
         var target=(RangeCreature)Creature(f.Room,180,100);f.Room.abstractRoom.creatures.Add(target.abstractCreature);
         var plugin=(TheRadiance.Plugin)Bare<TheRadiance.Plugin>();
-        SetConfig(plugin,"orbCost",6d);SetConfig(plugin,"orbCooldown",1.5d);SetConfig(plugin,"orbDamage",10f);SetConfig(plugin,"orbRadius",100f);SetConfig(plugin,"orbSpeed",12f);SetConfig(plugin,"orbLifetime",4d);
+        SetConfig(plugin,"orbCost",6d);SetConfig(plugin,"orbCooldown",1d);SetConfig(plugin,"orbDamage",10f);SetConfig(plugin,"orbRadius",100f);SetConfig(plugin,"orbSpeed",14.4f);SetConfig(plugin,"orbLifetime",4d);
         typeof(TheRadiance.Plugin).GetField("plague",Hidden).SetValue(plugin,f.Plague);
         var objectList=(IList)Activator.CreateInstance(typeof(List<UpdatableAndDeletable>));typeof(TheRadiance.Plugin).GetField("skillObjects",Hidden).SetValue(plugin,objectList);
         Type faithType=Plugin.GetType("TheRadiance.FaithState",true),stateType=Plugin.GetType("TheRadiance.SkillPlayerState",true),inputType=Plugin.GetType("TheRadiance.SkillInputState",true);
@@ -1622,27 +1767,37 @@ internal static partial class Program
         True(IntentOf(PoorStep(true,.5,true))=="None","fund recovery while L was held retried the failed Orb gesture");
         PoorStep(false,.025,true);PoorStep(true,.025,true);True(IntentOf(PoorStep(true,.35,true))=="Orb");
         var skillState=Activator.CreateInstance(stateType,true);MethodInfo begin=typeof(TheRadiance.Plugin).GetMethod("BeginSkill",Hidden),resolve=typeof(TheRadiance.Plugin).GetMethod("ResolveSkill",Hidden);
-        object orbResult=Activator.CreateInstance(inputType.Assembly.GetType("TheRadiance.SkillInputResult",true),Hidden,null,new object[]{orbIntent,0f,0f,false,true,true},null);
+        object orbResult=Activator.CreateInstance(inputType.Assembly.GetType("TheRadiance.SkillInputResult",true),Hidden,null,new object[]{orbIntent,0f,0f,false,true,true,Enum.Parse(intentType,"None")},null);
         begin.Invoke(plugin,new object[]{f.Owner,poorFaith,skillState,orbResult});resolve.Invoke(plugin,new object[]{f.Owner,poorFaith,skillState});
-        Near(4,(double)faithType.GetProperty("Remaining",Hidden).GetValue(poorFaith));Near(1.5,(double)stateType.GetMethod("Cooldown",Hidden).Invoke(skillState,new object[]{orbIntent}));
+        Near(4,(double)faithType.GetProperty("Remaining",Hidden).GetValue(poorFaith));Near(1d,(double)stateType.GetMethod("Cooldown",Hidden).Invoke(skillState,new object[]{orbIntent}));
         True(objectList.Count==1&&objectList[0].GetType().Name=="HomingOrb","Orb cast did not create exactly one native projectile");
+        Near(14.4,(float)objectList[0].GetType().GetField("speed",Hidden).GetValue(objectList[0]));
         object repeatState=Activator.CreateInstance(stateType,true),repeatFaith=Activator.CreateInstance(faithType,Hidden,null,new object[]{18d,0d},null);
         object repeatInput=stateType.GetField("Input",Hidden).GetValue(repeatState); MethodInfo step=repeatInput.GetType().GetMethod("Step",Hidden);
         object RepeatStep(double dt,bool ready,bool available=true)=>step.Invoke(repeatInput,new object[]{true,false,false,0f,0f,0f,0f,dt,true,true,true,true,true,.35d,true,true,true,true,true,ready,available});
         object firstRepeat=RepeatStep(.35,false);True(firstRepeat.GetType().GetProperty("Intent",Hidden).GetValue(firstRepeat).ToString()=="Orb");
         begin.Invoke(plugin,new object[]{f.Owner,repeatFaith,repeatState,firstRepeat});resolve.Invoke(plugin,new object[]{f.Owner,repeatFaith,repeatState});
-        Near(12,(double)faithType.GetProperty("Remaining",Hidden).GetValue(repeatFaith));Near(1.5,(double)stateType.GetField("OrbCooldown",Hidden).GetValue(repeatState));
-        stateType.GetMethod("TickCooldowns",Hidden).Invoke(repeatState,new object[]{1.475d});False((bool)canBegin.Invoke(plugin,new object[]{orbIntent,f.Owner,repeatFaith,repeatState,laser,true}));
-        object waitingRepeat=RepeatStep(1.475,false);True(waitingRepeat.GetType().GetProperty("Intent",Hidden).GetValue(waitingRepeat).ToString()=="None","held L must wait through the active Orb cooldown");
+        Near(12,(double)faithType.GetProperty("Remaining",Hidden).GetValue(repeatFaith));Near(1d,(double)stateType.GetField("OrbCooldown",Hidden).GetValue(repeatState));
+        for(int tick=0;tick<39;tick++)
+        {
+            stateType.GetMethod("TickCooldowns",Hidden).Invoke(repeatState,new object[]{.025d});
+            object waitingRepeat=RepeatStep(.025,false);
+            True(waitingRepeat.GetType().GetProperty("Intent",Hidden).GetValue(waitingRepeat).ToString()=="None","held L must wait through the active Orb cooldown");
+        }
+        True((double)stateType.GetField("OrbCooldown",Hidden).GetValue(repeatState)>0,"Orb cooldown expired before 40 active ticks.");
+        False((bool)canBegin.Invoke(plugin,new object[]{orbIntent,f.Owner,repeatFaith,repeatState,laser,true}));
         stateType.GetMethod("TickCooldowns",Hidden).Invoke(repeatState,new object[]{.025d});True((bool)canBegin.Invoke(plugin,new object[]{orbIntent,f.Owner,repeatFaith,repeatState,laser,true}));
-        object secondRepeat=RepeatStep(.025,true);True(secondRepeat.GetType().GetProperty("Intent",Hidden).GetValue(secondRepeat).ToString()=="Orb");
+        object secondRepeat=RepeatStep(.025,true);
+        True(secondRepeat.GetType().GetProperty("Intent",Hidden).GetValue(secondRepeat).ToString()=="Orb",
+            "After 40 ticks, held L should produce another Orb; gesture="+repeatInput.GetType().GetProperty("Gesture",Hidden).GetValue(repeatInput)
+            +" primed="+repeatInput.GetType().GetProperty("OrbPrimed",Hidden).GetValue(repeatInput));
         begin.Invoke(plugin,new object[]{f.Owner,repeatFaith,repeatState,secondRepeat});resolve.Invoke(plugin,new object[]{f.Owner,repeatFaith,repeatState});
-        Near(6,(double)faithType.GetProperty("Remaining",Hidden).GetValue(repeatFaith));Near(1.5,(double)stateType.GetField("OrbCooldown",Hidden).GetValue(repeatState));
+        Near(6,(double)faithType.GetProperty("Remaining",Hidden).GetValue(repeatFaith));Near(1d,(double)stateType.GetField("OrbCooldown",Hidden).GetValue(repeatState));
         int orbCount=0;foreach(object item in objectList)if(item.GetType().Name=="HomingOrb")orbCount++;Equal(3,orbCount);          object chargingState=Activator.CreateInstance(stateType,true),chargingFaith=Activator.CreateInstance(faithType,Hidden,null,new object[]{18d,0d},null);
           object chargingInput=stateType.GetField("Input",Hidden).GetValue(chargingState);MethodInfo chargingStep=chargingInput.GetType().GetMethod("Step",Hidden);
           object ChargeStep(bool l,bool i,float vertical,double dt)=>chargingStep.Invoke(chargingInput,new object[]{l,i,false,0f,vertical,0f,0f,dt,true,true,true,true,true,.35d,true,true,true,true,true,false,true});
-          True(IntentOf(ChargeStep(true,false,0,.1))=="None");True(IntentOf(ChargeStep(true,true,1,.025))=="None","fresh I must not interrupt initial Orb charge");
-          object chargedOrb=ChargeStep(true,true,1,.225);True(IntentOf(chargedOrb)=="Orb","held I must not cancel the actual Plugin Orb launch");
+           True(IntentOf(ChargeStep(true,false,0,.125))=="None");True(IntentOf(ChargeStep(true,true,1,.025))=="None","fresh I after the direction grace must not interrupt initial Orb charge");
+           object chargedOrb=ChargeStep(true,true,1,.2);True(IntentOf(chargedOrb)=="Orb","held I must not cancel the actual Plugin Orb launch");
           begin.Invoke(plugin,new object[]{f.Owner,chargingFaith,chargingState,chargedOrb});resolve.Invoke(plugin,new object[]{f.Owner,chargingFaith,chargingState});Near(12,(double)faithType.GetProperty("Remaining",Hidden).GetValue(chargingFaith));
           True(IntentOf(ChargeStep(true,true,1,.025))=="None","I held through launch cannot queue a spike");ChargeStep(true,false,0,.025);
           True(IntentOf(ChargeStep(true,true,1,.025))=="GroundSpikes","a fresh I press after successful launch may interrupt Orb repeat");
@@ -2064,7 +2219,7 @@ internal static partial class Program
             data.karma=9;data.karmaCap=9;data.unrecognizedSaveStrings.Add("THERADIANCE_SKILL_LEARNING_V1<dpB>10");
             save.deathPersistentSaveData=data;story.saveState=save;
             var type=Plugin.GetType("TheRadiance.PlagueSystem",true);
-            system=Activator.CreateInstance(type,Hidden,null,new object[]{new Func<Player,bool>(p=>p==Owner),new Func<Player,double,double>((p,n)=>0),0.25f,1d,5d,120f,null},null);
+            system=Activator.CreateInstance(type,Hidden,null,new object[]{new Func<Player,bool>(p=>p==Owner),new Func<Player,double,double>((p,n)=>0),0.25f,1d,5d,30d,120f,null},null);
         }
         internal object HostEyes(Creature target) {
             object host=Hosts[target.abstractCreature]; return host.GetType().GetField("Eyes",Hidden).GetValue(host);

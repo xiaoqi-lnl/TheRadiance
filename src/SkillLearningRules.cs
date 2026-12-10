@@ -28,7 +28,7 @@ internal static class SkillLearningRules
     }
 
     internal static int TierFromStage(int stage) => NormalizeStage(stage) switch { 10 => 10, 7 => 7, 4 => 4, _ => 1 };
-    internal static float MeditationRadius(int tier) => tier >= 10 ? 255f : tier >= 7 ? 170f : tier >= 4 ? 127.5f : 85f;
+    internal static float MeditationRadius(int tier) => (tier >= 10 ? 255f : tier >= 7 ? 170f : tier >= 4 ? 127.5f : 85f) * 1.25f;
     internal static bool AllowsAirborneMeditation(int tier) => tier >= 7;
     internal static float TeleportMultiplier(int tier) => tier >= 10 ? 1.5f : 1f;
     internal static int RequiredTier(RadianceSkill skill) => skill switch

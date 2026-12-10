@@ -10,6 +10,7 @@
     <Compile Include="..\src\SwordMath.cs" Link="SwordMath.cs" />
     <Compile Include="..\src\SwordGrowth.cs" Link="SwordGrowth.cs" />
     <Compile Include="..\src\PlagueState.cs" Link="PlagueState.cs" />
+    <Compile Include="..\src\PlagueRewardRules.cs" Link="PlagueRewardRules.cs" />
     <Compile Include="..\src\TeleportState.cs" Link="TeleportState.cs" />
     <Compile Include="..\src\MeditationTeleportGesture.cs" Link="MeditationTeleportGesture.cs" />
     <Compile Include="..\src\FaceLaserState.cs" Link="FaceLaserState.cs" />
@@ -19,6 +20,8 @@
     <Compile Include="..\src\FeatherDynamics.cs" Link="FeatherDynamics.cs" />
     <Compile Include="..\src\SkillInputState.cs" Link="SkillInputState.cs" />
     <Compile Include="..\src\OrbArtworkPresentation.cs" Link="OrbArtworkPresentation.cs" />
+    <Compile Include="..\src\OrbWallWindowRules.cs" Link="OrbWallWindowRules.cs" />
+    <Compile Include="..\src\FaithHudVisualState.cs" Link="FaithHudVisualState.cs" />
   </ItemGroup>
   <ItemGroup><Compile Remove="Native\**\*.cs;RangeNative\**\*.cs;SkillAudioNative\**\*.cs;DarknessPure\**\*.cs" /></ItemGroup>
 </Project>

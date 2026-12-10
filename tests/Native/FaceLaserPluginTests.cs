@@ -1181,7 +1181,7 @@ internal static class FaceLaserPluginTests
             Set(plugin, "rainTravel", config.Bind("SwordRain", "TravelSeconds", 0.6d));
             Set(plugin, "skillObjects", Activator.CreateInstance(Plugin.GetField("skillObjects", All).FieldType));
             Set(plugin, "plague", Activator.CreateInstance(Plugin.Assembly.GetType("TheRadiance.PlagueSystem", true), All, null,
-                new object[] { new Func<Player, bool>(_ => true), new Func<Player, double, double>((_, n) => n), 0.25f, 1d, 5d, 120f, null }, null));
+                new object[] { new Func<Player, bool>(_ => true), new Func<Player, double, double>((_, n) => n), 0.25f, 1d, 5d, 30d, 120f, null }, null));
             Set(plugin, "labels", new Dictionary<FoodMeter, FLabel>());
             foreach (string name in new[] { "states", "swordStates", "flightStates", "meditationLights", "meditationTeleportGestures", "faceLaserStates", "faceLaserEffects", "skillStates" })
             {

@@ -27,6 +27,7 @@ public sealed class Plugin : BaseUnityPlugin
     private readonly ConditionalWeakTable<AbstractCreature, FaithState> states = new();
     private readonly Dictionary<FoodMeter, FLabel> labels = new();
     private DarknessSystem darkness;
+    private FaithHudFeedback faithHudFeedback;
     private MeditationPresentation meditationPresentation;
     private DarknessProfile WeaknessFor(Player player) => darkness?.Profile(player) ?? DarknessProfile.Normal;
     private ConfigEntry<double> initialFaith;
@@ -47,6 +48,7 @@ public sealed class Plugin : BaseUnityPlugin
     private readonly ConditionalWeakTable<AbstractCreature, SwordAttackState> swordStates = new();
     private readonly ConditionalWeakTable<AbstractCreature, FlightState> flightStates = new();
     private readonly ConditionalWeakTable<Player, LightSource> meditationLights = new();
+    private static readonly ConditionalWeakTable<Player, MeditationArmPose> meditationArmPoses = new();
     private readonly ConditionalWeakTable<Player, MeditationTeleportGesture> meditationTeleportGestures = new();
     private ConfigEntry<KeyCode> faceLaserKey;
     private ConfigEntry<double> faceLaserCost, faceLaserTelegraph, faceLaserCooldown, faceLaserFlash;
@@ -72,6 +74,7 @@ public sealed class Plugin : BaseUnityPlugin
     private void OnEnable()
     {
         darkness = new DarknessSystem(Config, IsRadiance);
+        faithHudFeedback = new FaithHudFeedback(Config);
         SkillAudio.Attach(Config, SkillAudio.ModRootFromPluginLocation(Info.Location), message => Logger.LogWarning(message));
         meditationPresentation = new MeditationPresentation(message => Logger.LogWarning(message));
         On.RainWorld.OnModsInit += DmsModsInit;
@@ -109,10 +112,18 @@ public sealed class Plugin : BaseUnityPlugin
         orbHoldSeconds = Config.Bind("HomingOrb", "HoldSeconds", .35d, new ConfigDescription("Hold L without a direction this long to launch the first homing orb; continue holding to repeat on cooldown.", new AcceptableValueRange<double>(.05, 2)));
         orbCost = Config.Bind("HomingOrb", "FaithCost", 6d, new ConfigDescription("Spent when a targetable orb launches.", new AcceptableValueRange<double>(0,100)));
         orbDamage = Config.Bind("HomingOrb", "Damage", 10f, new ConfigDescription("Configured explosion damage at current tiers 1–9; current tier 10 uses a fixed 10,000,000 base before environmental modifiers.", new AcceptableValueRange<float>(0,100)));
-        orbCooldown = Config.Bind("HomingOrb", "CooldownSeconds", 1.5d, new ConfigDescription("Active simulation cooldown after launch.", new AcceptableValueRange<double>(0,10)));
+        orbCooldown = Config.Bind("HomingOrb", "CooldownSeconds", 1d, new ConfigDescription("Active simulation cooldown after launch.", new AcceptableValueRange<double>(0,10)));
         orbRadius = Config.Bind("HomingOrb", "ExplosionRadius", 100f, new ConfigDescription("Explosion radius in room pixels.", new AcceptableValueRange<float>(10,400)));
-        orbSpeed = Config.Bind("HomingOrb", "SpeedPerTick", 12f, new ConfigDescription("Projectile speed per 40Hz simulation tick.", new AcceptableValueRange<float>(1,40)));
-        orbLifetime = Config.Bind("HomingOrb", "LifetimeSeconds", 4d, new ConfigDescription("Maximum active flight time.", new AcceptableValueRange<double>(.1,20)));
+        orbSpeed = Config.Bind("HomingOrb", "SpeedPerTick", 14.4f, new ConfigDescription("Projectile speed per 40Hz simulation tick.", new AcceptableValueRange<float>(1,40)));
+        orbLifetime = Config.Bind("HomingOrb", "LifetimeSeconds", OrbConfigMigration.DefaultLifetimeSeconds, new ConfigDescription("Maximum active flight time.", new AcceptableValueRange<double>(.1,20)));
+        var orbDefaultsVersion = Config.Bind("Migration", "HomingOrbDefaultsVersion", 0, "Versioned one-time migration marker for HomingOrb default tuning.");
+        int previousOrbDefaultsVersion = orbDefaultsVersion.Value;
+        OrbConfigDefaults orbDefaults = OrbConfigMigration.Migrate(previousOrbDefaultsVersion, orbCooldown.Value, orbSpeed.Value, orbLifetime.Value);
+        orbCooldown.Value = orbDefaults.CooldownSeconds;
+        orbSpeed.Value = orbDefaults.SpeedPerTick;
+        orbLifetime.Value = orbDefaults.LifetimeSeconds;
+        orbDefaultsVersion.Value = orbDefaults.MigrationVersion;
+        if (previousOrbDefaultsVersion < OrbConfigMigration.CurrentVersion) Config.Save();
         spikesCost = Config.Bind("GroundSpikes", "FaithCost", 8d, new ConfigDescription("Spent when floor spikes appear.", new AcceptableValueRange<double>(0,100)));
         spikesDamage = Config.Bind("GroundSpikes", "Damage", 10f, new ConfigDescription("Configured stab damage at current tiers 1–9; current tier 10 uses a fixed 10,000,000 base before environmental modifiers.", new AcceptableValueRange<float>(0,100)));
         spikesTelegraph = Config.Bind("GroundSpikes", "TelegraphSeconds", .3d, new ConfigDescription("Active-time warning before spikes rise.", new AcceptableValueRange<double>(0,3)));
@@ -136,15 +147,18 @@ public sealed class Plugin : BaseUnityPlugin
         rainSwordRotate180=Config.Bind("SkillArtwork","RainSwordRotate180",false,"Rotate custom rain sword art 180 degrees; useful when source art points up.");
         skillArtwork=new SkillArtwork(orbImagePath.Value,spikeImagePath.Value,rainImagePath.Value,message=>Logger.LogWarning(message));
         var plagueDamage = Config.Bind("Plague", "DamagePerSecond", 0.25f,
-            new ConfigDescription("Base infection damage each simulated second; native resistances still apply.", new AcceptableValueRange<float>(0, 10)));
+            new ConfigDescription("Base Light infection damage each simulated second; Heavy damage remains 2x. Native resistances still apply.", new AcceptableValueRange<float>(0, 10)));
         var plagueFaith = Config.Bind("Plague", "FaithPerDamageTick", 1d,
-            new ConfigDescription("Faith from a successful infection damage tick.", new AcceptableValueRange<double>(0, 20)));
-        var plagueDeathFaith = Config.Bind("Plague", "FaithOnDeath", 5d,
-            new ConfigDescription("Faith from each infected death, only once.", new AcceptableValueRange<double>(0, 100)));
+            new ConfigDescription("Faith from a successful Light infection damage tick; Heavy uses 1.5x from the pre-hit severity snapshot.", new AcceptableValueRange<double>(0, 20)));
+        var plagueDeathRewardCoefficient = Config.Bind("Plague", "DeathRewardCoefficient", 5d,
+            new ConfigDescription("Logarithmic death-faith coefficient; H0=1 and base reward = clamp(roundAway(coefficient * log2(1 + H/H0)), 1, cap).", new AcceptableValueRange<double>(0.1, 20)));
+        var plagueDeathRewardCap = Config.Bind("Plague", "DeathRewardCap", 30,
+            new ConfigDescription("Integer maximum Light base death reward before the Heavy 1.5x multiplier; Heavy is not capped again.", new AcceptableValueRange<int>(1, 100)));
         var plagueBurstRadius = Config.Bind("Plague", "BurstRadius", 120f,
             new ConfigDescription("Death-spore infection radius in pixels; infection passes through terrain within the same room and ripple layer.", new AcceptableValueRange<float>(20, 500)));
         plague = new PlagueSystem(IsRadiance, RecoverFaith, plagueDamage.Value, plagueFaith.Value,
-            plagueDeathFaith.Value, plagueBurstRadius.Value, message => Logger.LogInfo(message));
+            plagueDeathRewardCoefficient.Value, plagueDeathRewardCap.Value, plagueBurstRadius.Value,
+            message => Logger.LogInfo(message));
         plague.MeditationRadiusFor = player => DivineProgression.TryGetTier(player, out int tier)
             ? SkillLearningRules.MeditationRadius(tier) : PlagueSystem.MeditationRadius;
         var auraImage = Config.Bind("PlagueVisuals", "AuraImage", PlagueRingArt.DefaultAuraImage,
@@ -157,7 +171,9 @@ public sealed class Plugin : BaseUnityPlugin
         plague.ConfigureRingArt(new PlagueRingArt(auraImage.Value, deathImage.Value, ringRotation.Value,
             message => Logger.LogWarning(message)));
         plague.OwnerDamageMultiplier = player => (float)WeaknessFor(player).DamageMultiplier;
+        Logger.LogInfo("Initialization stage: registering Plague hooks (C damage interceptors first).");
         plague.Attach();
+        Logger.LogInfo("Initialization stage complete: Plague hooks registered.");
         var featherEnabled = Config.Bind("FeatherTail", "Enabled", true, "Render custom tail feathers when artwork is installed. Tail physics are unchanged.");
         var featherScale = Config.Bind("FeatherTail", "Scale", 1f,
             new ConfigDescription("Feather length multiplier.", new AcceptableValueRange<float>(0.25f, 3f)));
@@ -222,6 +238,8 @@ public sealed class Plugin : BaseUnityPlugin
 
     private void OnDisable()
     {
+        faithHudFeedback?.Dispose();
+        faithHudFeedback = null;
         meditationPresentation?.Clear();
         meditationPresentation = null;
         DamageDiagnostics.Clear();
@@ -558,10 +576,12 @@ public sealed class Plugin : BaseUnityPlugin
         bool depleted=faith.Tick(SimulationStep,active,meditate,meditationRecovery.Value);
         meditationPresentation?.Observe(self, room, room != null && simulationFrozen,
             faith.IsMeditating, hasTier ? currentTier : 0);
+        meditationArmPoses.GetValue(self, _ => new MeditationArmPose()).Step(faith.IsMeditating, simulationFrozen);
         if(wasMeditating!=faith.IsMeditating)Logger.LogInfo($"Meditation {(faith.IsMeditating?"started":"stopped")}: faith={faith.Remaining:F2}.");
         MirrorFood(self,faith);UpdateMeditationLight(self,faith.IsMeditating);
         plague.PlayerTick(self,faith.IsMeditating,canAttack && !input.BlockMeditation && !laserState.IsActive);
         if(depleted){Logger.LogInfo("Radiance faith depleted: triggering death.");self.Die();}
+        faithHudFeedback?.Tick(self,faith,SimulationStep,active && !depleted && !self.dead,darkness);
     }
 
     private bool TryFireDarkVolley(Player self,Room room,PhysicalObject target,bool attacking,bool canAttack,
@@ -723,7 +743,9 @@ public sealed class Plugin : BaseUnityPlugin
         UpdatableAndDeletable effect;
         switch(intent)
         {
-            case SkillIntent.Orb:effect=new HomingOrb(player,orbTarget,skills.Weakness.Damage(SkillDamageRules.ConfiguredAttackBase(player,orbDamage.Value)),orbRadius.Value,orbSpeed.Value,orbLifetime.Value,plague,item=>skillObjects.Add(item),skillArtwork?.Orb());break;
+            case SkillIntent.Orb:
+                int orbTier = DivineProgression.TryGetTier(player, out int currentOrbTier) ? currentOrbTier : 1;
+                effect=new HomingOrb(player,orbTarget,skills.Weakness.Damage(SkillDamageRules.ConfiguredAttackBase(player,orbDamage.Value)),orbRadius.Value,orbSpeed.Value,orbLifetime.Value,plague,item=>skillObjects.Add(item),skillArtwork?.Orb(),OrbWallWindowRules.TicksForTier(orbTier));break;
             case SkillIntent.GroundSpikes:effect=new GroundSpikesEffect(player,skills.Weakness.Damage(SkillDamageRules.ConfiguredAttackBase(player,spikesDamage.Value)),maxSpikeAnchors.Value,spikeSpacing.Value,spikeHeight.Value,spikeActiveTicks.Value,plague,skillArtwork?.Spike());if(!((GroundSpikesEffect)effect).HasAnyAnchor){skills.ClearCast();return;}break;
             case SkillIntent.SwordRain:effect=new SwordRainEffect(player,skills.Weakness.Damage(SkillDamageRules.ConfiguredAttackBase(player,rainDamage.Value)),RainLaneCount(player.room),rainWidth.Value,rainTravel.Value,plague,skillArtwork?.RainSword(),rainSwordRotate180.Value);break;
             default:skills.ClearCast();return;
@@ -829,21 +851,29 @@ public sealed class Plugin : BaseUnityPlugin
     {
         Player player = self?.owner as Player;
         if (player == null || !IsRadiance(player) || player.dead || !player.Consious
-            || !states.TryGetValue(player.abstractCreature, out FaithState state) || !state.IsMeditating)
+            || player.abstractCreature == null || !states.TryGetValue(player.abstractCreature, out FaithState state))
         {
             orig(self, sLeaser, rCam, timeStacker, camPos);
             return;
         }
 
-        // Native PlayerGraphics.DefaultFaceSprite selects the B (closed-eye) family when
-        // eyesClosedTime > 0. DMS captures that native frame name inside DrawSprites and
-        // maps FaceB through the active skin atlas, so no skin or input override is needed.
+        // The pose retains its closing tail after meditation stops; eyes use the live meditation state only.
+        if (!state.IsMeditating)
+        {
+            meditationArmPoses.GetValue(player, _ => new MeditationArmPose())
+                .Draw(player, self, timeStacker, () => orig(self, sLeaser, rCam, timeStacker, camPos));
+            return;
+        }
+
         int previousEyesClosedTime = player.eyesClosedTime;
         player.eyesClosedTime = Math.Max(previousEyesClosedTime, 2);
-        try { orig(self, sLeaser, rCam, timeStacker, camPos); }
+        try
+        {
+            meditationArmPoses.GetValue(player, _ => new MeditationArmPose())
+                .Draw(player, self, timeStacker, () => orig(self, sLeaser, rCam, timeStacker, camPos));
+        }
         finally { player.eyesClosedTime = previousEyesClosedTime; }
     }
-
     private void CreatureViolence(On.Creature.orig_Violence orig, Creature self, BodyChunk source,
         Vector2? directionAndMomentum, BodyChunk hitChunk, PhysicalObject.Appendage.Pos hitAppendage,
         Creature.DamageType type, float damage, float stunBonus)
@@ -1051,11 +1081,14 @@ public sealed class Plugin : BaseUnityPlugin
             label.color = state.Remaining <= 20 ? new Color(1f, 0.4f, 0.2f) : new Color(1f, 0.86f, 0.5f);
             label.alpha = 1f;
         }
-        orig(self, timeStacker);
+        if (IsRadiance(player) && !self.IsPupFoodMeter && faithHudFeedback != null)
+            faithHudFeedback.Draw(self, player, StateFor(player), timeStacker, () => orig(self, timeStacker));
+        else orig(self, timeStacker);
     }
 
     private void ClearFoodMeter(On.HUD.FoodMeter.orig_ClearSprites orig, FoodMeter self)
     {
+        faithHudFeedback?.Clear(self);
         if (labels.TryGetValue(self, out FLabel label))
         {
             label.RemoveFromContainer();
