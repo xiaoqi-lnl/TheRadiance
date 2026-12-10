@@ -21,6 +21,7 @@
     <Compile Include="..\src\SkillInputState.cs" Link="SkillInputState.cs" />
     <Compile Include="..\src\OrbArtworkPresentation.cs" Link="OrbArtworkPresentation.cs" />
     <Compile Include="..\src\OrbWallWindowRules.cs" Link="OrbWallWindowRules.cs" />
+    <Compile Include="..\src\FaithHudVisualState.cs" Link="FaithHudVisualState.cs" />
   </ItemGroup>
   <ItemGroup><Compile Remove="Native\**\*.cs;RangeNative\**\*.cs;SkillAudioNative\**\*.cs;DarknessPure\**\*.cs" /></ItemGroup>
 </Project>

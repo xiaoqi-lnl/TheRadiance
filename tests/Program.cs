@@ -2,6 +2,7 @@ using TheRadiance;
 using System.Globalization;
 
 var cases = new (string, Action)[] {
+    ("Faith HUD visual feedback rules and simulation clock", FaithHudFeedbackCases.RunAll),
     ("Orb art fits arbitrary aspect ratios and rotates on active simulation time", OrbArtworkPresentationCases.RunAll),
     ("Orb wall windows follow the launch tier and migrate old defaults once", () => {
         Equal(80, OrbWallWindowRules.TicksForTier(1));
