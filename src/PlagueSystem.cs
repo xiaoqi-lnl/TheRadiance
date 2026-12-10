@@ -79,6 +79,7 @@ internal sealed class PlagueSystem
     private readonly float damagePerSecond, burstRadius;
     private readonly double pulseFaith, deathRewardCoefficient, deathRewardCap;
     private PlagueRingArt ringArt;
+    private readonly PlagueDamageHooks damageHooks;
 
     internal void ConfigureRingArt(PlagueRingArt art) => ringArt = art;
 
@@ -94,10 +95,12 @@ internal sealed class PlagueSystem
         this.deathRewardCap = deathRewardCap;
         this.burstRadius = burstRadius;
         this.log = log;
+        damageHooks = new PlagueDamageHooks(ScopeNativeDamage);
     }
 
     internal void Attach()
     {
+        damageHooks.Attach();
         On.Creature.Violence += Violence;
         On.UnderwaterShock.ctor_Room_PhysicalObject_Vector2_int_float_float_PhysicalObject_Color += ShockCreated;
         On.UnderwaterShock.Update += ShockUpdate;
@@ -125,6 +128,7 @@ internal sealed class PlagueSystem
 
     internal void Detach()
     {
+        damageHooks.Detach();
         On.Creature.Violence -= Violence;
         On.UnderwaterShock.ctor_Room_PhysicalObject_Vector2_int_float_float_PhysicalObject_Color -= ShockCreated;
         On.UnderwaterShock.Update -= ShockUpdate;
@@ -265,6 +269,23 @@ internal sealed class PlagueSystem
         if (self is not Player target || !isRadiance(target)) return false;
         return Heavy(DamageAttacker(source)?.abstractCreature) ||
             (source == null && type == Creature.DamageType.Electric && infectedShockUpdate);
+    }
+
+    private void ScopeNativeDamage(Creature creature, Action original)
+    {
+        if (creature?.abstractCreature == null || !hosts.TryGetValue(creature.abstractCreature, out Host host))
+        {
+            original();
+            return;
+        }
+        host.DamageDepth++;
+        bool completed = false;
+        try { original(); completed = true; }
+        finally
+        {
+            host.DamageDepth--;
+            if (completed) UpdateHeavyTransition(host, creature);
+        }
     }
 
     private void Violence(On.Creature.orig_Violence orig, Creature self, BodyChunk source, Vector2? momentum,

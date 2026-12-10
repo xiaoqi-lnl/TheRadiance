@@ -83,6 +83,59 @@ internal static partial class PlagueSeverityBoundaryCases
         var direct = f.Creature(); f.Call("Infect", direct, f.Owner.abstractCreature);
         Health(direct).health = 0.2f; f.Owner.room = null;
         Tick(f); Near(0.60f, Health(direct).health); Near(8, Remaining(f.Host(direct.abstractCreature)));
+        ExternalSpeciesBoundaries();
+    }
+    private static void ExternalSpeciesBoundaries()
+    {
+        var f = new Fixture();
+        Type hooks = typeof(Plugin).Assembly.GetType("TheRadiance.PlagueDamageHooks")
+            ?? throw new Exception("missing outermost native species damage hooks");
+        object bridge = Activator.CreateInstance(hooks, All, null,
+            new object[] { new Action<Creature, Action>((c, action) => f.Call("ScopeNativeDamage", c, action)) }, null);
+        MethodInfo create = hooks.GetMethod("CreateHandler", All);
+        // Every installed native override must expose a compatible, constructible On adapter.
+        var events = (System.Collections.Generic.IEnumerable<EventInfo>)hooks.GetMethod("NativeEvents",
+            BindingFlags.Static | BindingFlags.NonPublic).Invoke(null, null);
+        int adapters = 0;
+        foreach (EventInfo e in events) { create.Invoke(bridge, new object[] { e }); adapters++; }
+        if (adapters == 0) throw new Exception("native override discovery was empty");
+        var scavenger = f.Species<Scavenger>();
+        typeof(PhysicalObject).GetProperty("bodyChunks").GetSetMethod(true).Invoke(scavenger, new object[] {
+            new[] { new BodyChunk(scavenger, 0, Vector2.zero, 5f, 1f),
+                new BodyChunk(scavenger, 1, Vector2.zero, 5f, 1f),
+                new BodyChunk(scavenger, 2, Vector2.zero, 5f, 1f) }
+        });
+        Health(scavenger).health = 0.61f;
+        f.Call("Infect", scavenger, f.Owner.abstractCreature);
+        object host = f.Host(scavenger.abstractCreature);
+        // The actual On.Scavenger adapter must hold C recovery until the complete receiver returns.
+        var scavengerHook = (On.Scavenger.hook_Violence)create.Invoke(bridge, new object[] { typeof(On.Scavenger).GetEvent("Violence") });
+        On.Scavenger.orig_Violence scavengerNative = (self, source, momentum, chunk, appendage, type, damage, stun) => {
+            On.Creature.orig_Violence baseNative = (c, from, m, hit, ap, t, d, st) => Health(c).health = -0.09909f;
+            f.Call("Violence", baseNative, self, source, momentum, chunk, appendage, type, damage, stun);
+            // Native Scavenger.Violence's post-base lethal condition: cannot be preempted by C healing.
+            if (damage > 0.5f && Health(self).health < 0f) f.Kill(self, null);
+        };
+        scavengerHook(scavengerNative, scavenger, null, null, scavenger.mainBodyChunk, null,
+            Creature.DamageType.Blunt, 0.6f, 0f);
+        Equal(true, scavenger.dead); Near(0, Remaining(host));
+        if (Health(scavenger).health >= 0) throw new Exception("post-base lethal check was rescued");
+
+        f.Owner.room = null;
+        var lizard = f.Species<Lizard>(); Health(lizard).health = 0.61f;
+        f.Call("Infect", lizard, f.Owner.abstractCreature);
+        var lizardHook = (On.Lizard.hook_Violence)create.Invoke(bridge, new object[] { typeof(On.Lizard).GetEvent("Violence") });
+        On.Lizard.orig_Violence lizardNative = (self, source, momentum, chunk, appendage, type, damage, stun) =>
+            Health(self).health -= damage; // Native Lizard receiver bypasses base Violence.
+        lizardHook(lizardNative, lizard, null, null, lizard.mainBodyChunk, null, Creature.DamageType.Blunt, 0.2f, 0f);
+        Equal("Heavy", Severity(f.Host(lizard.abstractCreature)));
+        Near(0.60f, Health(lizard).health); Near(8, Remaining(f.Host(lizard.abstractCreature)));
+        Tick(f, 10); double before = Remaining(f.Host(lizard.abstractCreature));
+        On.Lizard.orig_Violence throws = (self, source, momentum, chunk, appendage, type, damage, stun) =>
+            throw new InvalidOperationException("native override failure");
+        try { lizardHook(throws, lizard, null, null, lizard.mainBodyChunk, null, Creature.DamageType.Blunt, 0.2f, 0f); }
+        catch (InvalidOperationException) { }
+        Tick(f); Near(before - 0.025, Remaining(f.Host(lizard.abstractCreature)));
     }
     private static void WindowLifecycle()
     {
