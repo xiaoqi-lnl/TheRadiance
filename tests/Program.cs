@@ -283,6 +283,7 @@ var cases = new (string, Action)[] {
  .Concat(ProgressionCases.Cases)
  .Concat(SwordGrowthCases.Cases)
  .Concat(PlagueSeverityCases.Cases)
+ .Concat(PlagueRewardCases.Cases)
  .Concat(TeleportStateCases.Cases)
  .Concat(MeditationTeleportGestureCases.Cases).ToArray();
 if (args.Length > 0)

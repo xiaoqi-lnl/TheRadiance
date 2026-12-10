@@ -1365,26 +1365,40 @@ internal static partial class Program
 
     private static void SkillLearningCurrentTierRangeNative()
     {
+        var fallback=new Fixture();ClearTiles(fallback.Room);fallback.ConfigureArt(Art(15));
+        var fallbackTarget=(RangeCreature)Creature(fallback.Room,200,100);fallback.Room.abstractRoom.creatures.Add(fallbackTarget.abstractCreature);
+        fallback.Tick(true);
+        var fallbackRings=(IDictionary)fallback.Plague.GetType().GetField("auraRings",Hidden).GetValue(fallback.Plague);
+        object fallbackRing=fallbackRings[fallback.Owner];
+        Near(106.25,(float)fallbackRing.GetType().GetProperty("Radius",Hidden).GetValue(fallbackRing));
+        True(fallback.Hosts.Contains(fallbackTarget.abstractCreature),"fallback infection did not use the fallback ring radius");
+        Near(0,fallbackTarget.mainBodyChunk.vel.sqrMagnitude);Equal(0,fallbackTarget.stun);
         var f=new Fixture();ClearTiles(f.Room);Pair(f.Owner);
         var data=f.Owner.room.game.GetStorySession.saveState.deathPersistentSaveData;
         Type rules=Plugin.GetType("TheRadiance.SkillLearningRules",true);
         Set(f.Plague,"MeditationRadiusFor",new Func<Player,float>(p=>(float)Call(rules,"MeditationRadius",p.room.game.GetStorySession.saveState.deathPersistentSaveData.karma+1)));
         f.ConfigureArt(Art(15));
         data.karma=3;f.Tick(true);var rings=(IDictionary)f.Plague.GetType().GetField("auraRings",Hidden).GetValue(f.Plague);
-        object ring=rings[f.Owner];PropertyInfo radius=ring.GetType().GetProperty("Radius",Hidden);Near(127.5,(float)radius.GetValue(ring));
+        object ring=rings[f.Owner];PropertyInfo radius=ring.GetType().GetProperty("Radius",Hidden);Near(159.375,(float)radius.GetValue(ring));
         var ringView=View((CosmeticSprite)ring,f.Room);var ringSprite=ringView.Item1.sprites[0];False(ringSprite is TriangleMesh);
-        Near(255,ringSprite.width);Near(255f/512f,ringSprite.scale);
-        data.karma=6;f.Tick(true);if(!ReferenceEquals(ring,rings[f.Owner]))throw new Exception("ring was recreated on tier change");Near(170,(float)radius.GetValue(ring));
-        ((CosmeticSprite)ring).DrawSprites(ringView.Item1,ringView.Item2,1,Vector2.zero);Near(340,ringSprite.width);Near(340f/512f,ringSprite.scale);
-        data.karma=9;f.Tick(true);if(!ReferenceEquals(ring,rings[f.Owner]))throw new Exception("ring was recreated on tier change");Near(255,(float)radius.GetValue(ring));
-        data.karma=2;f.Tick(true);if(!ReferenceEquals(ring,rings[f.Owner]))throw new Exception("ring was recreated on tier change");Near(85,(float)radius.GetValue(ring));
+        Near(318.75,ringSprite.width);Near(318.75f/512f,ringSprite.scale);
+        data.karma=6;f.Tick(true);if(!ReferenceEquals(ring,rings[f.Owner]))throw new Exception("ring was recreated on tier change");Near(212.5,(float)radius.GetValue(ring));
+        ((CosmeticSprite)ring).DrawSprites(ringView.Item1,ringView.Item2,1,Vector2.zero);Near(425,ringSprite.width);Near(425f/512f,ringSprite.scale);
+        data.karma=9;f.Tick(true);if(!ReferenceEquals(ring,rings[f.Owner]))throw new Exception("ring was recreated on tier change");Near(318.75,(float)radius.GetValue(ring));
+        data.karma=2;f.Tick(true);if(!ReferenceEquals(ring,rings[f.Owner]))throw new Exception("ring was recreated on tier change");Near(106.25,(float)radius.GetValue(ring));
 
-        // At tier 4, infection reaches 127.5 px while physical repulsion remains the original 85 px.
+        // At tier 4, infection reaches tier-4 range while physical repulsion remains the original 85 px.
         data.karma=3;var victim=(RangeCreature)Creature(f.Room,220,100);f.Room.abstractRoom.creatures.Add(victim.abstractCreature);f.InstallSwordCallbacks();
         for(int i=0;i<20;i++)f.Tick(true);
         True(f.Hosts.Contains(victim.abstractCreature),"current tier-4 range did not infect at 120 px");
         if(victim.mainBodyChunk.vel.sqrMagnitude>0.001f)throw new Exception("expanded infection unexpectedly expanded repulsion");
-        True((float)radius.GetValue(rings[f.Owner])==127.5f,"ring radius and infection range diverged");
+        True((float)radius.GetValue(rings[f.Owner])==159.375f,"ring radius and infection range diverged");
+
+        // The expanded outer band infects at 150 px without extending the independent repulsion/stun range.
+        var outer=(RangeCreature)Creature(f.Room,250,100);f.Room.abstractRoom.creatures.Add(outer.abstractCreature);
+        for(int i=0;i<20;i++)f.Tick(true);
+        True(f.Hosts.Contains(outer.abstractCreature),"expanded outer meditation band did not infect at 150 px");
+        if(outer.mainBodyChunk.vel.sqrMagnitude>0.001f || outer.stun>0)throw new Exception("expanded meditation band unexpectedly repelled or stunned the target");
 
         // The same non-default 120 px base range is multiplied once for tier 10 and revalidated at tier 9.
         data.karma=9;object system=Activator.CreateInstance(TeleportType,Hidden,null,
@@ -2202,7 +2216,7 @@ internal static partial class Program
             data.karma=9;data.karmaCap=9;data.unrecognizedSaveStrings.Add("THERADIANCE_SKILL_LEARNING_V1<dpB>10");
             save.deathPersistentSaveData=data;story.saveState=save;
             var type=Plugin.GetType("TheRadiance.PlagueSystem",true);
-            system=Activator.CreateInstance(type,Hidden,null,new object[]{new Func<Player,bool>(p=>p==Owner),new Func<Player,double,double>((p,n)=>0),0.25f,1d,5d,120f,null},null);
+            system=Activator.CreateInstance(type,Hidden,null,new object[]{new Func<Player,bool>(p=>p==Owner),new Func<Player,double,double>((p,n)=>0),0.25f,1d,5d,30d,120f,null},null);
         }
         internal object HostEyes(Creature target) {
             object host=Hosts[target.abstractCreature]; return host.GetType().GetField("Eyes",Hidden).GetValue(host);
