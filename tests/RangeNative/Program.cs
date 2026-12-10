@@ -2062,7 +2062,7 @@ internal static partial class Program
             data.karma=9;data.karmaCap=9;data.unrecognizedSaveStrings.Add("THERADIANCE_SKILL_LEARNING_V1<dpB>10");
             save.deathPersistentSaveData=data;story.saveState=save;
             var type=Plugin.GetType("TheRadiance.PlagueSystem",true);
-            system=Activator.CreateInstance(type,Hidden,null,new object[]{new Func<Player,bool>(p=>p==Owner),new Func<Player,double,double>((p,n)=>0),0.25f,1d,5d,120f,null},null);
+            system=Activator.CreateInstance(type,Hidden,null,new object[]{new Func<Player,bool>(p=>p==Owner),new Func<Player,double,double>((p,n)=>0),0.25f,1d,5d,30d,120f,null},null);
         }
         internal object HostEyes(Creature target) {
             object host=Hosts[target.abstractCreature]; return host.GetType().GetField("Eyes",Hidden).GetValue(host);

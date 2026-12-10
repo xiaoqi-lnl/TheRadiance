@@ -145,10 +145,13 @@ DMS仍可调整骨架的长度/宽度；羽片跟随当前骨架，但PNG显示�
 飞剑配置位于 `[FlyingSword]`：`FaithCost = 2`、`CooldownSeconds = 0.4`、`Damage = 10`。该Damage在当前1～9级按飞剑等级倍率生效；当前10级五种攻击固定为10,000,000基准（黑暗修正与目标原生抗性仍生效），掉到9级立刻恢复对应配置及飞剑倍率。瘟疫持续伤害不变。发射读取当前玩家的游戏投掷动作，不再使用独立 `Key` 配置；要换键请在游戏操作设置里修改投掷。
 
 新增 `[Plague]`：
-- `DamagePerSecond = 0.25`：基础持续伤害。
-- `FaithPerDamageTick = 1`：每次有效掉血的信仰奖励。
-- `FaithOnDeath = 5`：感染者死亡奖励，仅一次。
+- `DamagePerSecond = 0.25`：轻度感染每模拟秒的基础持续伤害；重度感染仍为2倍。
+- `FaithPerDamageTick = 1`：轻度感染每次有效伤害脉冲的基础信仰奖励；重度脉冲按本次伤害前的严重度快照乘1.5。
+- `DeathRewardCoefficient = 5`：死亡/击杀奖励的对数公式系数。对标准伤害承受量 `H` 计算 `roundAwayFromZero(DeathRewardCoefficient × log2(1 + H/H0))`，其中 `H0 = 1`。
+- `DeathRewardCap = 30`：轻度死亡/击杀奖励基础上限；基础奖励取整并封顶后，重度死亡再乘1.5，不二次取整或封顶（基础30可得到45）。
 - `BurstRadius = 120`：死亡孢子范围，单位像素。
+- H 对标准 `HealthState` 目标使用满生命标尺1 × `CreatureTemplate.baseDamageResistance`；无法可靠读取的非 `HealthState` 目标按 H=1 默认档，不根据体重或节数猜血量。
+- 已感染目标由首次感染者领取死亡奖励；未感染目标只认可原生 `Creature.killTag` 中的 Radiance 归属。自然死亡、其他角色击杀不奖励，同一目标只结算一次。旧配置键 `FaithOnDeath` 不再参与结算。
 冥想环与感染距离按当前等级为85／127.5／170／255像素；光环图片随环半径同步缩放。物理震退/击晕仍固定85像素；脉冲周期0.5模拟秒。
 
 可选 `[PlagueVisuals]`：`AuraImage` 和 `DeathImage` 分别指定方形透明 PNG，相对于模组目录；空值、缺失或无效图片会保留精确半径的细环。默认路径为 `illustrations/radiance_aura.png` 与 `illustrations/radiance_death_ring.png`。`RotationDegreesPerSecond = 15` 控制顺时针旋转速度；0关闭，负值反转，暂停冻结旋转。图片颜色与透明度原样保留，中心保持透明；重新加载图片需重启游戏。
