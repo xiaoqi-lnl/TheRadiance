@@ -1684,9 +1684,12 @@ internal static partial class Program
     private static void PluginSkillPrecheckNative()
     {
         var f=new Fixture();ClearTiles(f.Room);Set(f.Owner,"stun",0);Set(f.Owner,"grabbedBy",Activator.CreateInstance(typeof(Player).GetField("grabbedBy",Hidden).FieldType));
+        f.Owner.SlugCatClass=new SlugcatStats.Name("Radiance");
+        var saveData=f.Owner.room.game.GetStorySession.saveState.deathPersistentSaveData;
+        saveData.unrecognizedSaveStrings.Clear();saveData.unrecognizedSaveStrings.Add("THERADIANCE_SKILL_LEARNING_V1<dpB>4");
         var target=(RangeCreature)Creature(f.Room,180,100);f.Room.abstractRoom.creatures.Add(target.abstractCreature);
         var plugin=(TheRadiance.Plugin)Bare<TheRadiance.Plugin>();
-        SetConfig(plugin,"orbCost",6d);SetConfig(plugin,"orbCooldown",1.5d);SetConfig(plugin,"orbDamage",10f);SetConfig(plugin,"orbRadius",100f);SetConfig(plugin,"orbSpeed",12f);SetConfig(plugin,"orbLifetime",4d);
+        SetConfig(plugin,"orbCost",6d);SetConfig(plugin,"orbCooldown",1d);SetConfig(plugin,"orbDamage",10f);SetConfig(plugin,"orbRadius",100f);SetConfig(plugin,"orbSpeed",14.4f);SetConfig(plugin,"orbLifetime",4d);
         typeof(TheRadiance.Plugin).GetField("plague",Hidden).SetValue(plugin,f.Plague);
         var objectList=(IList)Activator.CreateInstance(typeof(List<UpdatableAndDeletable>));typeof(TheRadiance.Plugin).GetField("skillObjects",Hidden).SetValue(plugin,objectList);
         Type faithType=Plugin.GetType("TheRadiance.FaithState",true),stateType=Plugin.GetType("TheRadiance.SkillPlayerState",true),inputType=Plugin.GetType("TheRadiance.SkillInputState",true);
@@ -1710,27 +1713,37 @@ internal static partial class Program
         True(IntentOf(PoorStep(true,.5,true))=="None","fund recovery while L was held retried the failed Orb gesture");
         PoorStep(false,.025,true);PoorStep(true,.025,true);True(IntentOf(PoorStep(true,.35,true))=="Orb");
         var skillState=Activator.CreateInstance(stateType,true);MethodInfo begin=typeof(TheRadiance.Plugin).GetMethod("BeginSkill",Hidden),resolve=typeof(TheRadiance.Plugin).GetMethod("ResolveSkill",Hidden);
-        object orbResult=Activator.CreateInstance(inputType.Assembly.GetType("TheRadiance.SkillInputResult",true),Hidden,null,new object[]{orbIntent,0f,0f,false,true,true},null);
+        object orbResult=Activator.CreateInstance(inputType.Assembly.GetType("TheRadiance.SkillInputResult",true),Hidden,null,new object[]{orbIntent,0f,0f,false,true,true,Enum.Parse(intentType,"None")},null);
         begin.Invoke(plugin,new object[]{f.Owner,poorFaith,skillState,orbResult});resolve.Invoke(plugin,new object[]{f.Owner,poorFaith,skillState});
-        Near(4,(double)faithType.GetProperty("Remaining",Hidden).GetValue(poorFaith));Near(1.5,(double)stateType.GetMethod("Cooldown",Hidden).Invoke(skillState,new object[]{orbIntent}));
+        Near(4,(double)faithType.GetProperty("Remaining",Hidden).GetValue(poorFaith));Near(1d,(double)stateType.GetMethod("Cooldown",Hidden).Invoke(skillState,new object[]{orbIntent}));
         True(objectList.Count==1&&objectList[0].GetType().Name=="HomingOrb","Orb cast did not create exactly one native projectile");
+        Near(14.4,(float)objectList[0].GetType().GetField("speed",Hidden).GetValue(objectList[0]));
         object repeatState=Activator.CreateInstance(stateType,true),repeatFaith=Activator.CreateInstance(faithType,Hidden,null,new object[]{18d,0d},null);
         object repeatInput=stateType.GetField("Input",Hidden).GetValue(repeatState); MethodInfo step=repeatInput.GetType().GetMethod("Step",Hidden);
         object RepeatStep(double dt,bool ready,bool available=true)=>step.Invoke(repeatInput,new object[]{true,false,false,0f,0f,0f,0f,dt,true,true,true,true,true,.35d,true,true,true,true,true,ready,available});
         object firstRepeat=RepeatStep(.35,false);True(firstRepeat.GetType().GetProperty("Intent",Hidden).GetValue(firstRepeat).ToString()=="Orb");
         begin.Invoke(plugin,new object[]{f.Owner,repeatFaith,repeatState,firstRepeat});resolve.Invoke(plugin,new object[]{f.Owner,repeatFaith,repeatState});
-        Near(12,(double)faithType.GetProperty("Remaining",Hidden).GetValue(repeatFaith));Near(1.5,(double)stateType.GetField("OrbCooldown",Hidden).GetValue(repeatState));
-        stateType.GetMethod("TickCooldowns",Hidden).Invoke(repeatState,new object[]{1.475d});False((bool)canBegin.Invoke(plugin,new object[]{orbIntent,f.Owner,repeatFaith,repeatState,laser,true}));
-        object waitingRepeat=RepeatStep(1.475,false);True(waitingRepeat.GetType().GetProperty("Intent",Hidden).GetValue(waitingRepeat).ToString()=="None","held L must wait through the active Orb cooldown");
+        Near(12,(double)faithType.GetProperty("Remaining",Hidden).GetValue(repeatFaith));Near(1d,(double)stateType.GetField("OrbCooldown",Hidden).GetValue(repeatState));
+        for(int tick=0;tick<39;tick++)
+        {
+            stateType.GetMethod("TickCooldowns",Hidden).Invoke(repeatState,new object[]{.025d});
+            object waitingRepeat=RepeatStep(.025,false);
+            True(waitingRepeat.GetType().GetProperty("Intent",Hidden).GetValue(waitingRepeat).ToString()=="None","held L must wait through the active Orb cooldown");
+        }
+        True((double)stateType.GetField("OrbCooldown",Hidden).GetValue(repeatState)>0,"Orb cooldown expired before 40 active ticks.");
+        False((bool)canBegin.Invoke(plugin,new object[]{orbIntent,f.Owner,repeatFaith,repeatState,laser,true}));
         stateType.GetMethod("TickCooldowns",Hidden).Invoke(repeatState,new object[]{.025d});True((bool)canBegin.Invoke(plugin,new object[]{orbIntent,f.Owner,repeatFaith,repeatState,laser,true}));
-        object secondRepeat=RepeatStep(.025,true);True(secondRepeat.GetType().GetProperty("Intent",Hidden).GetValue(secondRepeat).ToString()=="Orb");
+        object secondRepeat=RepeatStep(.025,true);
+        True(secondRepeat.GetType().GetProperty("Intent",Hidden).GetValue(secondRepeat).ToString()=="Orb",
+            "After 40 ticks, held L should produce another Orb; gesture="+repeatInput.GetType().GetProperty("Gesture",Hidden).GetValue(repeatInput)
+            +" primed="+repeatInput.GetType().GetProperty("OrbPrimed",Hidden).GetValue(repeatInput));
         begin.Invoke(plugin,new object[]{f.Owner,repeatFaith,repeatState,secondRepeat});resolve.Invoke(plugin,new object[]{f.Owner,repeatFaith,repeatState});
-        Near(6,(double)faithType.GetProperty("Remaining",Hidden).GetValue(repeatFaith));Near(1.5,(double)stateType.GetField("OrbCooldown",Hidden).GetValue(repeatState));
+        Near(6,(double)faithType.GetProperty("Remaining",Hidden).GetValue(repeatFaith));Near(1d,(double)stateType.GetField("OrbCooldown",Hidden).GetValue(repeatState));
         int orbCount=0;foreach(object item in objectList)if(item.GetType().Name=="HomingOrb")orbCount++;Equal(3,orbCount);          object chargingState=Activator.CreateInstance(stateType,true),chargingFaith=Activator.CreateInstance(faithType,Hidden,null,new object[]{18d,0d},null);
           object chargingInput=stateType.GetField("Input",Hidden).GetValue(chargingState);MethodInfo chargingStep=chargingInput.GetType().GetMethod("Step",Hidden);
           object ChargeStep(bool l,bool i,float vertical,double dt)=>chargingStep.Invoke(chargingInput,new object[]{l,i,false,0f,vertical,0f,0f,dt,true,true,true,true,true,.35d,true,true,true,true,true,false,true});
-          True(IntentOf(ChargeStep(true,false,0,.1))=="None");True(IntentOf(ChargeStep(true,true,1,.025))=="None","fresh I must not interrupt initial Orb charge");
-          object chargedOrb=ChargeStep(true,true,1,.225);True(IntentOf(chargedOrb)=="Orb","held I must not cancel the actual Plugin Orb launch");
+           True(IntentOf(ChargeStep(true,false,0,.125))=="None");True(IntentOf(ChargeStep(true,true,1,.025))=="None","fresh I after the direction grace must not interrupt initial Orb charge");
+           object chargedOrb=ChargeStep(true,true,1,.2);True(IntentOf(chargedOrb)=="Orb","held I must not cancel the actual Plugin Orb launch");
           begin.Invoke(plugin,new object[]{f.Owner,chargingFaith,chargingState,chargedOrb});resolve.Invoke(plugin,new object[]{f.Owner,chargingFaith,chargingState});Near(12,(double)faithType.GetProperty("Remaining",Hidden).GetValue(chargingFaith));
           True(IntentOf(ChargeStep(true,true,1,.025))=="None","I held through launch cannot queue a spike");ChargeStep(true,false,0,.025);
           True(IntentOf(ChargeStep(true,true,1,.025))=="GroundSpikes","a fresh I press after successful launch may interrupt Orb repeat");
