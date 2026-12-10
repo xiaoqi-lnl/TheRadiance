@@ -192,10 +192,15 @@ internal static class FaithHudFeedbackNativeCases
         for (int i = 0; i < 600; i++) Call(feedback, "Tick", secondPlayer, secondFaith, .025, true, environment);
         float brightSecondPlayerAlpha = DrawAlphaFor(secondPlayer, secondFaith, 1);
         True(darkFullFaithAlpha < brightSecondPlayerAlpha, "players shared darkness HUD state");
-        var brightLowFaith = Activator.CreateInstance(faithType, All, null, new object[] { 10d, 0d }, null);
-        for (int i = 0; i < 601; i++) Call(feedback, "Tick", secondPlayer, brightLowFaith, .025, true, environment);
-        DrawAlphaFor(secondPlayer, brightLowFaith, 1);
-        True(Math.Abs(second.circles[0].sprite.y - second.DrawPos(1).y) > .05f || Math.Abs(second.circles[1].sprite.y - second.DrawPos(1).y) > .05f, "low faith did not bob native food pips in a bright room: " + (second.circles[0].sprite.y - second.DrawPos(1).y));
+        var brightLateFaith = Activator.CreateInstance(faithType, All, null, new object[] { 19.9d, 0d }, null);
+        double lateFaithPeak = 0;
+        for (int i = 0; i < 40; i++)
+        {
+            Call(feedback, "Tick", secondPlayer, brightLateFaith, .025, true, environment);
+            DrawAlphaFor(secondPlayer, brightLateFaith, 1);
+            lateFaithPeak = Math.Max(lateFaithPeak, Math.Abs(second.circles[0].sprite.y - second.DrawPos(1).y));
+        }
+        True(lateFaithPeak >= .95 && lateFaithPeak <= 1.5, "late-low-faith native pips lost visible minimum bob in a bright room: " + lateFaithPeak);
 
         float lowFaithAlphaBeforeRecovery = DrawAlphaFor(player, faith, 1);
         for (int i = 0; i < 4; i++) Call(feedback, "Tick", player, faith, .025, true, environment);

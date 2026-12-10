@@ -15,6 +15,18 @@ internal static class FaithHudFeedbackCases
         True(FaithHudVisualState.BlinkFrequency(1, settings) > FaithHudVisualState.BlinkFrequency(10, settings));
         Near(2.5d, FaithHudVisualState.BlinkFrequency(0, settings));
         Near(0d, FaithHudVisualState.BlinkFrequency(100, settings));
+        var bobSettings = new FaithHudSettings(blinkEnabled: false, darknessEnabled: false);
+        True(PeakBob(15, bobSettings) >= .95 && PeakBob(15, bobSettings) <= 1.5);
+        True(PeakBob(19.9, bobSettings) >= .95 && PeakBob(19.9, bobSettings) <= 1.5);
+        True(PeakBob(0, bobSettings) <= 1.5);
+        var thresholdState = new FaithHudVisualState(4321);
+        thresholdState.Advance(.025, true, 19.9, 0, bobSettings);
+        Equal(0d, thresholdState.Sample(0f, 20, 0, bobSettings).OffsetY); // no tick needed at the cutoff
+        var noBobSettings = new FaithHudSettings(blinkEnabled: false, darknessEnabled: false, darknessBobPixels: 0);
+        Equal(0d, PeakBob(19.9, noBobSettings));
+        var customThresholdSettings = new FaithHudSettings(blinkEnabled: false, darknessEnabled: false, lowFaithThreshold: 30);
+        True(PeakBob(29.9, customThresholdSettings) >= .95);
+        Equal(0d, PeakBob(30, customThresholdSettings));
 
         state.Advance(.025, true, 10, 0, settings);
         var alert = state.Sample(.5f, 10, 0, settings);
@@ -82,6 +94,18 @@ internal static class FaithHudFeedbackCases
         Near(.45, normalized.DarknessMinimumGain);
         Near(1.5, normalized.DarknessBobPixels);
         Near(.2, normalized.DarknessResponseSeconds);
+    }
+
+    private static double PeakBob(double faith, FaithHudSettings settings)
+    {
+        var state = new FaithHudVisualState(4321);
+        double peak = 0;
+        for (int i = 0; i < 40; i++)
+        {
+            state.Advance(1d / 40, true, faith, 0, settings);
+            peak = Math.Max(peak, Math.Abs(state.Sample(1f, faith, 0, settings).OffsetY));
+        }
+        return peak;
     }
 
     private static void True(bool value) { if (!value) throw new Exception("expected true"); }

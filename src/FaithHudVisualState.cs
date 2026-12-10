@@ -146,7 +146,8 @@ internal sealed class FaithHudVisualState
         double elapsedAtDraw = previousElapsed + (elapsed - previousElapsed) * t;
         double iconPhase = UnitHash(identitySeed, (uint)iconIndex, 0x9e3779b9u) * Math.PI * 2;
         double rate = .9 + UnitHash(identitySeed, (uint)iconIndex, 0x85ebca6bu) * .2;
-        double offsetY = lowFaith * settings.DarknessBobPixels * Math.Sin(Math.PI * 2 * settings.DarknessBobHz * rate * elapsedAtDraw + iconPhase);
+        double bobFraction = lowFaith > 0 ? Math.Max(2d / 3d, lowFaith) : 0;
+        double offsetY = bobFraction * settings.DarknessBobPixels * Math.Sin(Math.PI * 2 * settings.DarknessBobHz * rate * elapsedAtDraw + iconPhase);
         return new FaithHudFrame(blinkGain * darknessGain, darknessGain, offsetY);
     }
 
