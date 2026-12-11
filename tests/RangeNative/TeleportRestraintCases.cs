@@ -113,6 +113,20 @@ internal static partial class Program
 
         var effect = f.Room.updateList.Find(item => item.GetType().Name == "TeleportGoldParticles") as CosmeticSprite;
         True(effect != null);
+        Equal(30, (int)effect.GetType().GetField("ParticleCount", Hidden).GetRawConstantValue());
+        var particles = (Array)effect.GetType().GetField("particles", Hidden).GetValue(effect);
+        Equal(30, particles.Length);
+        var particleType = particles.GetType().GetElementType();
+        var startField = particleType.GetField("Start", Hidden);
+        var travelField = particleType.GetField("Travel", Hidden);
+        foreach (object particle in particles)
+        {
+            Vector2 start = (Vector2)startField.GetValue(particle);
+            Vector2 travel = (Vector2)travelField.GetValue(particle);
+            float startOffset = (start - effect.pos).magnitude;
+            True(startOffset >= 2.59f && startOffset <= 10.41f);
+            True(travel.magnitude >= 15.59f && travel.magnitude <= 1.3f * (float)Math.Sqrt(30f * 30f + 4f * 4f) + 0.01f);
+        }
         Equal(1, f.Room.updateList.FindAll(item => item.GetType().Name == "TeleportGoldParticles").Count);
         var ageField = effect.GetType().GetField("age", Hidden);
         int age = (int)ageField.GetValue(effect);
@@ -150,5 +164,6 @@ internal static partial class Program
         False(otherEffect.slatedForDeletetion);
         clear.Invoke(cleanupSystem, new object[] { null });
         True(otherEffect.slatedForDeletetion);
+
     }
 }

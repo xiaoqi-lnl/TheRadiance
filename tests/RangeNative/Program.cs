@@ -24,6 +24,9 @@ internal static partial class Program
             ("Leviathan tail infection reaches real graphical tail and preserves range guards", MeditationEelVisualTailNative),
             ("Leviathan tail infection shares corrected geometry with death spores", EelTailDeathSpreadNative),
             ("Infection particles are denser and larger for Heavy without color changes", InfectionParticleDensityNative),
+            ("Heavy native attack damage scales once by source and only for attributed Heavy attackers", PlagueDamageScalingNative),
+            ("Heavy UnderwaterShock uses its actual owner, never stale killTag", PlagueElectricOwnerNative),
+            ("Heavy lizard and BigSpider active movement are 1.3x without cumulative speed", PlagueHeavyMovementNative),
             ("Infection particles actual production sprite preview", InfectionParticlePreviewNative),
             ("Darkness tier3 default eight second period and half second interruption freeze on pause", DarknessEightSecondGaspNative),
             ("Darkness gasp matches native body amplitudes without oxygen or physics mutations", DarknessGaspKinematicsNative),
@@ -205,9 +208,10 @@ internal static partial class Program
                 // The native Deer.Update loop removes a disconnected entry rather than invoking link.Update.
                 if (!deer.playersInAntlers[0].playerDisconnected) throw new Exception("native deer would reapply attachment movement");
                 deer.playersInAntlers.RemoveAt(0);
-                Near(220,f.Owner.mainBodyChunk.pos.x); Near(2,f.Owner.mainBodyChunk.vel.x); Near(3,f.Owner.mainBodyChunk.vel.y);
+                Near(220,f.Owner.mainBodyChunk.pos.x); Near(0,f.Owner.mainBodyChunk.vel.x); Near(0,f.Owner.mainBodyChunk.vel.y);
             }),
             ("Successful teleport releases only native player-bound restraints", TeleportNativeRestraints),
+            ("Successful teleports clear both body velocities; failed teleports preserve them", TeleportVelocityNative),
             ("Failed teleport leaves native deer attachment intact", () => {
                 var f=new Fixture(); OpenRoom(f.Room); Pair(f.Owner);
                 var deer=Bare<Deer>(); var link=Bare<Deer.PlayerInAntlers>();

@@ -228,6 +228,7 @@ internal sealed class TeleportSystem
         {
             BodyChunk chunk = player.bodyChunks[i];
             chunk.HardSetPosition(chunk.pos + delta);
+            chunk.vel = Vector2.zero;
         }
         if (player.graphicsModule is PlayerGraphics graphics)
         {

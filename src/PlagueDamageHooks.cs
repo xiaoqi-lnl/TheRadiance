@@ -17,13 +17,16 @@ internal sealed class PlagueDamageHooks
         internal static readonly Func<Delegate, object[], Action> Factory = CreateOriginalInvoker(typeof(TOriginal));
     }
 
-    private readonly Action<Creature, Action> scope;
+    private readonly Action<Creature, Action> legacyScope;
+    private readonly Action<Creature, BodyChunk, Creature.DamageType, float, Creature, object, Action<float>> scope;
     private readonly Action<string> log;
     private readonly List<(EventInfo Event, Delegate Handler)> attached = new();
 
     internal PlagueDamageHooks(Action<Creature, Action> scope) : this(scope, null) { }
 
-    internal PlagueDamageHooks(Action<Creature, Action> scope, Action<string> log) { this.scope = scope; this.log = log; }
+    internal PlagueDamageHooks(Action<Creature, Action> scope, Action<string> log) { legacyScope = scope; this.log = log; }
+
+    internal PlagueDamageHooks(Action<Creature, BodyChunk, Creature.DamageType, float, Creature, object, Action<float>> scope, Action<string> log) { this.scope = scope; this.log = log; }
 
     internal static IEnumerable<EventInfo> NativeEvents()
     {
@@ -66,8 +69,13 @@ internal sealed class PlagueDamageHooks
         PhysicalObject.Appendage.Pos appendage, Creature.DamageType type, float damage, float stun)
     {
         var arguments = new object[] { self, source, momentum, hitChunk, appendage, type, damage, stun };
-        Action nativeCall = OriginalInvoker<TOriginal>.Factory((Delegate)(object)original, arguments);
-        scope((Creature)(object)self, nativeCall);
+        Action<float> nativeCall = scaledDamage =>
+        {
+            arguments[6] = scaledDamage;
+            OriginalInvoker<TOriginal>.Factory((Delegate)(object)original, arguments)();
+        };
+        if (scope != null) scope((Creature)(object)self, source, type, damage, null, null, nativeCall);
+        else legacyScope((Creature)(object)self, () => nativeCall(damage));
     }
 
     internal void Attach()
