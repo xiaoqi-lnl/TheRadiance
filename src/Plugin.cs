@@ -445,10 +445,11 @@ public sealed class Plugin : BaseUnityPlugin
                     self.room.game.pauseMenu != null, self.room.game.pauseUpdate, self.room.game.GamePaused));
             }
         }
-        if (!IsRadiance(self)) { orig(self, eu); return; }
+        if (!IsRadiance(self)) { if (self != null) teleport?.ClearGravityRamp(self); orig(self, eu); return; }
         FlightState flight = flightStates.GetValue(self.abstractCreature, _ => new FlightState());
         if (HasFlightSupport(self)) flight.Cancel();
         orig(self, eu);
+        teleport?.AdvanceGravityRamp(self);
         DamageDiagnostics.Record(self,DamageDiagnosticEvent.Spawn,Logger);
         bool supportedAfterNative = HasFlightSupport(self);
         if (self.dead || supportedAfterNative) flight.Cancel();
@@ -647,6 +648,7 @@ public sealed class Plugin : BaseUnityPlugin
 
     private void PlayerDie(On.Player.orig_Die orig, Player self)
     {
+        teleport?.ClearGravityRamp(self);
         bool wasDead = self.dead;
         if (!wasDead) ClearRadianceDeath(self);
         orig(self);
@@ -892,7 +894,7 @@ public sealed class Plugin : BaseUnityPlugin
     private int RainLaneCount(Room room)=>SwordRainEffect.LaneCountForRoom(room,rainLaneSpacing.Value,maxRainLanes.Value,rainLanes.Value);
 
     private static Creature NearestSkillTarget(Player owner,Vector2 origin)
-    {if(owner?.room==null)return null;Creature nearest=null;float best=800f*800f;foreach(AbstractCreature abs in owner.room.abstractRoom.creatures){Creature c=abs.realizedCreature;if(!SkillEffectMath.Eligible(c,owner))continue;float d=(c.mainBodyChunk.pos-origin).sqrMagnitude;if(d<best){best=d;nearest=c;}}return nearest;}
+        => HomingOrb.FindTarget(owner, origin);
 
     internal static Vector2 FaceLaserHeadOrigin(Player player, Vector2 direction)
     {
@@ -1089,21 +1091,41 @@ public sealed class Plugin : BaseUnityPlugin
 
     private void BodyChunkUpdate(On.BodyChunk.orig_Update orig, BodyChunk self)
     {
-        if (!(self.owner is Player player) || !IsRadiance(player) || player.dead || player.room == null
-            || !flightStates.TryGetValue(player.abstractCreature, out FlightState flight) || !flight.IsFlying)
+        if (!(self.owner is Player player) || !IsRadiance(player) || player.dead || player.room == null)
         {
             orig(self);
             return;
         }
 
-        if(darkness!=null&&!darkness.CanFlyPaid(player,StateFor(player),SimulationStep)){flight.Cancel();orig(self);return;}
-        Vector2 input = darkness?.ControlsInterrupted(player)==true?Vector2.zero:player.input[0].analogueDir;
-        if (input.sqrMagnitude < 0.01f && darkness?.ControlsInterrupted(player)!=true) input = new Vector2(player.input[0].x, player.input[0].y);
-        if (input.sqrMagnitude > 1f) input.Normalize();
+        float gravityScale = teleport?.GravityScaleFor(player) ?? 1f;
+        FlightState flight = null;
+        bool flying = player.abstractCreature != null
+            && flightStates.TryGetValue(player.abstractCreature, out flight) && flight.IsFlying;
+        if (flying && darkness != null && !darkness.CanFlyPaid(player, StateFor(player), SimulationStep))
+        {
+            flight.Cancel();
+            flying = false;
+        }
 
-        FlightMath.Apply(player.gravity, flightGravityScale.Value, input.x, input.y,
-            flightMaxSpeed.Value*(float)(darkness?.MovementMultiplier(player)??1), flightSteering.Value, flightIdleDrag.Value, ref self.vel.x, ref self.vel.y);
-        // Native gravity, friction, position integration and collision all use the corrected velocity.
+        if (gravityScale >= 1f) RunBodyChunkUpdate(orig, self, player, flying);
+        else TeleportGravityPhysics.RunWithScale(player, gravityScale,
+            () => RunBodyChunkUpdate(orig, self, player, flying));
+    }
+
+    private void RunBodyChunkUpdate(On.BodyChunk.orig_Update orig, BodyChunk self, Player player, bool flying)
+    {
+        if (flying)
+        {
+            Vector2 input = darkness?.ControlsInterrupted(player) == true ? Vector2.zero : player.input[0].analogueDir;
+            if (input.sqrMagnitude < 0.01f && darkness?.ControlsInterrupted(player) != true)
+                input = new Vector2(player.input[0].x, player.input[0].y);
+            if (input.sqrMagnitude > 1f) input.Normalize();
+
+            FlightMath.Apply(player.gravity, flightGravityScale.Value, input.x, input.y,
+                flightMaxSpeed.Value * (float)(darkness?.MovementMultiplier(player) ?? 1), flightSteering.Value,
+                flightIdleDrag.Value, ref self.vel.x, ref self.vel.y);
+        }
+        // Native gravity, friction, position integration and collision all use this frame's effective gravity.
         orig(self);
     }
 

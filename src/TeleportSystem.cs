@@ -18,6 +18,7 @@ internal sealed class TeleportSystem
         internal Vector2 Shown, Drawn;
         internal bool ShownValid, DrawnValid, HasDrawn;
         internal bool WindupSoundPlayed, HasWeakness, Preparing;
+        internal readonly TeleportGravityRamp GravityRamp = new();
         internal DarknessProfile Weakness=DarknessProfile.Normal;
         internal double PrepareRemaining,PrepareElapsed;
         internal Vector2 Destination;
@@ -77,7 +78,7 @@ internal sealed class TeleportSystem
             session.PrepareRemaining=Math.Max(0,session.Weakness.AddedWindup-session.PrepareElapsed);
             if(session.PrepareRemaining>1e-9)return false;
             bool completed=TryCast(player,faith,session.State,session.Destination,effectiveRange,session.Weakness.Cost(cost),cooldown,resetFeathers);
-            if(completed){SkillAudio.Play(SkillSoundEvent.PlayerAppear,room,player.mainBodyChunk.pos);recordTeleportAppearance?.Invoke(player);}
+            if(completed){session.GravityRamp.Begin(player);SkillAudio.Play(SkillSoundEvent.PlayerAppear,room,player.mainBodyChunk.pos);recordTeleportAppearance?.Invoke(player);}
             Hide(session);return completed;
         }
         bool sameRoom = session.Room == null || session.Room == room;
@@ -125,6 +126,7 @@ internal sealed class TeleportSystem
         bool cast=requested&&TryCast(player,faith,session.State,session.Drawn,effectiveRange,session.Weakness.Cost(cost),cooldown,resetFeathers);
         if (cast)
         {
+            session.GravityRamp.Begin(player);
             SkillAudio.Play(SkillSoundEvent.PlayerAppear, room, player.mainBodyChunk.pos);
             recordTeleportAppearance?.Invoke(player);
         }
@@ -140,6 +142,19 @@ internal sealed class TeleportSystem
 
     internal double PreparationRemaining(Player player) =>
         sessions.TryGetValue(player, out Session session) && session.Preparing ? session.PrepareRemaining : 0d;
+
+    internal float GravityScaleFor(Player player) => sessions.TryGetValue(player, out Session session)
+        ? session.GravityRamp.ScaleFor(player) : 1f;
+
+    internal void AdvanceGravityRamp(Player player)
+    {
+        if (sessions.TryGetValue(player, out Session session)) session.GravityRamp.Advance(player);
+    }
+
+    internal void ClearGravityRamp(Player player)
+    {
+        if (sessions.TryGetValue(player, out Session session)) session.GravityRamp.Clear();
+    }
 
     internal void CancelPlayerGesture(Player player)
     {
@@ -168,6 +183,7 @@ internal sealed class TeleportSystem
         foreach (Player player in new List<Player>(sessions.Keys))
             if (game == null || sessions[player].Game == game)
             {
+                sessions[player].GravityRamp.Clear();
                 Hide(sessions[player]);
                 sessions.Remove(player);
             }

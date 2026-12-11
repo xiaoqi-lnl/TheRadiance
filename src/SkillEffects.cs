@@ -81,7 +81,23 @@ internal sealed class HomingOrb : CosmeticSprite
         if(pos.x<0||pos.y<0||pos.x>room.PixelWidth||pos.y>room.PixelHeight){Destroy();return;}
         foreach(AbstractCreature abs in room.abstractRoom.creatures){Creature c=abs.realizedCreature;if(!SkillEffectMath.Eligible(c,owner))continue;foreach(BodyChunk chunk in c.bodyChunks)if(SkillEffectMath.DistanceToSegment(chunk.pos,lastPos,pos)<=chunk.rad+5){pos=chunk.pos;Explode();return;}}
     }
-    private Creature NearestTarget(){Creature best=null;float d=800*800;foreach(AbstractCreature abs in room.abstractRoom.creatures){Creature c=abs.realizedCreature;if(!SkillEffectMath.Eligible(c,owner))continue;float n=(c.mainBodyChunk.pos-pos).sqrMagnitude;if(n<d){d=n;best=c;}}return best;}
+    internal static Creature FindTarget(Player owner,Vector2 origin)
+    {
+        if(owner?.room==null)return null;
+        Creature best=null;float bestDistance=800f*800f;int bestRank=int.MaxValue;
+        foreach(AbstractCreature abs in owner.room.abstractRoom.creatures)
+        {
+            Creature candidate=abs.realizedCreature;
+            if(!SkillEffectMath.Eligible(candidate,owner))continue;
+            float distance=(candidate.mainBodyChunk.pos-origin).sqrMagnitude;
+            if(distance>=800f*800f)continue;
+            int rank=TargetInfectionPriority.Rank(candidate.abstractCreature);
+            if(!TargetInfectionPriority.Prefer(rank,distance,bestRank,bestDistance,laterWinsTie:false))continue;
+            best=candidate;bestDistance=distance;bestRank=rank;
+        }
+        return best;
+    }
+    private Creature NearestTarget()=>FindTarget(owner,pos);
     private void Explode()
     {
         if(exploded){Destroy();return;}

@@ -114,14 +114,18 @@ internal sealed class FlyingSword : CosmeticSprite, SharedPhysics.IProjectileTra
     {
         Creature best = null;
         float bestDistance = LockRange * LockRange;
+        int bestRank = int.MaxValue;
         foreach (AbstractCreature abstractCreature in room.abstractRoom.creatures)
         {
             Creature candidate = abstractCreature.realizedCreature;
             if (!IsTarget(candidate, owner)) continue;
             float distance = (candidate.mainBodyChunk.pos - origin).sqrMagnitude;
-            if (distance > bestDistance || !ClearPath(room, origin, candidate.mainBodyChunk.pos)) continue;
+            if (distance > LockRange * LockRange || !ClearPath(room, origin, candidate.mainBodyChunk.pos)) continue;
+            int rank = TargetInfectionPriority.Rank(candidate.abstractCreature);
+            if (!TargetInfectionPriority.Prefer(rank, distance, bestRank, bestDistance, laterWinsTie: true)) continue;
             best = candidate;
             bestDistance = distance;
+            bestRank = rank;
         }
         return best;
     }
@@ -146,15 +150,19 @@ internal sealed class FlyingSword : CosmeticSprite, SharedPhysics.IProjectileTra
     {
         PhysicalObject best = null;
         float bestDistance = LockRange * LockRange;
+        int bestRank = int.MaxValue;
         foreach (List<PhysicalObject> layer in room.physicalObjects)
         foreach (PhysicalObject candidate in layer)
         {
             if (!IsPhysicalTarget(candidate, owner)) continue;
             Vector2 position = TargetPosition(candidate);
             float distance = (position - origin).sqrMagnitude;
-            if (distance > bestDistance || !ClearPath(room, origin, position)) continue;
+            if (distance > LockRange * LockRange || !ClearPath(room, origin, position)) continue;
+            int rank = candidate is Creature creature ? TargetInfectionPriority.Rank(creature.abstractCreature) : 0;
+            if (!TargetInfectionPriority.Prefer(rank, distance, bestRank, bestDistance, laterWinsTie: true)) continue;
             best = candidate;
             bestDistance = distance;
+            bestRank = rank;
         }
         return best;
     }

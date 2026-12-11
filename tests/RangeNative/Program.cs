@@ -212,6 +212,8 @@ internal static partial class Program
             }),
             ("Successful teleport releases only native player-bound restraints", TeleportNativeRestraints),
             ("Successful teleports clear both body velocities; failed teleports preserve them", TeleportVelocityNative),
+            ("Teleport gravity recovers over twenty effective frames with native physics and lifecycle boundaries", TeleportGravityNative),
+            ("Flying sword and HomingOrb prioritize live infection severity across selectors", TargetPriorityNative),
             ("Failed teleport leaves native deer attachment intact", () => {
                 var f=new Fixture(); OpenRoom(f.Room); Pair(f.Owner);
                 var deer=Bare<Deer>(); var link=Bare<Deer.PlayerInAntlers>();

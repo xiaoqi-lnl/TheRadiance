@@ -139,6 +139,7 @@ internal sealed class PlagueSystem
         On.RelationshipTracker.DynamicRelationship.Update += RelationshipUpdate;
         On.RelationshipTracker.SortCreatureIntoModule += SortRelationship;
         FlyingSword.TargetOverride = SwordTarget;
+        TargetInfectionPriority.SeverityLookup = InfectionPriority;
         FlyingSword.BeforeHit = SkillHit;
         FlyingSword.HitScope = ScopeSkillHit;
     }
@@ -167,7 +168,10 @@ internal sealed class PlagueSystem
         On.ArtificialIntelligence.DynamicRelationship_CreatureRepresentation_AbstractCreature -= DynamicRelationship;
         On.RelationshipTracker.DynamicRelationship.Update -= RelationshipUpdate;
         On.RelationshipTracker.SortCreatureIntoModule -= SortRelationship;
-        FlyingSword.TargetOverride = null;
+        if (FlyingSword.TargetOverride == (Func<Creature, Player, bool?>)SwordTarget)
+            FlyingSword.TargetOverride = null;
+        if (TargetInfectionPriority.SeverityLookup == (Func<AbstractCreature, int>)InfectionPriority)
+            TargetInfectionPriority.SeverityLookup = null;
         FlyingSword.BeforeHit = null;
         FlyingSword.HitScope = null;
         ClearRings(null);
@@ -210,6 +214,12 @@ internal sealed class PlagueSystem
         }
         snapshot = PlagueRewardRules.Snapshot(PlagueState.InfectionSeverity.Light);
         return false;
+    }
+
+    private int InfectionPriority(AbstractCreature creature)
+    {
+        if (!TryGetInfectionRewardSnapshot(creature, out PlagueRewardSnapshot snapshot)) return 0;
+        return snapshot.Severity == PlagueState.InfectionSeverity.Heavy ? 2 : 1;
     }
 
     private bool IsRadiance(AbstractCreature creature) =>
