@@ -34,6 +34,7 @@ public sealed class Plugin : BaseUnityPlugin
     private ConfigEntry<double> passiveDecay;
     private ConfigEntry<KeyCode> meditationKey;
     private ConfigEntry<double> meditationRecovery;
+    private ConfigEntry<float> selfGlowTier1To3Radius, selfGlowTier4To6Radius, selfGlowTier7To9Radius, selfGlowTier10Radius;
     private ConfigEntry<float> jumpMultiplier;
     private ConfigEntry<double> swordCost;
     private ConfigEntry<double> swordCooldown;
@@ -48,6 +49,8 @@ public sealed class Plugin : BaseUnityPlugin
     private readonly ConditionalWeakTable<AbstractCreature, SwordAttackState> swordStates = new();
     private readonly ConditionalWeakTable<AbstractCreature, FlightState> flightStates = new();
     private readonly ConditionalWeakTable<Player, LightSource> meditationLights = new();
+    private readonly ConditionalWeakTable<PlayerGraphics, SelfGlowState> selfGlows = new();
+    private readonly HashSet<SelfGlowState> activeSelfGlows = new();
     private static readonly ConditionalWeakTable<Player, MeditationArmPose> meditationArmPoses = new();
     private readonly ConditionalWeakTable<Player, MeditationTeleportGesture> meditationTeleportGestures = new();
     private ConfigEntry<KeyCode> faceLaserKey;
@@ -86,6 +89,14 @@ public sealed class Plugin : BaseUnityPlugin
             "Hold this key while stationary to meditate. Radiance cannot pick up items.");
         meditationRecovery = Config.Bind("Meditation", "RecoveryPerSecond", FaithState.DefaultMeditationRecovery,
             new ConfigDescription("Extra faith recovered per simulated second while meditating; passive decay still applies.", new AcceptableValueRange<double>(0, 100)));
+        selfGlowTier1To3Radius = Config.Bind("SelfGlow", "Tier1To3Radius", 300f,
+            new ConfigDescription("Radiance's own-light radius in room pixels at tiers 1-3.", new AcceptableValueRange<float>(50f, 1000f)));
+        selfGlowTier4To6Radius = Config.Bind("SelfGlow", "Tier4To6Radius", 375f,
+            new ConfigDescription("Radiance's own-light radius in room pixels at tiers 4-6.", new AcceptableValueRange<float>(50f, 1000f)));
+        selfGlowTier7To9Radius = Config.Bind("SelfGlow", "Tier7To9Radius", 450f,
+            new ConfigDescription("Radiance's own-light radius in room pixels at tiers 7-9.", new AcceptableValueRange<float>(50f, 1000f)));
+        selfGlowTier10Radius = Config.Bind("SelfGlow", "Tier10Radius", 600f,
+            new ConfigDescription("Radiance's own-light radius in room pixels at tier 10.", new AcceptableValueRange<float>(50f, 1000f)));
         jumpMultiplier = Config.Bind("Movement", "JumpMultiplier", JumpTuning.DefaultMultiplier,
             new ConfigDescription("Normal standing jump vertical launch/held boost multiplier; 1 restores vanilla. Does not alter wall jumps, flips or long jumps.", new AcceptableValueRange<float>(0.5f, 3f)));
         swordCost = Config.Bind("FlyingSword", "FaithCost", 2d,
@@ -238,6 +249,12 @@ public sealed class Plugin : BaseUnityPlugin
 
     private void OnDisable()
     {
+        foreach (SelfGlowState glow in activeSelfGlows.ToArray())
+        {
+            glow.Clear();
+            selfGlows.Remove(glow.Graphics);
+        }
+        activeSelfGlows.Clear();
         faithHudFeedback?.Dispose();
         faithHudFeedback = null;
         meditationPresentation?.Clear();
@@ -815,6 +832,12 @@ public sealed class Plugin : BaseUnityPlugin
     private void RainWorldGameShutDownProcess(On.RainWorldGame.orig_ShutDownProcess orig, RainWorldGame self)
     {
         meditationPresentation?.ClearSession(self);
+        foreach (SelfGlowState glow in activeSelfGlows.Where(glow => glow.BelongsTo(self)).ToArray())
+        {
+            glow.Clear();
+            activeSelfGlows.Remove(glow);
+            selfGlows.Remove(glow.Graphics);
+        }
         foreach (FaceLaser laser in activeFaceLasers.Where(laser => laser.BelongsTo(self)).ToArray())
             ReleaseFaceLaser(laser);
         foreach(UpdatableAndDeletable item in skillObjects.ToArray())
@@ -837,7 +860,48 @@ public sealed class Plugin : BaseUnityPlugin
     }
 
     private void PlayerGraphicsUpdate(On.PlayerGraphics.orig_Update orig,PlayerGraphics self)
-    {orig(self);darkness?.ApplyGasp(self);}
+    {
+        orig(self);
+        darkness?.ApplyGasp(self);
+        Player player = self?.owner as Player;
+        if (player == null) return;
+        if (!SelfGlowRules.IsCurrentGraphics(player, self))
+        {
+            if (selfGlows.TryGetValue(self, out SelfGlowState stale))
+            {
+                stale.Clear();
+                activeSelfGlows.Remove(stale);
+                selfGlows.Remove(self);
+            }
+            return;
+        }
+        foreach (SelfGlowState stale in activeSelfGlows.Where(glow => ReferenceEquals(glow.Owner, player) && !ReferenceEquals(glow.Graphics, self)).ToArray())
+        {
+            stale.Clear();
+            activeSelfGlows.Remove(stale);
+            selfGlows.Remove(stale.Graphics);
+        }
+        bool hasTier = DivineProgression.TryGetTier(player, out int tier);
+        bool eligible = IsRadiance(player) && player.room?.game != null && !player.dead
+            && !player.inShortcut && !player.enteringShortCut.HasValue && !player.DreamState;
+        bool frozen = player?.room?.game != null && SwordMath.IsSimulationPaused(
+            player.room.game.pauseMenu != null, player.room.game.pauseUpdate, player.room.game.GamePaused);
+        if (!selfGlows.TryGetValue(self, out SelfGlowState glow))
+        {
+            if (!eligible || frozen) return;
+            glow = new SelfGlowState(self);
+            selfGlows.Add(self, glow);
+            activeSelfGlows.Add(glow);
+        }
+        glow.Update(self, hasTier ? tier : 1, eligible, frozen,
+            selfGlowTier1To3Radius.Value, selfGlowTier4To6Radius.Value,
+            selfGlowTier7To9Radius.Value, selfGlowTier10Radius.Value);
+        if (!eligible)
+        {
+            activeSelfGlows.Remove(glow);
+            selfGlows.Remove(self);
+        }
+    }
 
     private void PlayerGraphicsDrawSprites(On.PlayerGraphics.orig_DrawSprites orig, PlayerGraphics self,
         RoomCamera.SpriteLeaser sLeaser, RoomCamera rCam, float timeStacker, Vector2 camPos)

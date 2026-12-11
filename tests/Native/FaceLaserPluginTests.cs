@@ -838,7 +838,7 @@ internal static class FaceLaserPluginTests
         } finally { reader.SetValue(null,old); }
     }
 
-    private static void ShutdownReleasesOwnedEffects()
+    internal static void ShutdownReleasesOwnedEffects()
     {
         foreach(string phase in new[]{"Telegraph","Flash"}) {
             var f=new Fixture(20); var input=Plugin.Assembly.GetType("TheRadiance.FaceLaserInput",true);
@@ -1183,11 +1183,12 @@ internal static class FaceLaserPluginTests
             Set(plugin, "plague", Activator.CreateInstance(Plugin.Assembly.GetType("TheRadiance.PlagueSystem", true), All, null,
                 new object[] { new Func<Player, bool>(_ => true), new Func<Player, double, double>((_, n) => n), 0.25f, 1d, 5d, 30d, 120f, null }, null));
             Set(plugin, "labels", new Dictionary<FoodMeter, FLabel>());
-            foreach (string name in new[] { "states", "swordStates", "flightStates", "meditationLights", "meditationTeleportGestures", "faceLaserStates", "faceLaserEffects", "skillStates" })
+            foreach (string name in new[] { "states", "swordStates", "flightStates", "meditationLights", "selfGlows", "meditationTeleportGestures", "faceLaserStates", "faceLaserEffects", "skillStates" })
             {
                 FieldInfo field = Plugin.GetField(name, All); Set(plugin, name, Activator.CreateInstance(field.FieldType));
             }
             Set(plugin, "activeFaceLasers", Activator.CreateInstance(Plugin.GetField("activeFaceLasers", All).FieldType));
+            Set(plugin, "activeSelfGlows", Activator.CreateInstance(Plugin.GetField("activeSelfGlows", All).FieldType));
             Type teleportType=Plugin.Assembly.GetType("TheRadiance.TeleportSystem",true);
             object teleport=Activator.CreateInstance(teleportType,All,null,new object[]{120f,5d,1d,null,null,new Func<Player,float>(_=>120f),null},null);
             teleportType.GetField("WeaknessProfile",All).SetValue(teleport,Delegate.CreateDelegate(
