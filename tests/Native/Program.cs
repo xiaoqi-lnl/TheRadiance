@@ -13,6 +13,10 @@ internal static class Program
     private static int Main(string[] args)
     {
         var cases = new (string Name, Action Test)[] {
+            ("D2 P2 real Plague protection covers immediate and deferred bites without swallowing orig", FatalHitNativeCases.RunPlagueProtection),
+            ("D2 fatal-hit hooks attach/detach and death is target-gated, deduplicated, and exception-safe", FatalHitNativeCases.Run),
+            ("D2 confirmed native bites and PuffBall direct hits kill Radiance only", FatalHitNativeCases.RunConfirmedHits),
+            ("D2 false-trigger controls: actual grabs, area smoke, misses and invincibility do not kill", FatalHitNativeCases.RunRejectedTriggers),
             ("Plague adapters retain their owning instance with no Attach and when stacked", PlagueAdapterInstanceOwnership),
             ("BigSpider HookGen typed static handler registers and detaches", BigSpiderTypedHookLifecycle),
             ("Plague production C hook registration attaches every declared Violence event and detaches", PlagueHookRegistrationLifecycle),

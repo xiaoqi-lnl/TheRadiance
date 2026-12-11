@@ -40,6 +40,7 @@ public sealed class Plugin : BaseUnityPlugin
     private ConfigEntry<double> swordCooldown;
     private ConfigEntry<float> swordDamage;
     private PlagueSystem plague;
+    private FatalHitSystem fatalHits;
     private TeleportSystem teleport;
     private FeatherTailGraphics featherTail;
     private ConfigEntry<float> flightGravityScale;
@@ -185,6 +186,8 @@ public sealed class Plugin : BaseUnityPlugin
         Logger.LogInfo("Initialization stage: registering Plague hooks (C damage interceptors first).");
         plague.Attach();
         Logger.LogInfo("Initialization stage complete: Plague hooks registered.");
+        fatalHits = new FatalHitSystem(IsRadiance, plague.BlocksDamage);
+        fatalHits.Attach();
         var featherEnabled = Config.Bind("FeatherTail", "Enabled", true, "Render custom tail feathers when artwork is installed. Tail physics are unchanged.");
         var featherScale = Config.Bind("FeatherTail", "Scale", 1f,
             new ConfigDescription("Feather length multiplier.", new AcceptableValueRange<float>(0.25f, 3f)));
@@ -279,6 +282,8 @@ public sealed class Plugin : BaseUnityPlugin
         skillObjects.Clear();
         skillStates.Clear();
         featherTail?.Detach();
+        fatalHits?.Detach();
+        fatalHits = null;
         plague?.Detach();
         DivineProgression.Detach();
         teleport?.Clear(null);
