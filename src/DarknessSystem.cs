@@ -63,6 +63,11 @@ internal sealed class DarknessSystem
     private static ConfigEntry<double> Bind(ConfigFile c,string key,double value,double min,double max,string help)=>
         c.Bind("DarknessWeakness",key,value,new ConfigDescription(help,new AcceptableValueRange<double>(min,max)));
     private State For(Player player)=>states.GetValue(player.abstractCreature,_=>new State());
+    // Read the existing stable environment band without resampling or applying divine resistance.
+    internal int EnvironmentTier(Player player)
+        => enabled.Value && player?.abstractCreature!=null && isRadiance(player)
+            && states.TryGetValue(player.abstractCreature,out State state) ? state.Band.Tier : 0;
+
     internal DarknessProfile Profile(Player player)
     {
         if(!enabled.Value||player?.abstractCreature==null||!isRadiance(player))return DarknessProfile.Normal;

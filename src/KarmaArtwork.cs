@@ -29,6 +29,7 @@ internal sealed class KarmaArtwork : IDisposable
     private readonly Dictionary<KarmaMeter, MeterState> meters = new Dictionary<KarmaMeter, MeterState>();
     private readonly Dictionary<Menu.KarmaLadder.KarmaSymbol, LadderState> ladderSymbols = new Dictionary<Menu.KarmaLadder.KarmaSymbol, LadderState>();
     private bool attached;
+    internal KarmaVoidOverlay VoidOverlay { get; set; }
 
     internal KarmaArtwork(string pluginLocation, Func<Player, bool> isRadiance, Func<float> iconScale,
         Action<string> log, Func<string, bool> fileExists = null,
@@ -60,6 +61,7 @@ internal sealed class KarmaArtwork : IDisposable
         if (meters.TryGetValue(self, out MeterState state)) state.Ring.Restore();
         orig(self, timeStacker);
         AfterDraw(self);
+        VoidOverlay?.AfterDraw(self);
     }
 
     private void UpdateGraphicHook(On.HUD.KarmaMeter.orig_UpdateGraphic orig, KarmaMeter self)
@@ -141,6 +143,7 @@ internal sealed class KarmaArtwork : IDisposable
 
     internal void AfterClearSprites(KarmaMeter meter)
     {
+        VoidOverlay?.Clear(meter);
         if (meter == null || !meters.TryGetValue(meter, out MeterState state)) return;
         Restore(meter, state);
         meters.Remove(meter);
@@ -301,7 +304,7 @@ internal sealed class KarmaArtwork : IDisposable
         }
     }
 
-    private static FAtlasElement LoadElement(string path, string atlasName)
+    internal static FAtlasElement LoadElement(string path, string atlasName)
     {
         Texture2D decoded = null;
         try
@@ -327,6 +330,8 @@ internal sealed class KarmaArtwork : IDisposable
 
     public void Dispose()
     {
+        VoidOverlay?.Dispose();
+        VoidOverlay = null;
         if (attached)
         {
             On.HUD.KarmaMeter.Draw -= DrawHook;
