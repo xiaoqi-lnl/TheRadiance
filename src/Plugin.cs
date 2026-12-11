@@ -175,7 +175,7 @@ public sealed class Plugin : BaseUnityPlugin
         Logger.LogInfo("Initialization stage: registering Plague hooks (C damage interceptors first).");
         plague.Attach();
         Logger.LogInfo("Initialization stage complete: Plague hooks registered.");
-        fatalHits = new FatalHitSystem(IsRadiance);
+        fatalHits = new FatalHitSystem(IsRadiance, plague.BlocksDamage);
         fatalHits.Attach();
         var featherEnabled = Config.Bind("FeatherTail", "Enabled", true, "Render custom tail feathers when artwork is installed. Tail physics are unchanged.");
         var featherScale = Config.Bind("FeatherTail", "Scale", 1f,

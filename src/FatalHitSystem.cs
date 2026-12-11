@@ -8,6 +8,7 @@ namespace TheRadiance;
 internal sealed class FatalHitSystem
 {
     private readonly Func<Player, bool> isRadiance;
+    private readonly Func<Creature, BodyChunk, Creature.DamageType, bool> blocksDamage;
     private readonly ConditionalWeakTable<Player, object> resolving = new();
     private BiteContext biteContext;
 
@@ -18,7 +19,12 @@ internal sealed class FatalHitSystem
         internal BiteContext Previous;
     }
 
-    internal FatalHitSystem(Func<Player, bool> isRadiance) => this.isRadiance = isRadiance;
+    internal FatalHitSystem(Func<Player, bool> isRadiance,
+        Func<Creature, BodyChunk, Creature.DamageType, bool> blocksDamage)
+    {
+        this.isRadiance = isRadiance;
+        this.blocksDamage = blocksDamage;
+    }
 
     internal void Attach()
     {
@@ -40,7 +46,8 @@ internal sealed class FatalHitSystem
         Creature.Grasp previousGrasp = self.grasps != null && self.grasps.Length > 0 ? self.grasps[0] : null;
         bool nativeEarlyReturn = (previousGrasp != null && (self.grabbedBy == null || self.grabbedBy.Count == 0))
             || (target != null && target.newToRoomInvinsibility > 0);
-        if (target == null || !SameRoomAndLayer(self, target))
+        if (target == null || !SameRoomAndLayer(self, target)
+            || blocksDamage(target, self.mainBodyChunk, Creature.DamageType.Bite))
         {
             orig(self, chunk);
             return;
@@ -51,7 +58,8 @@ internal sealed class FatalHitSystem
         try
         {
             orig(self, chunk);
-            if (nativeEarlyReturn || target.dead) return;
+            if (nativeEarlyReturn || target.dead
+                || blocksDamage(target, self.mainBodyChunk, Creature.DamageType.Bite)) return;
 
             Creature.Grasp currentGrasp = self.grasps != null && self.grasps.Length > 0 ? self.grasps[0] : null;
             bool newlyGrabbedTarget = currentGrasp != null && currentGrasp != previousGrasp
@@ -65,8 +73,11 @@ internal sealed class FatalHitSystem
         UnityEngine.Vector2? directionAndMomentum, BodyChunk hitChunk,
         PhysicalObject.Appendage.Pos onAppendagePos, Creature.DamageType type, float damage, float stunBonus)
     {
+        // A returned orig can mean Plague rejected the hit, not that it was accepted.
+        // Capture the same protection decision before the inner chain can change state.
+        bool blocked = blocksDamage(self, source, type);
         orig(self, source, directionAndMomentum, hitChunk, onAppendagePos, type, damage, stunBonus);
-        if (self is not Player player || type != Creature.DamageType.Bite
+        if (blocked || self is not Player player || type != Creature.DamageType.Bite
             || source?.owner is not Creature attacker || !SameRoomAndLayer(attacker, player)) return;
 
         if (attacker is Lizard && biteContext?.Target == player)
