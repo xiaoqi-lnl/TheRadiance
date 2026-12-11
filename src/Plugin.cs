@@ -202,6 +202,8 @@ public sealed class Plugin : BaseUnityPlugin
         karmaIconScale = Config.Bind("KarmaArtwork", "IconScale", 1.6f,
             new ConfigDescription("Scale for frameless custom Radiance Karma artwork; 1.6 improves fine-detail visibility.", new AcceptableValueRange<float>(0.25f, 3f)));
         karmaArtwork = new KarmaArtwork(Info.Location, IsRadiance, () => karmaIconScale.Value, message => Logger.LogWarning(message));
+        karmaArtwork.VoidOverlay = new KarmaVoidOverlay(Info.Location, IsRadiance,
+            player => darkness?.EnvironmentTier(player) ?? 0, message => Logger.LogWarning(message));
         karmaArtwork.Attach();
         flightGravityScale = Config.Bind("Flight", "GravityScale", FlightMath.DefaultGravityScale,
             new ConfigDescription("Fraction of normal gravity retained while flight mode is active.", new AcceptableValueRange<float>(0f, 1f)));
