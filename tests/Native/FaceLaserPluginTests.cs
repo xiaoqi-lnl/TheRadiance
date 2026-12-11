@@ -1180,7 +1180,7 @@ internal static class FaceLaserPluginTests
             release.SetValue(null, oldRelease); physical.SetValue(null, oldPhysical);
         }
     }
-    private sealed class Fixture
+    internal sealed class Fixture
     {
         private readonly object plugin = Program.Bare<TheRadiance.Plugin>();
         private readonly Player player;
@@ -1302,6 +1302,8 @@ internal static class FaceLaserPluginTests
             {
                 FieldInfo field = Plugin.GetField(name, All); Set(plugin, name, Activator.CreateInstance(field.FieldType));
             }
+            Set(plugin, "radianceDeaths", Activator.CreateInstance(Plugin.GetField("radianceDeaths", All).FieldType));
+            Set(plugin, "activeRadianceDeaths", Activator.CreateInstance(Plugin.GetField("activeRadianceDeaths", All).FieldType));
             Set(plugin, "activeFaceLasers", Activator.CreateInstance(Plugin.GetField("activeFaceLasers", All).FieldType));
             Set(plugin, "activeSelfGlows", Activator.CreateInstance(Plugin.GetField("activeSelfGlows", All).FieldType));
             Type teleportType=Plugin.Assembly.GetType("TheRadiance.TeleportSystem",true);
@@ -1325,6 +1327,7 @@ internal static class FaceLaserPluginTests
         internal object FaithState => CurrentFaithState;
         internal object PluginInstance => plugin;
         internal Player Player => player;
+        internal Room Room => room;
         internal int DeathCalls => player is DeathInterceptPlayer test ? test.Calls : 0;
         internal bool IsDead => (bool)(typeof(Player).GetField("dead",All)?.GetValue(player) ?? typeof(Player).GetProperty("dead",All).GetValue(player));
         internal int ActiveLaserCount => (int)Plugin.GetField("activeFaceLasers",All).GetValue(plugin).GetType().GetProperty("Count").GetValue(Plugin.GetField("activeFaceLasers",All).GetValue(plugin));

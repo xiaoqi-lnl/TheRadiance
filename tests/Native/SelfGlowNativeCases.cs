@@ -125,6 +125,8 @@ internal static class SelfGlowNativeCases
         Type typedTable = typeof(ConditionalWeakTable<,>).MakeGenericType(typeof(PlayerGraphics), glowType);
         Set(plugin, "selfGlows", Activator.CreateInstance(typedTable));
         Set(plugin, "activeSelfGlows", Activator.CreateInstance(typeof(HashSet<>).MakeGenericType(glowType)));
+        Set(plugin, "radianceDeaths", Activator.CreateInstance(typeof(ConditionalWeakTable<,>).MakeGenericType(typeof(Player), typeof(RadianceDeathFade))));
+        Set(plugin, "activeRadianceDeaths", Activator.CreateInstance(typeof(HashSet<>).MakeGenericType(typeof(RadianceDeathFade))));
         string configPath = System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "C2-self-glow-native.cfg");
         var config = new ConfigFile(configPath, false) { SaveOnConfigSet = false };
         Set(plugin, "selfGlowTier1To3Radius", config.Bind("SelfGlow", "Tier1To3Radius", 300f));

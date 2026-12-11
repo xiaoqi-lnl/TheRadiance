@@ -11,6 +11,8 @@ internal static class MeditationEyesTests
     internal static void Run()
     {
         var plugin = (TheRadiance.Plugin)FormatterServices.GetUninitializedObject(PluginType);
+        PluginType.GetField("radianceDeaths", All).SetValue(plugin, Activator.CreateInstance(PluginType.GetField("radianceDeaths", All).FieldType));
+        PluginType.GetField("activeRadianceDeaths", All).SetValue(plugin, Activator.CreateInstance(PluginType.GetField("activeRadianceDeaths", All).FieldType));
         var player = (Player)FormatterServices.GetUninitializedObject(typeof(Player));
         var graphics = (PlayerGraphics)FormatterServices.GetUninitializedObject(typeof(PlayerGraphics));
         var abstractCreature = (AbstractCreature)FormatterServices.GetUninitializedObject(typeof(AbstractCreature));
