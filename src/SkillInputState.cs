@@ -27,6 +27,9 @@ internal sealed class SkillInputState
     private float lockedX, lockedY;
     private bool casting, orbPrimed, orbWaitingForTarget;
     private bool directionPending, pressLaserAvailable, pressOrbAvailable;
+    private SkillIntent iStreamIntent;
+    private bool iRepeatReady, iRepeatAvailable, frozenIConsumed;
+    private bool frozenIStreamContext;
     private const double DirectionGraceSeconds = .1;
 
     internal bool IsCasting => casting;
@@ -34,6 +37,11 @@ internal sealed class SkillInputState
     internal bool OrbPrimed => orbPrimed;
     internal bool DirectionPending => gesture==SkillGesture.Orb && directionPending;
     internal bool ThrowSuppressed => suppressThrow;
+    internal SkillIntent IStreamIntent => iStreamIntent;
+    internal bool IStreamActive => iStreamIntent!=SkillIntent.None;
+    internal void PrepareIRepeat(bool ready,bool available)
+    { iRepeatReady=ready; iRepeatAvailable=available; }
+    internal void StopIStream() { iStreamIntent=SkillIntent.None; iRepeatReady=iRepeatAvailable=false; }
     internal SkillGesture Gesture => gesture;
     internal bool IsNewLPress(bool held) => held && !previousL;
     internal bool IsNewIPress(bool held) => held && !previousI;
@@ -47,10 +55,16 @@ internal sealed class SkillInputState
     // Called from RainWorldGame.Update while simulation is frozen: observes physical releases only.
     internal void ObserveFrozen(bool lHeld, bool iHeld, bool throwHeld, bool throwReleaseObserved = true)
     {
+        if(!iHeld) frozenIStreamContext=false;
+        else if(iStreamIntent!=SkillIntent.None) frozenIStreamContext=true;
+        // A frozen frame cannot safely observe direction edges, so end any held-I repeat stream.
+        StopIStream();
         bool throwPressed=throwHeld&&!previousThrow;
-        if(throwPressed&&(casting||gesture!=SkillGesture.None))suppressThrow=true;
+        if(throwPressed&&(casting||gesture!=SkillGesture.None||frozenIStreamContext))
+            suppressThrow=true;
         if (!lHeld) { if (gesture==SkillGesture.Orb) { gesture=SkillGesture.Consumed; heldSeconds=0; orbPrimed=false; orbWaitingForTarget=false; directionPending=false; } else if (gesture==SkillGesture.Laser) gesture=SkillGesture.None; }
-        if (!iHeld && (gesture==SkillGesture.GroundSpikes || gesture==SkillGesture.SwordRain)) gesture=SkillGesture.None;
+        if (!iHeld) { if (gesture==SkillGesture.GroundSpikes || gesture==SkillGesture.SwordRain) gesture=SkillGesture.None; StopIStream(); frozenIConsumed=false; }
+        else if (!previousI) frozenIConsumed=true;
         if (!throwHeld && throwReleaseObserved) { suppressThrow=false; previousThrow=false; }
         else if (throwHeld) previousThrow=true;
         previousL=lHeld; previousI=iHeld;
@@ -59,6 +73,7 @@ internal sealed class SkillInputState
     internal void Cancel()
     {
         if (gesture == SkillGesture.Orb) { gesture=SkillGesture.Consumed; orbPrimed=false; orbWaitingForTarget=false; directionPending=false; }
+        StopIStream();
         casting=false;
         heldSeconds=0;
         suppressThrow=true;
@@ -70,6 +85,9 @@ internal sealed class SkillInputState
         bool throwReleaseObserved = true, bool laserAvailable = true, bool orbAvailable = true,
         bool spikesAvailable = true, bool rainAvailable = true, bool orbRepeatReady = false, bool orbRepeatAvailable = true)
     {
+        // A frozen stream's pending context expires on the first live sample.
+        // Any Throw already claimed while frozen remains locked by suppressThrow.
+        frozenIStreamContext=false;
         bool lPressed=lHeld && !previousL, iPressed=iHeld && !previousI;
         bool lReleased=!lHeld && previousL;
         bool throwPressed=throwHeld && !previousThrow;
@@ -77,11 +95,20 @@ internal sealed class SkillInputState
         else if (throwHeld) previousThrow=true;
         previousL=lHeld; previousI=iHeld;
 
+        // A key pressed while paused is consumed by ObserveFrozen and cannot
+        // become a delayed release or a new stream on the first live tick.
+        if(frozenIConsumed) { iPressed=false; if(!iHeld) frozenIConsumed=false; }
+        NormalizeDirection(x,y,analogX,analogY,out float selectedX,out float selectedY);
+        bool directionalSelection=selectedX!=0||selectedY!=0;
+        bool lSelectionAvailable=directionalSelection?laserAvailable:(laserAvailable||orbAvailable);
+        if(lPressed&&!casting&&lAvailable&&lSelectionAvailable) StopIStream();
+
         if (!active || !canAct)
         {
             if (gesture == SkillGesture.Orb) { gesture=SkillGesture.Consumed; orbPrimed=false; orbWaitingForTarget=false; directionPending=false; }
             if (gesture != SkillGesture.None) suppressThrow |= throwHeld;
             heldSeconds=0;
+            StopIStream();
             return new SkillInputResult(SkillIntent.None,lockedX,lockedY,false,casting||gesture!=SkillGesture.None,gesture!=SkillGesture.None);
         }
 
@@ -106,7 +133,7 @@ internal sealed class SkillInputState
         // A Throw press made during the Orb hold is part of that spell attempt,
         // even though the delayed charge is not yet a cast. Keep it locked until
         // a real physical release, including after an early cancel.
-        else if (throwPressed && gesture!=SkillGesture.None) suppressThrow=true;
+        else if (throwPressed && (gesture!=SkillGesture.None||iStreamIntent!=SkillIntent.None)) suppressThrow=true;
         else if (gesture == SkillGesture.None)
         {
             if (iPressed && iAvailable && y != 0)
@@ -114,7 +141,8 @@ internal sealed class SkillInputState
                 bool allowed=y>0?spikesAvailable:rainAvailable;
                 gesture=allowed?(y>0 ? SkillGesture.GroundSpikes : SkillGesture.SwordRain):SkillGesture.Consumed;
                 suppressThrow |= throwHeld;
-                if(allowed)intent=y>0 ? SkillIntent.GroundSpikes : SkillIntent.SwordRain;
+                if(allowed) { intent=y>0 ? SkillIntent.GroundSpikes : SkillIntent.SwordRain; iStreamIntent=intent; }
+                else StopIStream();
                 gestureStarted=true;
             }
             else if (lPressed && lAvailable)
@@ -175,13 +203,23 @@ internal sealed class SkillInputState
                 else StopOrbStream();
             }
         }
+        if(iStreamIntent!=SkillIntent.None)
+        {
+            bool directionMatches=iStreamIntent==SkillIntent.GroundSpikes?y>0:y<0;
+            if(!iHeld||!iAvailable||!directionMatches) StopIStream();
+            else if(iRepeatReady && !casting && intent==SkillIntent.None)
+            {
+                if(iRepeatAvailable) intent=iStreamIntent;
+                else { rejectedIntent=iStreamIntent; StopIStream(); }
+            }
+        }
         if ((gesture==SkillGesture.Laser || gesture==SkillGesture.GroundSpikes || gesture==SkillGesture.SwordRain) && !lHeld && !iHeld)
             gesture=SkillGesture.None;
         if (gesture==SkillGesture.Consumed && !lHeld && !iHeld) gesture=SkillGesture.None;
 
-        bool blocked=gestureStarted || gesture!=SkillGesture.None || casting || suppressThrow;
+        bool blocked=gestureStarted || gesture!=SkillGesture.None || iStreamIntent!=SkillIntent.None || casting || suppressThrow;
         bool allowSword=swordCanAct && !blocked && !(throwHeld && suppressThrow);
-        return new SkillInputResult(intent,lockedX,lockedY,allowSword,blocked||casting,gesture!=SkillGesture.None,rejectedIntent);
+        return new SkillInputResult(intent,lockedX,lockedY,allowSword,blocked||casting,gesture!=SkillGesture.None||iStreamIntent!=SkillIntent.None,rejectedIntent);
     }
 
     private static void NormalizeDirection(float x,float y,float ax,float ay,out float dx,out float dy)

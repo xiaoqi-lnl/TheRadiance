@@ -18,6 +18,117 @@ internal static class FaceLaserPluginTests
     private static readonly Type LaserState = Plugin.Assembly.GetType("TheRadiance.FaceLaserState", true);
     private static readonly Type SwordState = Plugin.Assembly.GetType("TheRadiance.SwordAttackState", true);
 
+    internal static void HeldIGroundSkillsRepeatThroughPlayerUpdate()
+    {
+        var boundary=Plugin.Assembly.GetType("TheRadiance.FaceLaserInput",true);
+        var reader=boundary.GetField("Reader",All);var old=(Func<KeyCode,bool>)reader.GetValue(null);
+        var throwReleaseReader=boundary.GetField("ThrowReleaseReader",All);object oldThrowRelease=throwReleaseReader.GetValue(null);bool frozenThrowReleaseObserved=false;bool held=true,lHeld=false;
+        var physical=Plugin.GetProperty("PhysicalThrowOverride",All);object oldPhysical=physical.GetValue(null);bool physicalThrow=false;
+        physical.SetValue(null,new Func<Player,bool>(_=>physicalThrow));
+        reader.SetValue(null,new Func<KeyCode,bool>(key=>(key==KeyCode.I&&held)||(key==KeyCode.L&&lHeld)));
+        try
+        {
+            var spikes=new Fixture(60);
+            spikes.Update(false,0,directionY:1);
+            Check(spikes.SkillCast=="GroundSpikes"&&spikes.WarningCount==1,"up+I did not enter the real GroundSpikes warning");
+            Near(60,spikes.Faith);
+            for(int tick=0;tick<12;tick++)spikes.Update(false,0,directionY:1);
+            Check(spikes.SkillEffectCount("GroundSpikesEffect")==1&&spikes.WarningCount==0&&!spikes.SkillWarningActive&&spikes.DestroyedWarningCount==1,$"first spike did not resolve and clear its warning: cast={spikes.SkillCast} effects={spikes.SkillEffectCount("GroundSpikesEffect")} warnings={spikes.WarningCount} faith={spikes.Faith} cooldown={spikes.SpikesCooldown}");
+            Near(52,spikes.Faith);Near(2,spikes.SpikesCooldown);
+            for(int tick=0;tick<79;tick++)spikes.Update(false,0,directionY:1);
+            Check(spikes.WarningCount==0&&spikes.SkillEffectCount("GroundSpikesEffect")==1,"spike repeat warning began before cooldown boundary");
+            Near(52,spikes.Faith);
+            spikes.Update(false,0,directionY:1);
+            Check(spikes.WarningCount==0&&spikes.SkillEffectCount("GroundSpikesEffect")==1,"spike repeat began before the existing cooldown reached zero");
+            spikes.Update(false,0,directionY:1);
+            Check(spikes.SkillCast=="GroundSpikes"&&spikes.WarningCount==1,"held up+I did not begin the second warning at the first ready tick");
+            Near(52,spikes.Faith);
+            for(int tick=0;tick<12;tick++)spikes.Update(false,0,directionY:1);
+            Check(spikes.SkillEffectCount("GroundSpikesEffect")==2&&spikes.WarningCount==0,"second spike did not use the real resolve path");Near(44,spikes.Faith);
+
+            var rain=new Fixture(60);
+            rain.Update(false,0,directionY:-1);
+            Check(rain.SkillCast=="SwordRain"&&rain.WarningCount==1,"down+I did not enter the real SwordRain warning");Near(60,rain.Faith);
+            for(int tick=0;tick<16;tick++)rain.Update(false,0,directionY:-1);
+            Check(rain.SkillEffectCount("SwordRainEffect")==1&&rain.WarningCount==0&&!rain.SkillWarningActive&&rain.DestroyedWarningCount==1,"first rain did not resolve and destroy warning");Near(50,rain.Faith);Near(3,rain.RainCooldown);
+            for(int tick=0;tick<119;tick++)rain.Update(false,0,directionY:-1);
+            Check(rain.WarningCount==0&&rain.SkillEffectCount("SwordRainEffect")==1,"rain repeat warning began before cooldown boundary");Near(50,rain.Faith);
+            rain.Update(false,0,directionY:-1);
+            Check(rain.WarningCount==0&&rain.SkillEffectCount("SwordRainEffect")==1,"rain repeat began before the existing cooldown reached zero");
+            rain.Update(false,0,directionY:-1);
+            Check(rain.SkillCast=="SwordRain"&&rain.WarningCount==1,"held down+I did not begin the second warning at the first ready tick");Near(50,rain.Faith);
+            for(int tick=0;tick<16;tick++)rain.Update(false,0,directionY:-1);
+            Check(rain.SkillEffectCount("SwordRainEffect")==2&&rain.WarningCount==0,"second rain did not use the real resolve path");Near(40,rain.Faith);
+
+            var interrupted=new Fixture(60);interrupted.Update(false,0,directionY:1);for(int tick=0;tick<12;tick++)interrupted.Update(false,0,directionY:1);
+            interrupted.Update(false,0,directionY:0);interrupted.Update(false,0,directionY:-1);interrupted.Update(false,0,directionY:1);
+            for(int tick=0;tick<100;tick++)interrupted.Update(false,0,directionY:1);
+            Check(interrupted.SkillEffectCount("GroundSpikesEffect")==1&&interrupted.SkillEffectCount("SwordRainEffect")==0&&interrupted.WarningCount==0,"releasing/changing I direction resumed or switched the old stream");Near(52,interrupted.Faith);
+
+            var lTakeover=new Fixture(60);lTakeover.Update(false,0,directionY:1);for(int tick=0;tick<12;tick++)lTakeover.Update(false,0,directionY:1);
+            lHeld=true;lTakeover.Update(false,1,directionY:1);Check(lTakeover.LaserPhase=="Telegraph","fresh L press did not retain its real laser selection while I stream was held");
+            for(int tick=0;tick<100;tick++)lTakeover.Update(false,1,directionY:1);
+            Check(lTakeover.SkillEffectCount("GroundSpikesEffect")==1,"L takeover allowed the old held-I stream to resume");lHeld=false;
+
+            void PauseThrowRequiresRelease(Fixture paused,int directionY,int windupTicks,string effectName,double expectedAfterSkill,string skillName)
+            {
+                held=true;physicalThrow=false;paused.AddSwordTarget();paused.Update(false,0,directionY:directionY);
+                for(int tick=0;tick<windupTicks;tick++)paused.Update(false,0,directionY:directionY);
+                Check(paused.SkillEffectCount(effectName)==1,$"{skillName} precondition failed to resolve exactly once");Near(expectedAfterSkill,paused.Faith);
+                paused.SetPaused(true);throwReleaseReader.SetValue(null,new Func<Player,bool>(_=>frozenThrowReleaseObserved));
+                paused.RunPausedGameUpdate(keyDown:true,observedKey:KeyCode.I);
+                physicalThrow=true;paused.RunPausedGameUpdate(keyDown:true,observedKey:KeyCode.I);
+                physicalThrow=false;frozenThrowReleaseObserved=true;paused.RunPausedGameUpdate(keyDown:true,observedKey:KeyCode.I);
+                physicalThrow=true;frozenThrowReleaseObserved=false;paused.RunPausedGameUpdate(keyDown:true,observedKey:KeyCode.I);paused.SetPaused(false);
+                for(int tick=0;tick<100;tick++)paused.Update(true,0,directionY:directionY);
+                Check(paused.SkillEffectCount(effectName)==1&&paused.WarningCount==0,$"{skillName} resumed from frozen I context into another cast");
+                Check(paused.SwordCount==0&&paused.ThrowLocked,$"late frozen Throw escaped release lock after {skillName} (swords={paused.SwordCount}, locked={paused.ThrowLocked})");Near(expectedAfterSkill,paused.Faith);
+                physicalThrow=false;paused.Update(false,0,physicalThrowReleased:true,directionY:directionY);
+                physicalThrow=true;paused.Update(true,0,directionY:directionY);
+                Check(paused.SwordCount==3&&!paused.ThrowLocked,$"actual Throw release/repress after {skillName} expected one tier-10 three-sword volley (swords={paused.SwordCount}, locked={paused.ThrowLocked}, faith={paused.Faith})");Near(expectedAfterSkill-2,paused.Faith);
+                held=false;physicalThrow=false;paused.Update(false,0,physicalThrowReleased:true,directionY:0);
+                for(int tick=0;tick<12;tick++)paused.Update(false,0,directionY:0);
+                paused.SetPaused(true);paused.RunPausedGameUpdate(keyDown:false,observedKey:KeyCode.I);
+                physicalThrow=true;paused.RunPausedGameUpdate(keyDown:false,observedKey:KeyCode.I);paused.SetPaused(false);
+                paused.Update(true,0,directionY:0);
+                Check(paused.SwordCount==6&&!paused.ThrowLocked,$"released I context contaminated the next pause/ordinary Throw after {skillName} (swords={paused.SwordCount}, locked={paused.ThrowLocked})");Near(expectedAfterSkill-4,paused.Faith);
+            }
+            PauseThrowRequiresRelease(new Fixture(60),1,12,"GroundSpikesEffect",52,"GroundSpikes");
+            PauseThrowRequiresRelease(new Fixture(60),-1,16,"SwordRainEffect",50,"SwordRain");
+            void PauseWithoutThrowThenActivePress(Fixture paused)
+            {
+                held=true;physicalThrow=false;paused.AddSwordTarget();paused.Update(false,0,directionY:1);
+                for(int tick=0;tick<12;tick++)paused.Update(false,0,directionY:1);
+                paused.SetPaused(true);throwReleaseReader.SetValue(null,new Func<Player,bool>(_=>frozenThrowReleaseObserved));
+                paused.RunPausedGameUpdate(keyDown:true,observedKey:KeyCode.I);paused.RunPausedGameUpdate(keyDown:true,observedKey:KeyCode.I);paused.SetPaused(false);
+                for(int tick=0;tick<100;tick++)paused.Update(false,0,directionY:1);
+                Check(paused.SkillEffectCount("GroundSpikesEffect")==1&&paused.SwordCount==0&&!paused.ThrowLocked,"a pause with no Throw queued or blocked an unrelated attack");Near(52,paused.Faith);
+                physicalThrow=true;paused.Update(true,0,directionY:1);
+                Check(paused.SwordCount==3&&!paused.ThrowLocked,$"new active Throw after a no-Throw pause failed (swords={paused.SwordCount}, locked={paused.ThrowLocked})");Near(50,paused.Faith);
+                held=false;physicalThrow=false;paused.Update(false,0,physicalThrowReleased:true,directionY:0);
+            }
+            PauseWithoutThrowThenActivePress(new Fixture(60));
+            held=true;physicalThrow=false;
+
+            var stunned=new Fixture(60);stunned.Update(false,0,directionY:1);stunned.SetStunned(true);stunned.Update(false,0,directionY:1);
+            stunned.SetStunned(false);for(int tick=0;tick<100;tick++)stunned.Update(false,0,directionY:1);
+            Check(stunned.SkillEffectCount("GroundSpikesEffect")==0&&stunned.WarningCount==0&&stunned.SkillCast=="None","lost control let an I warning resolve or queue");Near(60,stunned.Faith);
+
+            var low=new Fixture(60);low.Update(false,0,directionY:1);for(int tick=0;tick<12;tick++)low.Update(false,0,directionY:1);
+            Check(low.SpendFaith(49),"could not lower balance below spike repeat cost");for(int tick=0;tick<100;tick++)low.Update(false,0,directionY:1);
+            Check(low.SkillEffectCount("GroundSpikesEffect")==1&&low.WarningCount==0,"low-faith I repeat started a warning");Near(3,low.Faith);
+            low.RecoverFaith(20);for(int tick=0;tick<20;tick++)low.Update(false,0,directionY:1);
+            Check(low.SkillEffectCount("GroundSpikesEffect")==1&&low.WarningCount==0,"faith recovery restarted a held rejected I stream");Near(23,low.Faith);
+            held=false;low.Update(false,0,directionY:0);held=true;low.Update(false,0,directionY:1);
+            Check(low.SkillCast=="GroundSpikes"&&low.WarningCount==1,"real I release/repress did not allow a new paid warning");Near(23,low.Faith);
+
+            held=false;spikes.Update(false,0,directionY:1);rain.Update(false,0,directionY:-1);
+            for(int tick=0;tick<130;tick++){spikes.Update(false,0,directionY:1);rain.Update(false,0,directionY:-1);}
+            Check(spikes.SkillEffectCount("GroundSpikesEffect")==2&&rain.SkillEffectCount("SwordRainEffect")==2,"release failed to stop subsequent I streams");
+        }
+        finally { reader.SetValue(null,old);physical.SetValue(null,oldPhysical);throwReleaseReader.SetValue(null,oldThrowRelease); }
+    }
+
     internal static void CombatFeedbackHitsAndParticles()
     {
         var audio=typeof(TheRadiance.SkillAudio);
@@ -501,6 +612,9 @@ internal static class FaceLaserPluginTests
         try {
             f.Update(false,0);
             Check(f.OrbGesture=="Orb"&&!f.OrbPrimed,"test did not enter the initial Orb charge phase");
+            // Keep the fresh I edge outside L's 0.1s direction grace while it
+            // remains inside the 0.35s initial Orb charge.
+            for(int tick=0;tick<4;tick++)f.Update(false,0);
             iDown=true;f.Update(false,0,directionY:1);
             Check(f.SkillFeedback=="SKILL: BUSY","I rejected by the Orb charge had no visible BUSY feedback");
             f.CaptureTrace("fresh-I-during-initial-Orb-charge");
@@ -1179,6 +1293,7 @@ internal static class FaceLaserPluginTests
             Set(plugin, "maxRainLanes", config.Bind("SwordRain", "MaxLanes", 256));
             Set(plugin, "rainWidth", config.Bind("SwordRain", "LaneWidth", 8f));
             Set(plugin, "rainTravel", config.Bind("SwordRain", "TravelSeconds", 0.6d));
+            Set(plugin, "rainSwordRotate180", config.Bind("SkillArtwork", "RainSwordRotate180", false));
             Set(plugin, "skillObjects", Activator.CreateInstance(Plugin.GetField("skillObjects", All).FieldType));
             Set(plugin, "plague", Activator.CreateInstance(Plugin.Assembly.GetType("TheRadiance.PlagueSystem", true), All, null,
                 new object[] { new Func<Player, bool>(_ => true), new Func<Player, double, double>((_, n) => n), 0.25f, 1d, 5d, 30d, 120f, null }, null));
@@ -1216,6 +1331,13 @@ internal static class FaceLaserPluginTests
         internal int LaserDirectionX => (int)LaserState.GetProperty("DirectionX",All).GetValue(laser);
         internal string LaserPhase => laser.GetType().GetProperty("Phase", All).GetValue(laser).ToString();
         internal string SkillFeedback { get { object table=Plugin.GetField("skillStates",All).GetValue(plugin);object state=table.GetType().GetProperty("Item").GetValue(table,new object[]{player.abstractCreature});return (string)state.GetType().GetField("Feedback",All).GetValue(state); } }
+        internal string SkillCast => SkillState.GetType().GetField("Cast",All).GetValue(SkillState).ToString();
+        internal int SkillEffectCount(string name) { int count=0;foreach(object item in (IEnumerable)Plugin.GetField("skillObjects",All).GetValue(plugin))if(item?.GetType().Name==name)count++;return count; }
+        internal int WarningCount { get { int count=0;foreach(object item in (IEnumerable)Plugin.GetField("skillObjects",All).GetValue(plugin))if(item?.GetType().Name=="SkillWarning"&&!((UpdatableAndDeletable)item).slatedForDeletetion)count++;return count; } }
+        internal int DestroyedWarningCount { get { int count=0;foreach(object item in (IEnumerable)Plugin.GetField("skillObjects",All).GetValue(plugin))if(item?.GetType().Name=="SkillWarning"&&((UpdatableAndDeletable)item).slatedForDeletetion)count++;return count; } }
+        internal bool SkillWarningActive => SkillState.GetType().GetField("Warning",All).GetValue(SkillState)!=null;
+        internal double SpikesCooldown => (double)SkillState.GetType().GetField("SpikesCooldown",All).GetValue(SkillState);
+        internal double RainCooldown => (double)SkillState.GetType().GetField("RainCooldown",All).GetValue(SkillState);
         internal string OrbGesture { get { object table=Plugin.GetField("skillStates",All).GetValue(plugin); object state=table.GetType().GetProperty("Item").GetValue(table,new object[]{player.abstractCreature}); object input=state.GetType().GetField("Input",All).GetValue(state); return input.GetType().GetProperty("Gesture",All).GetValue(input).ToString(); } }
         internal bool OrbPrimed { get { object table=Plugin.GetField("skillStates",All).GetValue(plugin);object state=table.GetType().GetProperty("Item").GetValue(table,new object[]{player.abstractCreature});object input=state.GetType().GetField("Input",All).GetValue(state);return (bool)input.GetType().GetProperty("OrbPrimed",All).GetValue(input); } }
         internal bool GroundSpikesCasting {

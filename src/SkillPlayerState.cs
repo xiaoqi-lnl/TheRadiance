@@ -9,6 +9,7 @@ internal sealed class SkillPlayerState
     internal double LaserCooldown, OrbCooldown, SpikesCooldown, RainCooldown;
     internal Room CastRoom;
     internal Room OrbRoom;
+    internal Room IStreamRoom;
     internal SkillIntent LastIntent;
     internal SkillWarning Warning;
     internal bool LastLConflict, LastIConflict;
