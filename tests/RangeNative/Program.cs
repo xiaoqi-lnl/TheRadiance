@@ -47,6 +47,7 @@ internal static partial class Program
             ("B2 leaves other characters death pause flight and land untouched", SwimSpeedIsolationNative),
             ("B2 surface boost composes with unchanged darkness movement factors", SwimSpeedDarknessCompositionNative),
             ("B2 active EnergyCell preserves native cap without amplifying braking", SwimSpeedEnergyCellNative),
+            ("Special movement production jump and animation hooks scale only classified Radiance actions", SpecialMovementProductionHooksNative),
             ("Darkness local body pose restores even when native drawing throws", DarknessBodyPoseNative),
 
             ("Darkness actual paid Orb uses its captured cost and damage", DarknessPaidOrbNative),
