@@ -31,6 +31,7 @@ internal static class Program
             ("L grace PlayerUpdate selection, permission recheck and exact spend", FaceLaserPluginTests.LaserInputGraceThroughPlayerUpdate),
             ("B combat feedback: actual laser/spikes/rain hit audio, deduplication, empty shot and particle lifecycle", FaceLaserPluginTests.CombatFeedbackHitsAndParticles),
             ("Face laser priority, exact spend, cooldown and true throw release run through Plugin.PlayerUpdate", FaceLaserPluginTests.ValidIntentAndLowFaithBlockSwordThroughPlayerUpdate),
+            ("A2 held up+I spikes and down+I rain repeat through warning, cooldown and real PlayerUpdate resolve", FaceLaserPluginTests.HeldIGroundSkillsRepeatThroughPlayerUpdate),
             ("Curved feather mesh preserves artwork geometry", FeatherGraphicsTests.Run),
             ("Meditation closed-eye draw uses production graphics hook and restores native state", MeditationEyesTests.Run),
             ("Meditation arm draw uses interpolated native shoulders and restores temporary pose", MeditationArmPoseTests.Run),

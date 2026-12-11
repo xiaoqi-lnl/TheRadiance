@@ -431,6 +431,8 @@ public sealed class Plugin : BaseUnityPlugin
         bool canAttack = attackActive && !interrupted && self.Consious && !self.inShortcut && !self.enteringShortCut.HasValue && self.grabbedBy.Count == 0
             && SwordMath.CanUseInput(self.Sleeping, self.standStillOnMapButton && self.input[0].mp, self.controller != null);
         SkillPlayerState skills = SkillStateFor(self); skills.TickCooldowns(attackActive ? SimulationStep : 0); skills.TickFeedback(attackActive ? SimulationStep : 0);
+        if(skills.Input.IStreamActive && !ReferenceEquals(skills.IStreamRoom,room))
+        { skills.Input.StopIStream(); skills.IStreamRoom=null; }
         if(skills.Input.Gesture==SkillGesture.Orb&&skills.OrbRoom!=null&&!ReferenceEquals(skills.OrbRoom,room))
         { skills.Input.StopOrbStream(); skills.OrbRoom=null; skills.SetFeedback(null); }
         FaceLaserState laserState = faceLaserStates.GetValue(self.abstractCreature, _ => new FaceLaserState());
@@ -471,6 +473,13 @@ public sealed class Plugin : BaseUnityPlugin
         bool orbRepeatReady=skills.Input.Gesture==SkillGesture.Orb&&skills.Input.OrbPrimed&&physicalL&&skills.OrbCooldown<=0
             &&(!skills.Input.OrbWaitingForTarget||orbTarget);
         bool orbRepeatAvailable=!orbRepeatReady||CanBeginSkillAtPress(SkillIntent.Orb,self,faith,skills,laserState,canAttack);
+        SkillIntent iStreamIntent=skills.Input.IStreamIntent;
+        bool iDirectionMatches=iStreamIntent==SkillIntent.GroundSpikes?self.input[0].y>0:
+            iStreamIntent==SkillIntent.SwordRain&&self.input[0].y<0;
+        bool iRepeatReady=iStreamIntent!=SkillIntent.None&&physicalI&&!iConflict&&iDirectionMatches&&skills.Cast==SkillIntent.None
+            &&!laserState.IsActive&&skills.Cooldown(iStreamIntent)<=0;
+        bool iRepeatAvailable=!iRepeatReady||CanBeginSkillAtPress(iStreamIntent,self,faith,skills,laserState,canAttack);
+        skills.Input.PrepareIRepeat(iRepeatReady,iRepeatAvailable);
         bool lockedFlyingSword=physicalThrow&&!SkillLearning.IsLearned(self,RadianceSkill.FlyingSword);
         bool lockedFlyingSwordPress=lockedFlyingSword&&skills.Input.IsNewThrowPress(physicalThrow);
         if(lockedFlyingSword)
@@ -515,6 +524,8 @@ public sealed class Plugin : BaseUnityPlugin
             skills.SetFeedback(CanBeginSkillAtPress(input.RejectedIntent,self,faith,skills,laserState,canAttack)
                 ? "SKILL: RELEASE L" : SkillBlockFeedback(input.RejectedIntent,self,faith,skills,laserState,canAttack));
         skills.LastIntent=input.Intent;
+        if(input.Intent==SkillIntent.GroundSpikes||input.Intent==SkillIntent.SwordRain)skills.IStreamRoom=room;
+        if(!skills.Input.IStreamActive)skills.IStreamRoom=null;
         if(simulationFrozen)skills.Input.ObserveFrozen(physicalL,physicalI,physicalThrow,throwReleaseObserved);
         skills.OrbRoom=skills.Input.Gesture==SkillGesture.Orb?room:null;
         FaceLaserAction laserAction=FaceLaserAction.None;
@@ -707,7 +718,7 @@ public sealed class Plugin : BaseUnityPlugin
     private void BeginSkill(Player player,FaithState faith,SkillPlayerState skills,SkillInputResult input)
     {
         SkillIntent intent=input.Intent;double cost,cooldown,warning;
-        if (!SkillLearned(player, intent)) { skills.SetFeedback(SkillRequirementFeedback(player, intent)); return; }
+        if (!SkillLearned(player, intent)) { if(intent==SkillIntent.GroundSpikes||intent==SkillIntent.SwordRain)skills.Input.StopIStream(); skills.SetFeedback(SkillRequirementFeedback(player, intent)); return; }
         switch(intent)
         {
             case SkillIntent.Orb:cost=orbCost.Value;cooldown=orbCooldown.Value;warning=0;break;
@@ -717,11 +728,11 @@ public sealed class Plugin : BaseUnityPlugin
         }
         var weakness = WeaknessFor(player);
         cost=weakness.Cost(cost);double baseWarning=warning;warning=weakness.Windup(baseWarning);
-        if(skills.Cooldown(intent)>0){if(intent==SkillIntent.Orb)skills.Input.StopOrbStream();skills.SetFeedback("SKILL: COOLDOWN");Logger?.LogInfo($"{intent} rejected; cooldown active.");return;}
-        if(faith.Remaining<=0 || faith.Remaining+1e-9<cost){if(intent==SkillIntent.Orb)skills.Input.StopOrbStream();skills.SetFeedback("SKILL: LOW FAITH");Logger?.LogInfo($"{intent} rejected; insufficient faith.");return;}
+        if(skills.Cooldown(intent)>0){if(intent==SkillIntent.Orb)skills.Input.StopOrbStream();if(intent==SkillIntent.GroundSpikes||intent==SkillIntent.SwordRain)skills.Input.StopIStream();skills.SetFeedback("SKILL: COOLDOWN");Logger?.LogInfo($"{intent} rejected; cooldown active.");return;}
+        if(faith.Remaining<=0 || faith.Remaining+1e-9<cost){if(intent==SkillIntent.Orb)skills.Input.StopOrbStream();if(intent==SkillIntent.GroundSpikes||intent==SkillIntent.SwordRain)skills.Input.StopIStream();skills.SetFeedback("SKILL: LOW FAITH");Logger?.LogInfo($"{intent} rejected; insufficient faith.");return;}
         if(intent==SkillIntent.Orb && NearestSkillTarget(player,player.mainBodyChunk.pos)==null){skills.Input.WaitForOrbTarget();skills.SetFeedback(null);Logger?.LogInfo("HomingOrb waiting for an eligible target; held gesture retained.");return;}
         skills.SetFeedback(null);
-        if(intent==SkillIntent.GroundSpikes && !GroundSpikesEffect.HasAnchors(player.room,maxSpikeAnchors.Value,spikeSpacing.Value)){skills.SetFeedback("SKILL: LOCKED");Logger?.LogInfo("GroundSpikes rejected: no anchors.");return;}
+        if(intent==SkillIntent.GroundSpikes && !GroundSpikesEffect.HasAnchors(player.room,maxSpikeAnchors.Value,spikeSpacing.Value)){skills.Input.StopIStream();skills.SetFeedback("SKILL: LOCKED");Logger?.LogInfo("GroundSpikes rejected: no anchors.");return;}
         skills.Weakness=weakness;
         skills.Cast=intent;skills.CastBaseWindup=baseWarning;skills.CastElapsed=0;skills.CastRemaining=warning;skills.CastRoom=player.room;skills.Input.SetCasting(true);
         if(warning>0){int warningLanes=intent==SkillIntent.SwordRain?RainLaneCount(player.room):1;skills.Warning=new SkillWarning(player,intent,maxSpikeAnchors.Value,spikeSpacing.Value,warningLanes);player.room.AddObject(skills.Warning);skillObjects.Add(skills.Warning);}
@@ -731,26 +742,26 @@ public sealed class Plugin : BaseUnityPlugin
     private void ResolveSkill(Player player,FaithState faith,SkillPlayerState skills)
     {
         SkillIntent intent=skills.Cast;if(intent==SkillIntent.None)return;
-        if (!SkillLearned(player, intent)) { skills.ClearCast(); skills.SetFeedback(SkillRequirementFeedback(player, intent)); return; }
+        if (!SkillLearned(player, intent)) { skills.ClearCast();if(intent==SkillIntent.GroundSpikes||intent==SkillIntent.SwordRain)skills.Input.StopIStream(); skills.SetFeedback(SkillRequirementFeedback(player, intent)); return; }
         if(player.dead||player.room==null||player.room!=skills.CastRoom||!player.Consious||player.inShortcut||player.enteringShortCut.HasValue||player.grabbedBy.Count>0||faith.Remaining<=0)
         {skills.ClearCast();skills.Input.Cancel();return;}
         Creature orbTarget=intent==SkillIntent.Orb?NearestSkillTarget(player,player.mainBodyChunk.pos):null;
         if(intent==SkillIntent.Orb && orbTarget==null){skills.ClearCast();skills.Input.WaitForOrbTarget();Logger?.LogInfo("HomingOrb lost all eligible targets; held gesture waiting.");return;}
-        if(intent==SkillIntent.GroundSpikes && !GroundSpikesEffect.HasAnchors(player.room,maxSpikeAnchors.Value,spikeSpacing.Value)){skills.ClearCast();skills.SetFeedback("SKILL: LOCKED");return;}
+        if(intent==SkillIntent.GroundSpikes && !GroundSpikesEffect.HasAnchors(player.room,maxSpikeAnchors.Value,spikeSpacing.Value)){skills.ClearCast();skills.Input.StopIStream();skills.SetFeedback("SKILL: LOCKED");return;}
         double cost=intent switch{SkillIntent.Orb=>orbCost.Value,SkillIntent.GroundSpikes=>spikesCost.Value,SkillIntent.SwordRain=>rainCost.Value,_=>double.MaxValue};
         cost=skills.Weakness.Cost(cost);
-        if(skills.Cooldown(intent)>0 || faith.Remaining<=0 || faith.Remaining+1e-9<cost){skills.ClearCast();if(intent==SkillIntent.Orb)skills.Input.StopOrbStream();skills.SetFeedback(faith.Remaining+1e-9<cost?"SKILL: LOW FAITH":"SKILL: COOLDOWN");return;}
+        if(skills.Cooldown(intent)>0 || faith.Remaining<=0 || faith.Remaining+1e-9<cost){skills.ClearCast();if(intent==SkillIntent.Orb)skills.Input.StopOrbStream();if(intent==SkillIntent.GroundSpikes||intent==SkillIntent.SwordRain)skills.Input.StopIStream();skills.SetFeedback(faith.Remaining+1e-9<cost?"SKILL: LOW FAITH":"SKILL: COOLDOWN");return;}
         UpdatableAndDeletable effect;
         switch(intent)
         {
             case SkillIntent.Orb:
                 int orbTier = DivineProgression.TryGetTier(player, out int currentOrbTier) ? currentOrbTier : 1;
                 effect=new HomingOrb(player,orbTarget,skills.Weakness.Damage(SkillDamageRules.ConfiguredAttackBase(player,orbDamage.Value)),orbRadius.Value,orbSpeed.Value,orbLifetime.Value,plague,item=>skillObjects.Add(item),skillArtwork?.Orb(),OrbWallWindowRules.TicksForTier(orbTier));break;
-            case SkillIntent.GroundSpikes:effect=new GroundSpikesEffect(player,skills.Weakness.Damage(SkillDamageRules.ConfiguredAttackBase(player,spikesDamage.Value)),maxSpikeAnchors.Value,spikeSpacing.Value,spikeHeight.Value,spikeActiveTicks.Value,plague,skillArtwork?.Spike());if(!((GroundSpikesEffect)effect).HasAnyAnchor){skills.ClearCast();return;}break;
+            case SkillIntent.GroundSpikes:effect=new GroundSpikesEffect(player,skills.Weakness.Damage(SkillDamageRules.ConfiguredAttackBase(player,spikesDamage.Value)),maxSpikeAnchors.Value,spikeSpacing.Value,spikeHeight.Value,spikeActiveTicks.Value,plague,skillArtwork?.Spike());if(!((GroundSpikesEffect)effect).HasAnyAnchor){skills.ClearCast();skills.Input.StopIStream();return;}break;
             case SkillIntent.SwordRain:effect=new SwordRainEffect(player,skills.Weakness.Damage(SkillDamageRules.ConfiguredAttackBase(player,rainDamage.Value)),RainLaneCount(player.room),rainWidth.Value,rainTravel.Value,plague,skillArtwork?.RainSword(),rainSwordRotate180.Value);break;
             default:skills.ClearCast();return;
         }
-        if(!faith.TrySpend(cost)){skills.ClearCast();if(intent==SkillIntent.Orb)skills.Input.StopOrbStream();skills.SetFeedback("SKILL: LOW FAITH");return;}
+        if(!faith.TrySpend(cost)){skills.ClearCast();if(intent==SkillIntent.Orb)skills.Input.StopOrbStream();if(intent==SkillIntent.GroundSpikes||intent==SkillIntent.SwordRain)skills.Input.StopIStream();skills.SetFeedback("SKILL: LOW FAITH");return;}
         player.room.AddObject(effect);skillObjects.Add(effect);
         SkillSoundEvent? soundEvent = intent switch
         {
