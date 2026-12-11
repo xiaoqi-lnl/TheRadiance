@@ -42,7 +42,10 @@ internal static partial class Program
     {
         var f=new Fixture();f.Owner.SlugCatClass=new SlugcatStats.Name("Radiance");f.Owner.mainBodyChunk.vel=new Vector2(4,0);
         object system=FreshGaspSystem(f,out var cfg,out var fly);var type=system.GetType();type.GetMethod("Tick",Hidden).Invoke(system,new[]{(object)f.Owner,.0625d,true,false,fly});
-        var g=GaspGraphics(f.Owner);var plugin=Bare<TheRadiance.Plugin>();Set(plugin,"darkness",system);var hook=typeof(TheRadiance.Plugin).GetMethod("PlayerGraphicsUpdate",Hidden);True(hook!=null,"post-native graphics update hook missing");
+        var g=GaspGraphics(f.Owner);var plugin=Bare<TheRadiance.Plugin>();Set(plugin,"darkness",system);
+        Set(plugin,"selfGlows",Activator.CreateInstance(typeof(TheRadiance.Plugin).GetField("selfGlows",Hidden).FieldType));
+        Set(plugin,"activeSelfGlows",Activator.CreateInstance(typeof(TheRadiance.Plugin).GetField("activeSelfGlows",Hidden).FieldType));
+        var hook=typeof(TheRadiance.Plugin).GetMethod("PlayerGraphicsUpdate",Hidden);True(hook!=null,"post-native graphics update hook missing");
         Action drawTick=()=>hook.Invoke(plugin,new object[]{(On.PlayerGraphics.orig_Update)(_=>ResetGaspGraphics(g)),g});
         f.Owner.airInLungs=.6f;drawTick();Near(22.5,g.drawPositions[0,0].y);Near(1.2,g.head.vel.y);Near(.6,f.Owner.airInLungs);Near(4,f.Owner.mainBodyChunk.vel.x);
         Near(0,(double)type.GetMethod("TremorOffset",Hidden).Invoke(system,new object[]{f.Owner}));

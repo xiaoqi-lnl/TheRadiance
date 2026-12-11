@@ -34,6 +34,8 @@ internal static class Program
             ("Curved feather mesh preserves artwork geometry", FeatherGraphicsTests.Run),
             ("Meditation closed-eye draw uses production graphics hook and restores native state", MeditationEyesTests.Run),
             ("Meditation arm draw uses interpolated native shoulders and restores temporary pose", MeditationArmPoseTests.Run),
+            ("C2 self glow radius tiers, native pending radius and production lifecycle hooks", SelfGlowNativeCases.Run),
+            ("Game shutdown releases owned effects through the production hook", FaceLaserPluginTests.ShutdownReleasesOwnedEffects),
             ("C meditation presentation: real edge, pause, rank, independent views and room reset", MeditationPresentationTests.Run),
             ("C meditation presentation: actual PlayerUpdate edge and audio request boundary", FaceLaserPluginTests.MeditationPresentationThroughPlayerUpdate),
             ("Shared teleport preview, source-change cancellation, real pause observation and preparing mutual exclusion run through Plugin.PlayerUpdate", FaceLaserPluginTests.SharedTeleportMeditationThroughPlayerUpdate),
