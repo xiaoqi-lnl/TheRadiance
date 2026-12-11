@@ -31,7 +31,7 @@ internal sealed class RadianceDeathFade
     {
         Owner = owner;
         Room = owner?.room;
-        ownerGame = owner?.room?.game;
+        ownerGame = owner?.room?.game ?? FaithCarryover.GameFromWorld(owner?.abstractCreature?.world);
     }
 
     internal void BeforeDraw(RoomCamera.SpriteLeaser leaser)

@@ -27,6 +27,7 @@ internal static class RadianceDeathPresentationCases
             physical.SetValue(null, new Func<Player, bool>(_ => false));
             DeathInRealRoomEmitsOnceWithoutAssets();
             ActualRevivalAndGameShutdownRestore();
+            RoomlessDeathRetainsGameOwnershipThroughShutdown();
             DrawCleanupDoesNotRetainLeaser();
             DeathTransitionAndReentryGatesInRealRoom();
             PlayerTickRoomRevivalAndShutdownCleanup();
@@ -38,6 +39,45 @@ internal static class RadianceDeathPresentationCases
             OldRoomParticlesEndWithoutResettingDeathGate();
         }
         finally { reader.SetValue(null, oldReader); release.SetValue(null, oldRelease); conflict.SetValue(null, oldConflict); physical.SetValue(null, oldPhysical); }
+    }
+
+    private static void RoomlessDeathRetainsGameOwnershipThroughShutdown()
+    {
+        MethodInfo die = typeof(Plugin).GetMethod("PlayerDie", All);
+        var plugin = new FaceLaserPluginTests.Fixture(20);
+        var other = new FaceLaserPluginTests.Fixture(20);
+        var table = (ConditionalWeakTable<Player, RadianceDeathFade>)typeof(Plugin).GetField("radianceDeaths", All).GetValue(plugin.PluginInstance);
+        var active = (HashSet<RadianceDeathFade>)typeof(Plugin).GetField("activeRadianceDeaths", All).GetValue(plugin.PluginInstance);
+        Set(plugin.Player.abstractCreature, "world", Bare<World>());
+        Set(plugin.Player.abstractCreature.world, "game", plugin.Room.game);
+        Set(other.Player.abstractCreature, "world", Bare<World>());
+        Set(other.Player.abstractCreature.world, "game", other.Room.game);
+        Set(plugin.Player, "room", null);
+        int origCalls = 0;
+        On.Player.orig_Die orig = player => { origCalls++; Set(player, "dead", true); };
+        Invoke(die, plugin.PluginInstance, orig, plugin.Player);
+        if (!table.TryGetValue(plugin.Player, out RadianceDeathFade first) || CountDeathParticles(plugin.Room) != 0)
+            throw new Exception("Roomless death did not establish its game-owned gate.");
+        Invoke(die, plugin.PluginInstance, orig, plugin.Player);
+        if (origCalls != 2 || !table.TryGetValue(plugin.Player, out RadianceDeathFade repeated) || !ReferenceEquals(first, repeated))
+            throw new Exception("Roomless duplicate callback replaced the death gate or skipped orig.");
+        Invoke(die, plugin.PluginInstance, orig, other.Player);
+        if (!table.TryGetValue(other.Player, out _) || active.Count != 2) throw new Exception("Second game's death state was not registered.");
+        var sprite = Bare<FSprite>(); sprite.alpha = .75f; sprite.isVisible = true;
+        first.Advance(false);
+        first.AfterDraw(Leaser(sprite));
+        if (sprite.alpha >= .75f) throw new Exception("Roomless state did not retain drawable references.");
+        int shutdownOrig = 0;
+        Invoke(typeof(Plugin).GetMethod("RainWorldGameShutDownProcess", All), plugin.PluginInstance,
+            (On.RainWorldGame.orig_ShutDownProcess)(_ => shutdownOrig++), plugin.Room.game);
+        if (shutdownOrig != 1 || table.TryGetValue(plugin.Player, out _) || active.Count != 1 || !sprite.isVisible || sprite.alpha != .75f)
+            throw new Exception("Game A shutdown did not clear roomless gate and restore draw references.");
+        if (!table.TryGetValue(other.Player, out _) || active.Count != 1)
+            throw new Exception("Game A shutdown incorrectly cleared Game B death state.");
+        Invoke(typeof(Plugin).GetMethod("RainWorldGameShutDownProcess", All), plugin.PluginInstance,
+            (On.RainWorldGame.orig_ShutDownProcess)(_ => { }), other.Room.game);
+        if (table.TryGetValue(other.Player, out _) || active.Count != 0)
+            throw new Exception("Game B shutdown did not clear its own death state.");
     }
 
     private static void DrawCleanupDoesNotRetainLeaser()
