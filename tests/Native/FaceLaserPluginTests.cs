@@ -21,7 +21,8 @@ internal static class FaceLaserPluginTests
     internal static void HeldIGroundSkillsRepeatThroughPlayerUpdate()
     {
         var boundary=Plugin.Assembly.GetType("TheRadiance.FaceLaserInput",true);
-        var reader=boundary.GetField("Reader",All);var old=(Func<KeyCode,bool>)reader.GetValue(null);bool held=true,lHeld=false;
+        var reader=boundary.GetField("Reader",All);var old=(Func<KeyCode,bool>)reader.GetValue(null);
+        var throwReleaseReader=boundary.GetField("ThrowReleaseReader",All);object oldThrowRelease=throwReleaseReader.GetValue(null);bool frozenThrowReleaseObserved=false;bool held=true,lHeld=false;
         var physical=Plugin.GetProperty("PhysicalThrowOverride",All);object oldPhysical=physical.GetValue(null);bool physicalThrow=false;
         physical.SetValue(null,new Func<Player,bool>(_=>physicalThrow));
         reader.SetValue(null,new Func<KeyCode,bool>(key=>(key==KeyCode.I&&held)||(key==KeyCode.L&&lHeld)));
@@ -69,13 +70,45 @@ internal static class FaceLaserPluginTests
             for(int tick=0;tick<100;tick++)lTakeover.Update(false,1,directionY:1);
             Check(lTakeover.SkillEffectCount("GroundSpikesEffect")==1,"L takeover allowed the old held-I stream to resume");lHeld=false;
 
-            var paused=new Fixture(60);paused.AddSwordTarget();paused.Update(false,0,directionY:1);for(int tick=0;tick<12;tick++)paused.Update(false,0,directionY:1);
-            paused.SetPaused(true);physicalThrow=true;paused.RunPausedGameUpdate(keyDown:true,observedKey:KeyCode.I);paused.SetPaused(false);
-            for(int tick=0;tick<100;tick++)paused.Update(true,0,directionY:1);
-            Check(paused.SkillEffectCount("GroundSpikesEffect")==1&&paused.WarningCount==0,"paused I stream queued a repeat after resume");Near(52,paused.Faith);
-            Check(paused.SwordCount==0&&paused.ThrowLocked,"Throw pressed during frozen I stream was not held behind the real-release lock");
-            physicalThrow=false;paused.Update(false,0,physicalThrowReleased:true,directionY:1);physicalThrow=true;paused.Update(true,0,directionY:1);
-            Check(paused.SwordCount==3&&!paused.ThrowLocked,$"actual Throw release/repress expected one tier-10 volley of 3 swords (actual={paused.SwordCount}, locked={paused.ThrowLocked}, faith={paused.Faith})");Near(50,paused.Faith);
+            void PauseThrowRequiresRelease(Fixture paused,int directionY,int windupTicks,string effectName,double expectedAfterSkill,string skillName)
+            {
+                held=true;physicalThrow=false;paused.AddSwordTarget();paused.Update(false,0,directionY:directionY);
+                for(int tick=0;tick<windupTicks;tick++)paused.Update(false,0,directionY:directionY);
+                Check(paused.SkillEffectCount(effectName)==1,$"{skillName} precondition failed to resolve exactly once");Near(expectedAfterSkill,paused.Faith);
+                paused.SetPaused(true);throwReleaseReader.SetValue(null,new Func<Player,bool>(_=>frozenThrowReleaseObserved));
+                paused.RunPausedGameUpdate(keyDown:true,observedKey:KeyCode.I);
+                physicalThrow=true;paused.RunPausedGameUpdate(keyDown:true,observedKey:KeyCode.I);
+                physicalThrow=false;frozenThrowReleaseObserved=true;paused.RunPausedGameUpdate(keyDown:true,observedKey:KeyCode.I);
+                physicalThrow=true;frozenThrowReleaseObserved=false;paused.RunPausedGameUpdate(keyDown:true,observedKey:KeyCode.I);paused.SetPaused(false);
+                for(int tick=0;tick<100;tick++)paused.Update(true,0,directionY:directionY);
+                Check(paused.SkillEffectCount(effectName)==1&&paused.WarningCount==0,$"{skillName} resumed from frozen I context into another cast");
+                Check(paused.SwordCount==0&&paused.ThrowLocked,$"late frozen Throw escaped release lock after {skillName} (swords={paused.SwordCount}, locked={paused.ThrowLocked})");Near(expectedAfterSkill,paused.Faith);
+                physicalThrow=false;paused.Update(false,0,physicalThrowReleased:true,directionY:directionY);
+                physicalThrow=true;paused.Update(true,0,directionY:directionY);
+                Check(paused.SwordCount==3&&!paused.ThrowLocked,$"actual Throw release/repress after {skillName} expected one tier-10 three-sword volley (swords={paused.SwordCount}, locked={paused.ThrowLocked}, faith={paused.Faith})");Near(expectedAfterSkill-2,paused.Faith);
+                held=false;physicalThrow=false;paused.Update(false,0,physicalThrowReleased:true,directionY:0);
+                for(int tick=0;tick<12;tick++)paused.Update(false,0,directionY:0);
+                paused.SetPaused(true);paused.RunPausedGameUpdate(keyDown:false,observedKey:KeyCode.I);
+                physicalThrow=true;paused.RunPausedGameUpdate(keyDown:false,observedKey:KeyCode.I);paused.SetPaused(false);
+                paused.Update(true,0,directionY:0);
+                Check(paused.SwordCount==6&&!paused.ThrowLocked,$"released I context contaminated the next pause/ordinary Throw after {skillName} (swords={paused.SwordCount}, locked={paused.ThrowLocked})");Near(expectedAfterSkill-4,paused.Faith);
+            }
+            PauseThrowRequiresRelease(new Fixture(60),1,12,"GroundSpikesEffect",52,"GroundSpikes");
+            PauseThrowRequiresRelease(new Fixture(60),-1,16,"SwordRainEffect",50,"SwordRain");
+            void PauseWithoutThrowThenActivePress(Fixture paused)
+            {
+                held=true;physicalThrow=false;paused.AddSwordTarget();paused.Update(false,0,directionY:1);
+                for(int tick=0;tick<12;tick++)paused.Update(false,0,directionY:1);
+                paused.SetPaused(true);throwReleaseReader.SetValue(null,new Func<Player,bool>(_=>frozenThrowReleaseObserved));
+                paused.RunPausedGameUpdate(keyDown:true,observedKey:KeyCode.I);paused.RunPausedGameUpdate(keyDown:true,observedKey:KeyCode.I);paused.SetPaused(false);
+                for(int tick=0;tick<100;tick++)paused.Update(false,0,directionY:1);
+                Check(paused.SkillEffectCount("GroundSpikesEffect")==1&&paused.SwordCount==0&&!paused.ThrowLocked,"a pause with no Throw queued or blocked an unrelated attack");Near(52,paused.Faith);
+                physicalThrow=true;paused.Update(true,0,directionY:1);
+                Check(paused.SwordCount==3&&!paused.ThrowLocked,$"new active Throw after a no-Throw pause failed (swords={paused.SwordCount}, locked={paused.ThrowLocked})");Near(50,paused.Faith);
+                held=false;physicalThrow=false;paused.Update(false,0,physicalThrowReleased:true,directionY:0);
+            }
+            PauseWithoutThrowThenActivePress(new Fixture(60));
+            held=true;physicalThrow=false;
 
             var stunned=new Fixture(60);stunned.Update(false,0,directionY:1);stunned.SetStunned(true);stunned.Update(false,0,directionY:1);
             stunned.SetStunned(false);for(int tick=0;tick<100;tick++)stunned.Update(false,0,directionY:1);
@@ -93,7 +126,7 @@ internal static class FaceLaserPluginTests
             for(int tick=0;tick<130;tick++){spikes.Update(false,0,directionY:1);rain.Update(false,0,directionY:-1);}
             Check(spikes.SkillEffectCount("GroundSpikesEffect")==2&&rain.SkillEffectCount("SwordRainEffect")==2,"release failed to stop subsequent I streams");
         }
-        finally { reader.SetValue(null,old);physical.SetValue(null,oldPhysical); }
+        finally { reader.SetValue(null,old);physical.SetValue(null,oldPhysical);throwReleaseReader.SetValue(null,oldThrowRelease); }
     }
 
     internal static void CombatFeedbackHitsAndParticles()

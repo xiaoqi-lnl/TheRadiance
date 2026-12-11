@@ -29,6 +29,7 @@ internal sealed class SkillInputState
     private bool directionPending, pressLaserAvailable, pressOrbAvailable;
     private SkillIntent iStreamIntent;
     private bool iRepeatReady, iRepeatAvailable, frozenIConsumed;
+    private bool frozenIStreamContext;
     private const double DirectionGraceSeconds = .1;
 
     internal bool IsCasting => casting;
@@ -54,11 +55,13 @@ internal sealed class SkillInputState
     // Called from RainWorldGame.Update while simulation is frozen: observes physical releases only.
     internal void ObserveFrozen(bool lHeld, bool iHeld, bool throwHeld, bool throwReleaseObserved = true)
     {
-        bool iStreamWasActive=iStreamIntent!=SkillIntent.None;
+        if(!iHeld) frozenIStreamContext=false;
+        else if(iStreamIntent!=SkillIntent.None) frozenIStreamContext=true;
         // A frozen frame cannot safely observe direction edges, so end any held-I repeat stream.
         StopIStream();
         bool throwPressed=throwHeld&&!previousThrow;
-        if(throwPressed&&(casting||gesture!=SkillGesture.None||iStreamWasActive))suppressThrow=true;
+        if(throwPressed&&(casting||gesture!=SkillGesture.None||frozenIStreamContext))
+            suppressThrow=true;
         if (!lHeld) { if (gesture==SkillGesture.Orb) { gesture=SkillGesture.Consumed; heldSeconds=0; orbPrimed=false; orbWaitingForTarget=false; directionPending=false; } else if (gesture==SkillGesture.Laser) gesture=SkillGesture.None; }
         if (!iHeld) { if (gesture==SkillGesture.GroundSpikes || gesture==SkillGesture.SwordRain) gesture=SkillGesture.None; StopIStream(); frozenIConsumed=false; }
         else if (!previousI) frozenIConsumed=true;
@@ -82,6 +85,9 @@ internal sealed class SkillInputState
         bool throwReleaseObserved = true, bool laserAvailable = true, bool orbAvailable = true,
         bool spikesAvailable = true, bool rainAvailable = true, bool orbRepeatReady = false, bool orbRepeatAvailable = true)
     {
+        // A frozen stream's pending context expires on the first live sample.
+        // Any Throw already claimed while frozen remains locked by suppressThrow.
+        frozenIStreamContext=false;
         bool lPressed=lHeld && !previousL, iPressed=iHeld && !previousI;
         bool lReleased=!lHeld && previousL;
         bool throwPressed=throwHeld && !previousThrow;
