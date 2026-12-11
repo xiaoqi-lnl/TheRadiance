@@ -40,7 +40,7 @@ function Patch-TestAssemblyMethod([string]$path,[string]$typeName,[string]$metho
         $runnerRef=[Mono.Cecil.AssemblyNameReference]::new($runnerName.Name,$runnerName.Version)
         $testModule.AssemblyReferences.Add($runnerRef)
         $probeType=[Mono.Cecil.TypeReference]::new('', $probeName, $testModule, $runnerRef, $false)
-        $returnType=if($probeReturnsBool){$testModule.TypeSystem.Boolean}elseif($probeReturnType){$testModule.ImportReference($testModule.GetType($probeReturnType))}else{$testModule.TypeSystem.Void}
+        $returnType=if($probeReturnsBool){$testModule.TypeSystem.Boolean}elseif($probeReturnType){$testModule.ImportReference([Mono.Cecil.TypeReference]$testModule.GetType($probeReturnType))}else{$testModule.TypeSystem.Void}
         $probe=[Mono.Cecil.MethodReference]::new($probeMethodName,$returnType,$probeType)
         $probe.HasThis=$false
         if (!$target.IsStatic) { $probe.Parameters.Add([Mono.Cecil.ParameterDefinition]::new($testModule.ImportReference($target.DeclaringType))) }

@@ -229,6 +229,7 @@ public sealed class Plugin : BaseUnityPlugin
         On.Player.Update += PlayerUpdate;
         DarknessMovement.Attach();
         On.Player.MovementUpdate += PlayerMovementUpdate;
+        On.Player.UpdateAnimation += PlayerUpdateAnimation;
         On.Player.UpdateBodyMode += PlayerBodyMode;
         On.RainWorldGame.Update += RainWorldGameUpdate;
         On.RainWorldGame.ShutDownProcess += RainWorldGameShutDownProcess;
@@ -289,6 +290,7 @@ public sealed class Plugin : BaseUnityPlugin
         On.Player.ctor -= PlayerCtor;
         On.Player.Update -= PlayerUpdate;
         On.Player.MovementUpdate -= PlayerMovementUpdate;
+        On.Player.UpdateAnimation -= PlayerUpdateAnimation;
         On.Player.UpdateBodyMode -= PlayerBodyMode;
         On.RainWorldGame.Update -= RainWorldGameUpdate;
         On.RainWorldGame.ShutDownProcess -= RainWorldGameShutDownProcess;
@@ -1007,6 +1009,54 @@ public sealed class Plugin : BaseUnityPlugin
     {
         bool affects=IsRadiance(self)&&self.room?.game?.IsStorySession==true&&!self.dead;
         DarknessMovement.Run(self,affects?(float)(darkness?.MovementMultiplier(self)??1):1,()=>orig(self,eu));
+    }
+    private void PlayerUpdateAnimation(On.Player.orig_UpdateAnimation orig, Player self)
+    {
+        bool affects = IsRadiance(self) && self.room?.game != null && !self.dead
+            && !SwordMath.IsSimulationPaused(self.room.game.pauseMenu != null, self.room.game.pauseUpdate, self.room.game.GamePaused)
+            && (self.abstractCreature == null || !flightStates.TryGetValue(self.abstractCreature, out FlightState flight) || !flight.IsFlying);
+        if (!affects || (self.animation != Player.AnimationIndex.DeepSwim && self.animation != Player.AnimationIndex.SurfaceSwim))
+        {
+            orig(self);
+            return;
+        }
+
+        bool deepSwim = self.animation == Player.AnimationIndex.DeepSwim;
+        bool wasSwimming = self.bodyMode == Player.BodyModeIndex.Swimming;
+        bool swimBoostPressed = deepSwim && self.input != null && self.input.Length > 1
+            && self.input[0].jmp && !self.input[1].jmp
+            && SwimSpeedSystem.WaterJumpReady(self) && self.airInLungs > self.slugcatStats.swimBoostMinAir;
+        bool surfaceJumpPressed = !deepSwim && self.input != null && self.input.Length > 1
+            && !SwimSpeedSystem.ShouldScaleSurfaceStroke(self.input[0].jmp, self.input[1].jmp);
+        bool energyCellCap = deepSwim && SwimSpeedSystem.UsesEnergyCellSpeedCap(self);
+        Vector2 firstBefore = self.bodyChunks[0].vel;
+        Vector2 secondBefore = self.bodyChunks[1].vel;
+        orig(self);
+
+        if (deepSwim && wasSwimming && self.room != null && !self.dead && self.bodyMode == Player.BodyModeIndex.Swimming
+            && self.animation == Player.AnimationIndex.DeepSwim)
+        {
+            // DeepSwim's non-jump velocity changes are its swim stroke, except for the
+            // active EnergyCell speed cap, which must retain its native braking.
+            // Scale only those new per-update impulses, never accumulated velocity or physics forces.
+            if (!swimBoostPressed)
+            {
+                float factor = SwimSpeedSystem.SpeedMultiplier;
+                SwimSpeedSystem.ScaleDeepStroke(firstBefore, secondBefore, self.bodyChunks[0], self.bodyChunks[1], factor, energyCellCap);
+            }
+        }
+        else if (!deepSwim && wasSwimming && self.animation == Player.AnimationIndex.SurfaceSwim && self.room != null && !self.dead
+            && self.bodyMode == Player.BodyModeIndex.Swimming)
+        {
+            // Surface propulsion consumes dynamicRunSpeed after UpdateAnimation. Scale that native
+            // swim speed in place (native SurfaceSwim resets it each call, so no frame-to-frame
+            // multiplication); leave buoyancy, vertical steering and water jumps intact.
+            if (!surfaceJumpPressed)
+            {
+                SwimSpeedSystem.ScaleSurfaceRunSpeed(self, SwimSpeedSystem.SpeedMultiplier);
+                SwimSpeedSystem.ScaleSurfaceStroke(firstBefore, secondBefore, self.bodyChunks[0], self.bodyChunks[1], SwimSpeedSystem.SpeedMultiplier);
+            }
+        }
     }
     private void PlayerBodyMode(On.Player.orig_UpdateBodyMode orig,Player self)
     { orig(self);DarknessMovement.ScaleBodyMode(self); }
