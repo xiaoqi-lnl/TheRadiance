@@ -52,6 +52,11 @@ public sealed class Plugin : BaseUnityPlugin
     private readonly ConditionalWeakTable<Player, LightSource> meditationLights = new();
     private readonly ConditionalWeakTable<PlayerGraphics, SelfGlowState> selfGlows = new();
     private readonly HashSet<SelfGlowState> activeSelfGlows = new();
+    private readonly ConditionalWeakTable<Player, RadianceDeathFade> radianceDeaths = new();
+    private readonly HashSet<RadianceDeathFade> activeRadianceDeaths = new();
+    private RadianceDeathArtwork radianceDeathArtwork;
+    internal Func<SkillSoundEvent, Room, Vector2, bool> RadianceDeathSoundForTests;
+    private ConfigEntry<string> radianceDeathParticleImagePath;
     private static readonly ConditionalWeakTable<Player, MeditationArmPose> meditationArmPoses = new();
     private readonly ConditionalWeakTable<Player, MeditationTeleportGesture> meditationTeleportGestures = new();
     private ConfigEntry<KeyCode> faceLaserKey;
@@ -80,6 +85,9 @@ public sealed class Plugin : BaseUnityPlugin
         darkness = new DarknessSystem(Config, IsRadiance);
         faithHudFeedback = new FaithHudFeedback(Config);
         SkillAudio.Attach(Config, SkillAudio.ModRootFromPluginLocation(Info.Location), message => Logger.LogWarning(message));
+        radianceDeathParticleImagePath = Config.Bind("DeathPresentation", "ParticleImage", RadianceDeathArtwork.DefaultPath,
+            "Optional death-particle PNG relative to the mod folder; missing or invalid images use gold points. Independent of the optional death WAV.");
+        radianceDeathArtwork = new RadianceDeathArtwork(radianceDeathParticleImagePath.Value, message => Logger.LogWarning(message));
         meditationPresentation = new MeditationPresentation(message => Logger.LogWarning(message));
         On.RainWorld.OnModsInit += DmsModsInit;
         initialFaith = Config.Bind("Faith", "InitialFaith", 100d,
@@ -229,6 +237,7 @@ public sealed class Plugin : BaseUnityPlugin
         On.Creature.Violence += CreatureViolence;
         On.Player.CanIPickThisUp += CanPickUp;
         On.Player.ctor += PlayerCtor;
+        On.Player.Die += PlayerDie;
         On.Player.Update += PlayerUpdate;
         DarknessMovement.Attach();
         On.Player.MovementUpdate += PlayerMovementUpdate;
@@ -253,6 +262,9 @@ public sealed class Plugin : BaseUnityPlugin
 
     private void OnDisable()
     {
+        ClearRadianceDeaths(null);
+        RadianceDeathParticles.Clear(null);
+        radianceDeathArtwork = null;
         foreach (SelfGlowState glow in activeSelfGlows.ToArray())
         {
             glow.Clear();
@@ -293,6 +305,7 @@ public sealed class Plugin : BaseUnityPlugin
         On.Creature.Violence -= CreatureViolence;
         On.Player.CanIPickThisUp -= CanPickUp;
         On.Player.ctor -= PlayerCtor;
+        On.Player.Die -= PlayerDie;
         On.Player.Update -= PlayerUpdate;
         On.Player.MovementUpdate -= PlayerMovementUpdate;
         On.Player.UpdateAnimation -= PlayerUpdateAnimation;
@@ -419,6 +432,17 @@ public sealed class Plugin : BaseUnityPlugin
     private void PlayerUpdate(On.Player.orig_Update orig, Player self, bool eu)
     {
         skillObjects?.RemoveAll(item => item == null || item.slatedForDeletetion);
+        if (self != null && radianceDeaths.TryGetValue(self, out RadianceDeathFade deathPresentation))
+        {
+            if (!self.dead) ClearRadianceDeath(self);
+            else
+            {
+                deathPresentation.ObserveRoom(self.room);
+                RadianceDeathParticles.ClearOwner(self, self.room);
+                deathPresentation.Advance(self.room?.game != null && SwordMath.IsSimulationPaused(
+                    self.room.game.pauseMenu != null, self.room.game.pauseUpdate, self.room.game.GamePaused));
+            }
+        }
         if (!IsRadiance(self)) { orig(self, eu); return; }
         FlightState flight = flightStates.GetValue(self.abstractCreature, _ => new FlightState());
         if (HasFlightSupport(self)) flight.Cancel();
@@ -617,6 +641,58 @@ public sealed class Plugin : BaseUnityPlugin
         plague.PlayerTick(self,faith.IsMeditating,canAttack && !input.BlockMeditation && !laserState.IsActive);
         if(depleted){Logger.LogInfo("Radiance faith depleted: triggering death.");self.Die();}
         faithHudFeedback?.Tick(self,faith,SimulationStep,active && !depleted && !self.dead,darkness);
+    }
+
+    private void PlayerDie(On.Player.orig_Die orig, Player self)
+    {
+        bool wasDead = self.dead;
+        if (!wasDead) ClearRadianceDeath(self);
+        orig(self);
+        if (wasDead || !IsRadiance(self) || !self.dead || self.abstractCreature == null) return;
+        if (radianceDeaths.TryGetValue(self, out _)) return;
+
+        var presentation = new RadianceDeathFade(self);
+        radianceDeaths.Add(self, presentation);
+        activeRadianceDeaths.Add(presentation);
+        Room room = self.room;
+        if (room == null) return;
+        try
+        {
+            var particles = new RadianceDeathParticles(self, radianceDeathArtwork?.Get());
+            room.AddObject(particles);
+        }
+        catch (Exception error)
+        {
+            Logger.LogWarning("Optional Radiance death particles could not start: " + error.Message);
+        }
+        try
+        {
+            Vector2 position = self.mainBodyChunk?.pos ?? Vector2.zero;
+            if (RadianceDeathSoundForTests != null) RadianceDeathSoundForTests(SkillSoundEvent.PlayerDeath, room, position);
+            else SkillAudio.Play(SkillSoundEvent.PlayerDeath, room, position);
+        }
+        catch (Exception error) { Logger.LogWarning("Optional Radiance death sound could not start: " + error.Message); }
+    }
+
+
+    private void ClearRadianceDeath(Player player)
+    {
+        if (player == null || !radianceDeaths.TryGetValue(player, out RadianceDeathFade state)) return;
+        state.Restore();
+        RadianceDeathParticles.ClearOwner(player);
+        activeRadianceDeaths.Remove(state);
+        radianceDeaths.Remove(player);
+    }
+
+    private void ClearRadianceDeaths(RainWorldGame game)
+    {
+        foreach (RadianceDeathFade state in activeRadianceDeaths.ToArray())
+        {
+            if (game != null && !state.BelongsTo(game)) continue;
+            state.Restore();
+            if (state.Owner != null) radianceDeaths.Remove(state.Owner);
+            activeRadianceDeaths.Remove(state);
+        }
     }
 
     private bool TryFireDarkVolley(Player self,Room room,PhysicalObject target,bool attacking,bool canAttack,
@@ -849,6 +925,8 @@ public sealed class Plugin : BaseUnityPlugin
 
     private void RainWorldGameShutDownProcess(On.RainWorldGame.orig_ShutDownProcess orig, RainWorldGame self)
     {
+        ClearRadianceDeaths(self);
+        RadianceDeathParticles.Clear(self);
         meditationPresentation?.ClearSession(self);
         foreach (SelfGlowState glow in activeSelfGlows.Where(glow => glow.BelongsTo(self)).ToArray())
         {
@@ -924,8 +1002,14 @@ public sealed class Plugin : BaseUnityPlugin
     private void PlayerGraphicsDrawSprites(On.PlayerGraphics.orig_DrawSprites orig, PlayerGraphics self,
         RoomCamera.SpriteLeaser sLeaser, RoomCamera rCam, float timeStacker, Vector2 camPos)
     {
+        RadianceDeathFade death = self?.owner is Player dying && radianceDeaths.TryGetValue(dying, out RadianceDeathFade found)
+            ? found : null;
+        death?.BeforeDraw(sLeaser);
         double offset=self?.owner is Player owner && IsRadiance(owner) && !owner.dead && darkness!=null?darkness.TremorOffset(owner):0;
         DarknessShiver.Draw(self,offset,()=>PlayerGraphicsDrawBase(orig,self,sLeaser,rCam,timeStacker,camPos));
+        if (death != null && self?.owner is Player dyingPlayer && !sLeaser.deleteMeNextFrame && rCam?.room == dyingPlayer.room)
+            death.AfterDraw(sLeaser);
+        else death?.Forget(sLeaser);
     }
 
     private void PlayerGraphicsDrawBase(On.PlayerGraphics.orig_DrawSprites orig, PlayerGraphics self,

@@ -95,6 +95,8 @@ internal static class FlightBeamTests
 
         internal Fixture()
         {
+            Plugin.GetField("radianceDeaths", All).SetValue(Mod, Activator.CreateInstance(Plugin.GetField("radianceDeaths", All).FieldType));
+            Plugin.GetField("activeRadianceDeaths", All).SetValue(Mod, Activator.CreateInstance(Plugin.GetField("activeRadianceDeaths", All).FieldType));
             var creature = Program.Bare<AbstractCreature>();
             creature.realizedCreature = Player; Player.abstractPhysicalObject = creature;
             Player.SlugCatClass = new SlugcatStats.Name("Radiance");

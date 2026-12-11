@@ -42,7 +42,7 @@ internal sealed class SkillArtwork
         }
         catch(Exception error){log?.Invoke($"{Labels[index]} artwork unavailable: {paths[index]}; using procedural visuals. {error.Message}");return null;}
     }
-    private FAtlasElement LoadElement(string path,string atlasName)
+    internal static FAtlasElement LoadElement(string path,string atlasName)
     {
         Texture2D decoded=null;
         try

@@ -10,6 +10,7 @@ using RWRoom = Room;
 using RWSoundID = SoundID;
 
 [assembly: InternalsVisibleTo("SkillAudioNative")]
+[assembly: InternalsVisibleTo("PlagueNativeTests")]
 
 namespace TheRadiance;
 
@@ -24,7 +25,8 @@ public enum SkillSoundEvent
     TeleportWindup,
     PlayerAppear,
     LaserHit,
-    MeditationStart
+    MeditationStart,
+    PlayerDeath
 }
 
 /// <summary>Optional one-shot custom sounds for successful Radiance skill events.</summary>
@@ -93,7 +95,8 @@ public static class SkillAudio
         [SkillSoundEvent.TeleportWindup] = new("theradiance_teleport"),
         [SkillSoundEvent.PlayerAppear] = new("theradiance_appear"),
         [SkillSoundEvent.LaserHit] = new("theradiance_laserhit"),
-        [SkillSoundEvent.MeditationStart] = new("theradiance_meditationstart")
+        [SkillSoundEvent.MeditationStart] = new("theradiance_meditationstart"),
+        [SkillSoundEvent.PlayerDeath] = new("theradiance_death")
     };
 
     private static readonly object Gate = new();
