@@ -12,10 +12,13 @@ internal sealed class MeditationEdge
 {
     private bool meditating;
     internal bool WantsPresentation { get; private set; }
+    internal bool BeganMeditating { get; private set; }
 
     internal bool Observe(bool frozen, bool realMeditation, int tier)
     {
+        BeganMeditating = false;
         if (frozen) return false;
+        BeganMeditating = realMeditation && !meditating;
         bool start = realMeditation && !meditating && tier == 10;
         meditating = realMeditation;
         WantsPresentation = meditating && tier == 10;
@@ -108,19 +111,21 @@ internal sealed class MeditationPresentation
         session = game;
     }
 
-    internal void Observe(Player player, Room room, bool frozen, bool realMeditation, int tier)
+    internal bool Observe(Player player, Room room, bool frozen, bool realMeditation, int tier)
     {
         if (room == null)
         {
             if (players.TryGetValue(player, out MeditationEdge old)) old.Observe(false, false, 0);
-            return;
+            return false;
         }
-        if (room.game == null || !room.game.IsStorySession) return;
+        if (room.game == null || !room.game.IsStorySession) return false;
         EnsureSession(room.game);
         if (!players.TryGetValue(player, out MeditationEdge edge))
             players.Add(player, edge = new MeditationEdge());
-        if (edge.Observe(frozen && !player.dead, realMeditation && !player.dead, tier))
+        bool entered = edge.Observe(frozen && !player.dead, realMeditation && !player.dead, tier);
+        if (entered)
             audio.TryStart((object)player.abstractCreature ?? player, () => playStart(room, player.mainBodyChunk.pos));
+        return edge.BeganMeditating;
     }
 
     internal void Update(RainWorldGame game)

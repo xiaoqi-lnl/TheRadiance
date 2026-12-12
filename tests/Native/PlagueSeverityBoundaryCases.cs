@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.IO;
 using System.Reflection;
 using System.Runtime.Serialization;
 using TheRadiance;
@@ -12,7 +13,195 @@ internal static partial class PlagueSeverityBoundaryCases
     private const BindingFlags All = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
     private static readonly Type SystemType = typeof(Plugin).Assembly.GetType("TheRadiance.PlagueSystem", true);
 
+    private static void MeditationScreamArtworkFallback()
+    {
+        string fixtureDirectory = Environment.GetEnvironmentVariable("RADIANCE_MEDITATION_SCREAM_FIXTURE_DIR");
+        if (string.IsNullOrWhiteSpace(fixtureDirectory))
+            throw new InvalidOperationException("Set RADIANCE_MEDITATION_SCREAM_FIXTURE_DIR to the task gpt\\meditation-scream-20261212 directory for the corrupt-art input.");
+        Directory.CreateDirectory(fixtureDirectory);
+        string badInput = Path.Combine(fixtureDirectory, "meditation-scream-undecodable.fixture");
+        byte[] badBytes = System.Text.Encoding.UTF8.GetBytes("not a PNG image; intentionally corrupt optional artwork fixture");
+        if (!File.Exists(badInput)) File.WriteAllBytes(badInput, badBytes);
+        byte[] persisted = File.ReadAllBytes(badInput);
+        if (persisted.Length != badBytes.Length)
+            throw new InvalidDataException("The task-folder artwork fixture contains unexpected data.");
+        for (int i = 0; i < badBytes.Length; i++)
+            if (persisted[i] != badBytes[i]) throw new InvalidDataException("The task-folder artwork fixture contains unexpected data.");
+
+        FAtlasManager previousAtlas = Futile.atlasManager;
+        try
+        {
+            InitializeScreamAtlas();
+            RunArtworkFailureCase(Path.Combine(fixtureDirectory, Guid.NewGuid().ToString("N") + ".missing"),
+                badInput, false, badBytes);
+            RunArtworkFailureCase(badInput, badInput, true, badBytes);
+        }
+        finally { Futile.atlasManager = previousAtlas; }
+    }
+
+    private static void RunArtworkFailureCase(string imagePath, string badInput, bool fileExists, byte[] badBytes)
+    {
+        var f = new Fixture();
+        ProbeCreature target = f.Creature();
+        target.mainBodyChunk.pos = new Vector2(500f, 500f);
+        var logs = new List<string>();
+        bool decoderReadFixture = false;
+        Func<string, string, FAtlasElement> loader = (path, atlas) => {
+            byte[] input = File.ReadAllBytes(path);
+            decoderReadFixture = true;
+            if (input.Length != badBytes.Length)
+                throw new InvalidDataException("The undecodable artwork fixture changed.");
+            for (int i = 0; i < badBytes.Length; i++)
+                if (input[i] != badBytes[i]) throw new InvalidDataException("The undecodable artwork fixture changed.");
+            throw new InvalidDataException("PNG decoding failed for the actual corrupt fixture bytes.");
+        };
+        Type artType = typeof(Plugin).Assembly.GetType("TheRadiance.PlagueRingArt", true);
+        object art = Activator.CreateInstance(artType, BindingFlags.Instance | BindingFlags.NonPublic, null,
+            new object[] { "", "", 15f, new Action<string>(logs.Add), imagePath,
+                new Func<string, string>(_ => imagePath), loader }, null);
+        f.Call("ConfigureRingArt", art);
+
+        f.Call("MeditationScream", f.Owner);
+        Equal(true, f.HasHost(target.abstractCreature)); // infection precedes optional artwork loading.
+        object host = f.Host(target.abstractCreature);
+        CosmeticSprite ring = (CosmeticSprite)f.Room.updateList.Find(item => item.GetType().Name == "MeditationScreamRing");
+        Equal(true, ring != null);
+        var view = ScreamRingView(ring, f.Room);
+        ring.DrawSprites(view.Item1, view.Item2, 1f, Vector2.zero); // EffectImage requests the real failure branch.
+        Equal(true, view.Item1.sprites.Length == 1 && view.Item1.sprites[0] is TriangleMesh);
+        Equal(true, fileExists ? decoderReadFixture : !decoderReadFixture);
+        Equal(true, logs.Count == 1);
+        Equal(true, logs[0].Contains(fileExists ? "PNG decoding failed" : "artwork missing"));
+        Equal(true, logs[0].Contains("expanding program ring"));
+
+        ring.Update(false);
+        ring.DrawSprites(view.Item1, view.Item2, 1f, Vector2.zero);
+        var mesh = (TriangleMesh)view.Item1.sprites[0];
+        Near(24d, (mesh.vertices[1] - ring.pos).magnitude);
+        Near(22.5d, (mesh.vertices[0] - ring.pos).magnitude);
+        Near(0.95d, mesh.alpha);
+        float radius = (float)ring.GetType().BaseType.GetProperty("Radius", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public).GetValue(ring);
+        f.Room.game.pauseUpdate = true;
+        ring.Update(false);
+        Near(radius, (float)ring.GetType().BaseType.GetProperty("Radius", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public).GetValue(ring));
+        Equal(true, ReferenceEquals(host, f.Host(target.abstractCreature)));
+        for (int i = 0; i < 22; i++) { f.Room.game.pauseUpdate = false; ring.Update(false); }
+        Equal(false, ring.slatedForDeletetion);
+        ring.Update(false);
+        Equal(true, ring.slatedForDeletetion);
+    }
+
+    private static void InitializeScreamAtlas()
+    {
+        System.Runtime.CompilerServices.RuntimeHelpers.RunClassConstructor(typeof(Creature.DamageType).TypeHandle);
+        Futile.atlasManager = new FAtlasManager();
+        var white = new FAtlasElement { name = "Futile_White", sourceSize = new Vector2(16, 16),
+            sourcePixelSize = new Vector2(16, 16), sourceRect = new Rect(0, 0, 16, 16), uvRect = new Rect(0, 0, 1, 1),
+            uvBottomLeft = Vector2.zero, uvBottomRight = new Vector2(1, 0), uvTopLeft = new Vector2(0, 1), uvTopRight = Vector2.one };
+        typeof(FAtlasManager).GetField("_allElementsByName", All).SetValue(Futile.atlasManager,
+            new Dictionary<string, FAtlasElement> { [white.name] = white });
+    }
+
+    private static Tuple<RoomCamera.SpriteLeaser, RoomCamera> ScreamRingView(CosmeticSprite ring, Room room)
+    {
+        SetFixtureMember(ring, "room", room);
+        var rainWorld = Program.Bare<RainWorld>();
+        rainWorld.Shaders = new Dictionary<string, FShader> { ["Background"] = Program.Bare<FShader>() };
+        room.game.rainWorld = rainWorld;
+        var camera = Program.Bare<RoomCamera>();
+        SetFixtureMember(camera, "room", room);
+        camera.game = room.game;
+        string[] names = { "Shadows", "BackgroundShortcuts", "Background", "Midground", "Items", "Foreground", "Sand", "ForegroundLights", "Shortcuts", "Water", "GrabShaders", "Bloom", "WarpPoint", "HUD", "HUD2" };
+        var layers = new FContainer[names.Length];
+        var indices = new Dictionary<string, int>();
+        for (int i = 0; i < names.Length; i++) { layers[i] = new FContainer(); indices.Add(names[i], i); }
+        SetFixtureMember(camera, "SpriteLayers", layers);
+        SetFixtureMember(camera, "SpriteLayerIndex", indices);
+        camera.levelGraphic = new FSprite("Futile_White");
+        camera.ReturnFContainer("Foreground").AddChild(camera.levelGraphic);
+        var lease = (RoomCamera.SpriteLeaser)FormatterServices.GetUninitializedObject(typeof(RoomCamera.SpriteLeaser));
+        ring.InitiateSprites(lease, camera);
+        return Tuple.Create(lease, camera);
+    }
+
+    private static void SetFixtureMember(object instance, string name, object value)
+    {
+        for (Type type = instance.GetType(); type != null; type = type.BaseType)
+        {
+            PropertyInfo property = type.GetProperty(name, All);
+            if (property?.GetSetMethod(true) != null) { property.SetValue(instance, value, null); return; }
+            FieldInfo field = type.GetField(name, All);
+            if (field != null) { field.SetValue(instance, value); return; }
+        }
+        throw new Exception("Could not set ring renderer fixture member " + name);
+    }
+
     internal static readonly (string Name, Action Test)[] Cases = {
+        ("Meditation scream infects one whole-room target per creature and ordinary same-frame aura cannot promote an existing host", () => {
+            var f = new Fixture();
+            ProbeCreature near = f.Creature();
+            near.mainBodyChunk.pos = new Vector2(190f, 100f); // inside aura, outside physical repulsion.
+            f.AddSecondChunk(near);
+            ProbeCreature far = f.Creature();
+            far.mainBodyChunk.pos = new Vector2(5000f, 5000f); // outside both the aura and camera.
+            ProbeCreature crossLayer = f.Creature();
+            Fixture.SetRipple(crossLayer.abstractCreature, 1, false);
+            ProbeCreature targetAllowsCrossLayer = f.Creature();
+            targetAllowsCrossLayer.mainBodyChunk.pos = new Vector2(190f, 100f);
+            Fixture.SetRipple(targetAllowsCrossLayer.abstractCreature, 1, true);
+            ProbeCreature otherRoom = f.Creature();
+            otherRoom.room = Program.Bare<Room>();
+            ProbeCreature dead = f.Creature();
+            f.SetDead(dead, true);
+            Player slugpup = f.AddPlayer("Slugpup");
+            ProbeCreature laterPulse = f.Creature();
+            laterPulse.mainBodyChunk.pos = new Vector2(5000f, 5000f);
+            f.AbstractRoom.creatures.Remove(laterPulse.abstractCreature); // added after the scream, to exercise a later native aura pulse.
+            ProbeCreature alreadyInfected = f.Creature();
+            alreadyInfected.mainBodyChunk.pos = new Vector2(186f, 100f);
+            f.Call("Infect", alreadyInfected, f.Owner.abstractCreature); // an existing Light host must not upgrade.
+            object existingLightHost = f.Host(alreadyInfected.abstractCreature);
+            f.Call("MeditationScream", f.Owner);
+            Equal(true, f.HasHost(near.abstractCreature));
+            Equal(true, f.HasHost(far.abstractCreature));
+            Equal(false, f.HasHost(crossLayer.abstractCreature));
+            Equal(true, f.HasHost(targetAllowsCrossLayer.abstractCreature));
+            Equal(false, f.HasHost(otherRoom.abstractCreature));
+            Equal(false, f.HasHost(dead.abstractCreature));
+            Equal(false, f.HasHost(slugpup.abstractCreature));
+            Equal(false, f.HasHost(f.Owner.abstractCreature));
+            Equal("Light", Severity(f.Host(alreadyInfected.abstractCreature)));
+            Equal("Light", Severity(f.Host(near.abstractCreature)));
+            Equal("Light", Severity(f.Host(far.abstractCreature)));
+            Equal(4, f.HostCount); // existing, near two-chunk, far, and target-opted layer: one host per creature.
+            object nearHost = f.Host(near.abstractCreature);
+            object farHost = f.Host(far.abstractCreature);
+            object targetBothHost = f.Host(targetAllowsCrossLayer.abstractCreature);
+            // Real aura path, same update: Infect's existing-host early return prevents a second
+            // registration or qualification/upgrade side effect; physical aura behavior is unchanged.
+            f.Call("PlayerTick", f.Owner, true, true);
+            Equal(true, ReferenceEquals(existingLightHost, f.Host(alreadyInfected.abstractCreature)));
+            Equal(true, ReferenceEquals(nearHost, f.Host(near.abstractCreature)));
+            Equal(true, ReferenceEquals(farHost, f.Host(far.abstractCreature)));
+            Equal(true, ReferenceEquals(targetBothHost, f.Host(targetAllowsCrossLayer.abstractCreature)));
+            Equal("Light", Severity(f.Host(alreadyInfected.abstractCreature)));
+            Equal("Light", Severity(f.Host(near.abstractCreature)));
+            Equal("Light", Severity(f.Host(far.abstractCreature)));
+            f.AbstractRoom.creatures.Add(laterPulse.abstractCreature);
+            for (int i = 0; i < 19; i++) f.Call("PlayerTick", f.Owner, true, true);
+            Equal(false, f.HasHost(laterPulse.abstractCreature));
+            laterPulse.mainBodyChunk.pos = new Vector2(190f, 100f);
+            f.Call("PlayerTick", f.Owner, true, true); // the next 20-tick aura pulse.
+            Equal(true, f.HasHost(laterPulse.abstractCreature));
+
+            var sourceAllowsCrossLayer = new Fixture();
+            Fixture.SetRipple(sourceAllowsCrossLayer.Owner.abstractCreature, 0, true);
+            ProbeCreature sourceOptedTarget = sourceAllowsCrossLayer.Creature();
+            Fixture.SetRipple(sourceOptedTarget.abstractCreature, 1, false);
+            sourceAllowsCrossLayer.Call("MeditationScream", sourceAllowsCrossLayer.Owner);
+            Equal(true, sourceAllowsCrossLayer.HasHost(sourceOptedTarget.abstractCreature));
+        }),
+        ("Meditation scream missing and malformed artwork fall back to the drawn program ring after infection", MeditationScreamArtworkFallback),
         ("Production registration starts light and keeps the native relationship table", () => {
             var f = new Fixture();
             Creature target = f.Creature();
@@ -521,6 +710,31 @@ internal static partial class PlagueSeverityBoundaryCases
         }
 
         internal object Host(AbstractCreature creature) => hosts[creature];
+        internal int HostCount => hosts.Count;
+        internal static void SetRipple(AbstractCreature creature, int layer, bool bothSides)
+        {
+            SetMember(creature, "rippleLayer", layer);
+            SetMember(creature, "rippleBothSides", bothSides);
+        }
+
+        private static void SetMember(object instance, string name, object value)
+        {
+            for (Type type = instance.GetType(); type != null; type = type.BaseType)
+            {
+                PropertyInfo property = type.GetProperty(name, All);
+                if (property?.GetSetMethod(true) != null) { property.SetValue(instance, value, null); return; }
+                FieldInfo field = type.GetField(name, All);
+                if (field != null) { field.SetValue(instance, value); return; }
+                field = type.GetField("<" + name + ">k__BackingField", All);
+                if (field != null) { field.SetValue(instance, value); return; }
+            }
+            throw new Exception("Could not initialize ripple-layer fixture member " + name);
+        }
+        internal void AddSecondChunk(Creature creature)
+        {
+            typeof(PhysicalObject).GetProperty("bodyChunks").GetSetMethod(true).Invoke(creature,
+                new object[] { new[] { creature.bodyChunks[0], new BodyChunk(creature, 1, new Vector2(200f, 100f), 5f, 1f) } });
+        }
         internal bool HasHost(AbstractCreature creature) => hosts.Contains(creature);
 
         internal object Death(object host, Creature creature)

@@ -1122,6 +1122,14 @@ internal static class FaceLaserPluginTests
         {
             var f = new Fixture(30);
             Set(f.PluginInstance, "Logger", new ManualLogSource("MeditationPresentationTests"));
+            var plagueType = Plugin.Assembly.GetType("TheRadiance.PlagueSystem", true);
+            object plague = Activator.CreateInstance(plagueType, All, null, new object[] {
+                new Func<Player, bool>(p => ReferenceEquals(p, f.Player)),
+                new Func<Player, double, double>((_, amount) => amount), 0.25f, 1d, 5d, 30d, 120f, null
+            }, null);
+            Set(f.PluginInstance, "plague", plague);
+            FeedbackProbeCreature distantTarget = f.AddTarget(800f);
+            var plagueHosts = (IDictionary)plagueType.GetField("hosts", All).GetValue(plague);
             var data = f.Player.room.game.GetStorySession.saveState.deathPersistentSaveData;
             ((ConfigEntry<double>)Plugin.GetField("meditationRecovery", All).GetValue(f.PluginInstance)).Value = 1d;
             int requests = 0, stops = 0;
@@ -1137,10 +1145,15 @@ internal static class FaceLaserPluginTests
             object presentation = Activator.CreateInstance(type, All, null, new object[] { (Action<string>)(_ => { }), audio }, null);
             Set(f.PluginInstance, "meditationPresentation", presentation);
             data.karma = 9;
-            for (int i=0;i<8;i++) f.Update(false,1);
+            for (int i=0;i<7;i++) f.Update(false,1);
+            Check(!plagueHosts.Contains(distantTarget.abstractCreature), "holding the key before FaithState enters meditation must not scream");
+            f.Update(false,1);
             Check(f.Meditating && requests == 1, "0.2-second held key did not request exactly one meditation start");
+            Check(plagueHosts.Contains(distantTarget.abstractCreature), "real PlayerUpdate meditation edge did not infect an out-of-range room target");
             f.Update(false,1);
             Check(requests == 1, "held key repeated sound");
+            Check(f.Room.updateList.FindAll(item => item.GetType().Name == "MeditationScreamRing").Count == 1,
+                "continued meditation created another scream ring");
             f.SetPaused(true);
             f.RunPausedGameUpdate(true,KeyCode.F);
             f.Update(false,1); // PlayerUpdate is skipped by the native game loop; this clears only FaithState's transient flag.
@@ -1152,11 +1165,17 @@ internal static class FaceLaserPluginTests
             Check(f.Meditating && requests == 1, "drop to tier 9 must preserve real meditation");
             data.karma = 9; f.Update(false,1);
             Check(f.Meditating && requests == 1, "upgrade mid-meditation must not request sound");
+            Check(f.Room.updateList.FindAll(item => item.GetType().Name == "MeditationScreamRing").Count == 1,
+                "tier changes during one meditation must not create another scream");
             held = false; f.Update(false,1);
             Check(!f.Meditating && requests == 1, "release must stop meditation without another request");
+            FeedbackProbeCreature reentryTarget = f.AddTarget(850f);
             held = true;
             for (int i=0;i<8;i++) f.Update(false,1);
             Check(f.Meditating && requests == 1 && playing, "restart must not interrupt or overlap active audio");
+            Check(plagueHosts.Contains(reentryTarget.abstractCreature), "a fresh successful meditation entry must scream even while the prior start audio is still active");
+            Check(f.Room.updateList.FindAll(item => item.GetType().Name == "MeditationScreamRing").Count == 2,
+                "ending and re-entering meditation must create one new scream");
             playing = false; f.Update(false,1);
             Check(requests == 1, "completion during a held meditation must not replay");
             held = false; f.Update(false,1); held = true;
