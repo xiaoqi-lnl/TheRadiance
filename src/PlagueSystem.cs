@@ -373,6 +373,23 @@ internal sealed class PlagueSystem
         }
     }
 
+    // Called only on the successful false-to-true meditation edge. This is deliberately
+    // independent of aura radius, camera visibility, terrain occlusion, and pulse cadence.
+    internal void MeditationScream(Player player)
+    {
+        Room room = player?.room;
+        if (room == null || room.game == null || player.dead || !room.game.IsStorySession) return;
+        foreach (AbstractCreature abs in new List<AbstractCreature>(room.abstractRoom.creatures))
+        {
+            Creature creature = abs?.realizedCreature;
+            if (creature == null || creature.room != room || creature is Player || creature.dead ||
+                creature.slatedForDeletetion || !PlagueRules.CanInfect(creature is Player, creature.dead) ||
+                !SameLayer(player, creature)) continue;
+            Infect(creature, player.abstractCreature);
+        }
+        TrackRing(new MeditationScreamRing(player.mainBodyChunk.pos, ringArt), room);
+    }
+
     private static bool InInfectionRange(Creature creature, Room room, AbstractCreature source, Vector2 center, float radius)
     {
         if (creature == null || !PlagueRules.CanInfect(creature is Player, creature.dead) ||

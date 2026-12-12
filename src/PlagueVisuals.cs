@@ -158,7 +158,7 @@ internal class PlagueRing : CosmeticSprite
     private float radius;
     private readonly int lifetime;
     private readonly Player owner;
-    private readonly PlagueRingArt art;
+    protected readonly PlagueRingArt art;
     private readonly Vector2[] offsets = new Vector2[Segments * 2];
     private float imageSourceSize;
     private int age;
@@ -203,6 +203,8 @@ internal class PlagueRing : CosmeticSprite
         }
     }
 
+    protected virtual FAtlasElement EffectImage => art?.GetElement(lifetime > 0);
+
     public override void Update(bool eu)
     {
         if (owner != null && (owner.dead || owner.room != room || owner.slatedForDeletetion)) { Destroy(); return; }
@@ -215,7 +217,7 @@ internal class PlagueRing : CosmeticSprite
 
     public override void InitiateSprites(RoomCamera.SpriteLeaser leaser, RoomCamera camera)
     {
-        FAtlasElement image = art?.GetElement(lifetime > 0);
+        FAtlasElement image = EffectImage;
         if (image != null)
         {
             imageSourceSize = image.sourceSize.x;
@@ -270,6 +272,22 @@ internal class PlagueRing : CosmeticSprite
             sprite.rotation = angle;
             sprite.scale = radius * 2f / imageSourceSize;
         }
+    }
+}
+
+// One short expanding screen-independent ring for the meditation scream.
+internal sealed class MeditationScreamRing : PlagueRing
+{
+    private int ticks;
+    internal MeditationScreamRing(Vector2 origin, PlagueRingArt art) : base(origin, 0f, 0.95f, 24, art) { }
+    protected override FAtlasElement EffectImage => art?.GetScreamElement();
+
+    public override void Update(bool eu)
+    {
+        base.Update(eu);
+        if (slatedForDeletetion || room == null ||
+            SwordMath.IsSimulationPaused(room.game.pauseMenu != null, room.game.pauseUpdate, room.game.GamePaused)) return;
+        SetRadius(++ticks * 24f);
     }
 }
 

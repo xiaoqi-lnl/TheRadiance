@@ -185,11 +185,13 @@ public sealed class Plugin : BaseUnityPlugin
             "Optional square transparent PNG, relative to mod assets. Empty or unavailable uses the thin range ring. Restart after changing artwork.");
         var deathImage = Config.Bind("PlagueVisuals", "DeathImage", PlagueRingArt.DefaultDeathImage,
             "Optional separate death-spread ring PNG. Preserve a transparent center and draw the circular boundary at the canvas edges.");
+        var meditationScreamImage = Config.Bind("PlagueVisuals", "MeditationScreamImage", PlagueRingArt.DefaultMeditationScreamImage,
+            "Optional expanding meditation-scream ring PNG relative to mod assets; missing or invalid art uses the program ring.");
         var ringRotation = Config.Bind("PlagueVisuals", "RotationDegreesPerSecond", PlagueRingArt.DefaultRotation,
             new ConfigDescription("Clockwise ring rotation per simulated second. 0 disables rotation; negative reverses it. Pause freezes rotation.",
                 new AcceptableValueRange<float>(-180f, 180f)));
         plague.ConfigureRingArt(new PlagueRingArt(auraImage.Value, deathImage.Value, ringRotation.Value,
-            message => Logger.LogWarning(message)));
+            message => Logger.LogWarning(message), meditationScreamImage.Value));
         plague.OwnerDamageMultiplier = player => (float)WeaknessFor(player).DamageMultiplier;
         Logger.LogInfo("Initialization stage: registering Plague hooks (C damage interceptors first).");
         plague.Attach();
@@ -635,8 +637,9 @@ public sealed class Plugin : BaseUnityPlugin
             && input.Intent!=SkillIntent.FaceLaser && MeditationGestureAllows(sharedGesture) && self.Consious && (!moving || airborneMeditation)
             && !self.inShortcut && !self.enteringShortCut.HasValue && self.grabbedBy.Count==0;
         bool depleted=faith.Tick(SimulationStep,active,meditate,meditationRecovery.Value);
-        meditationPresentation?.Observe(self, room, room != null && simulationFrozen,
-            faith.IsMeditating, hasTier ? currentTier : 0);
+        bool meditationEntered = meditationPresentation?.Observe(self, room, room != null && simulationFrozen,
+            faith.IsMeditating, hasTier ? currentTier : 0) == true;
+        if (meditationEntered) plague.MeditationScream(self);
         meditationArmPoses.GetValue(self, _ => new MeditationArmPose()).Step(faith.IsMeditating, simulationFrozen);
         if(wasMeditating!=faith.IsMeditating)Logger.LogInfo($"Meditation {(faith.IsMeditating?"started":"stopped")}: faith={faith.Remaining:F2}.");
         MirrorFood(self,faith);UpdateMeditationLight(self,faith.IsMeditating);
