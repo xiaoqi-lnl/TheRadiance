@@ -15,28 +15,28 @@ internal static partial class PlagueSeverityBoundaryCases
 
     private static void MeditationScreamArtworkFallback()
     {
-        string fixtureDirectory = Environment.GetEnvironmentVariable("RADIANCE_MEDITATION_SCREAM_FIXTURE_DIR");
-        if (string.IsNullOrWhiteSpace(fixtureDirectory))
-            throw new InvalidOperationException("Set RADIANCE_MEDITATION_SCREAM_FIXTURE_DIR to the task gpt\\meditation-scream-20261212 directory for the corrupt-art input.");
-        Directory.CreateDirectory(fixtureDirectory);
-        string badInput = Path.Combine(fixtureDirectory, "meditation-scream-undecodable.fixture");
-        byte[] badBytes = System.Text.Encoding.UTF8.GetBytes("not a PNG image; intentionally corrupt optional artwork fixture");
-        if (!File.Exists(badInput)) File.WriteAllBytes(badInput, badBytes);
-        byte[] persisted = File.ReadAllBytes(badInput);
-        if (persisted.Length != badBytes.Length)
-            throw new InvalidDataException("The task-folder artwork fixture contains unexpected data.");
-        for (int i = 0; i < badBytes.Length; i++)
-            if (persisted[i] != badBytes[i]) throw new InvalidDataException("The task-folder artwork fixture contains unexpected data.");
-
+        string fixtureRoot = Environment.GetEnvironmentVariable("RADIANCE_MEDITATION_SCREAM_FIXTURE_DIR");
+        if (string.IsNullOrWhiteSpace(fixtureRoot)) fixtureRoot = Path.GetTempPath();
+        // Own only this run's subdirectory, including when a caller supplies a fixture root.
+        string fixtureDirectory = Path.Combine(fixtureRoot, "radiance-meditation-scream-" + Guid.NewGuid().ToString("N"));
         FAtlasManager previousAtlas = Futile.atlasManager;
         try
         {
+            Directory.CreateDirectory(fixtureDirectory);
+            string badInput = Path.Combine(fixtureDirectory, "meditation-scream-undecodable.fixture");
+            byte[] badBytes = System.Text.Encoding.UTF8.GetBytes("not a PNG image; intentionally corrupt optional artwork fixture");
+            File.WriteAllBytes(badInput, badBytes);
+
             InitializeScreamAtlas();
-            RunArtworkFailureCase(Path.Combine(fixtureDirectory, Guid.NewGuid().ToString("N") + ".missing"),
+            RunArtworkFailureCase(Path.Combine(fixtureDirectory, "meditation-scream.missing"),
                 badInput, false, badBytes);
             RunArtworkFailureCase(badInput, badInput, true, badBytes);
         }
-        finally { Futile.atlasManager = previousAtlas; }
+        finally
+        {
+            Futile.atlasManager = previousAtlas;
+            if (Directory.Exists(fixtureDirectory)) Directory.Delete(fixtureDirectory, true);
+        }
     }
 
     private static void RunArtworkFailureCase(string imagePath, string badInput, bool fileExists, byte[] badBytes)
@@ -89,6 +89,48 @@ internal static partial class PlagueSeverityBoundaryCases
         Equal(false, ring.slatedForDeletetion);
         ring.Update(false);
         Equal(true, ring.slatedForDeletetion);
+        var tracked = (IDictionary)SystemType.GetField("rangeRings", Private).GetValue(f.SystemInstance);
+        Equal(true, tracked.Contains(ring));
+        f.Call("PruneRings");
+        Equal(false, tracked.Contains(ring));
+    }
+
+    private static void MeditationScreamRingTeardown()
+    {
+        var f = new Fixture();
+        var tracked = (IDictionary)SystemType.GetField("rangeRings", Private).GetValue(f.SystemInstance);
+        UpdatableAndDeletable detachedRing = null;
+        try
+        {
+            f.Call("Attach");
+            f.Call("MeditationScream", f.Owner);
+            var ring = f.Room.updateList.Find(item => item.GetType().Name == "MeditationScreamRing");
+            Equal(true, ring != null);
+            Equal(true, tracked.Contains(ring));
+            Equal(true, ReferenceEquals(f.Room.game, tracked[ring]));
+            Equal(false, ring.slatedForDeletetion);
+            bool shutdownCalled = false;
+            On.RainWorldGame.orig_ShutDownProcess orig = self => shutdownCalled = true;
+            f.Call("Shutdown", orig, f.Room.game);
+            Equal(true, shutdownCalled);
+            Equal(true, ring.slatedForDeletetion);
+            Equal(0, tracked.Count);
+
+            // A later session creates a fresh ring, then native room removal clears
+            // its room reference before plugin teardown. Ownership must still hold.
+            var next = new Fixture();
+            f.Call("MeditationScream", next.Owner);
+            ring = next.Room.updateList.Find(item => item.GetType().Name == "MeditationScreamRing");
+            Equal(true, ring != null);
+            Equal(true, tracked.Contains(ring));
+            next.Room.updateList.Remove(ring);
+            SetFixtureMember(ring, "room", null);
+            Equal(false, ring.slatedForDeletetion);
+            detachedRing = ring;
+        }
+        finally { f.Call("Detach"); }
+        Equal(true, detachedRing.slatedForDeletetion);
+        Equal(0, tracked.Count);
     }
 
     private static void InitializeScreamAtlas()
@@ -202,6 +244,7 @@ internal static partial class PlagueSeverityBoundaryCases
             Equal(true, sourceAllowsCrossLayer.HasHost(sourceOptedTarget.abstractCreature));
         }),
         ("Meditation scream missing and malformed artwork fall back to the drawn program ring after infection", MeditationScreamArtworkFallback),
+        ("Meditation scream rings are destroyed and released on session shutdown and plugin detach", MeditationScreamRingTeardown),
         ("Production registration starts light and keeps the native relationship table", () => {
             var f = new Fixture();
             Creature target = f.Creature();

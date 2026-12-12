@@ -387,7 +387,7 @@ internal sealed class PlagueSystem
                 !SameLayer(player, creature)) continue;
             Infect(creature, player.abstractCreature);
         }
-        room.AddObject(new MeditationScreamRing(player.mainBodyChunk.pos, ringArt));
+        TrackRing(new MeditationScreamRing(player.mainBodyChunk.pos, ringArt), room);
     }
 
     private static bool InInfectionRange(Creature creature, Room room, AbstractCreature source, Vector2 center, float radius)
