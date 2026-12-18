@@ -30,12 +30,19 @@ internal sealed class PlagueState
     private bool deathHandled;
     private double statelessDamage;
 
-    internal int Advance(double seconds, bool active, bool realized)
+    internal int Advance(double seconds, bool active, bool realized) =>
+        Advance(seconds, active, realized, out _);
+
+    internal int Advance(double seconds, bool active, bool realized, out int protectedFaithTicks)
     {
+        protectedFaithTicks = 0;
         if (!active || !realized || deathHandled) return 0;
         if (HeavyWindowRemaining > 0m)
         {
-            HeavyWindowRemaining = Math.Max(0m, HeavyWindowRemaining - (decimal)seconds);
+            // Pay at 7, 6, ... 0 seconds remaining, including the last protected frame.
+            decimal before = HeavyWindowRemaining;
+            HeavyWindowRemaining = Math.Max(0m, before - (decimal)seconds);
+            protectedFaithTicks = (int)(Math.Ceiling(before) - Math.Ceiling(HeavyWindowRemaining));
             elapsed = 0m;
             return 0; // The entire expiration step is protected; no partial/catch-up pulse.
         }

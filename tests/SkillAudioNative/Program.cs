@@ -11,6 +11,7 @@ internal static class Program
 {
     private static readonly (SkillSoundEvent Event, string Id, string File)[] Cases = {
         (SkillSoundEvent.SwordVolley, "theradiance_sword", "theradiance-sword.wav"),
+        (SkillSoundEvent.DreamNail, "theradiance_dreamnail", "theradiance-dreamnail.wav"),
         (SkillSoundEvent.LaserFire, "theradiance_laser", "theradiance-laser.wav"),
         (SkillSoundEvent.OrbLaunch, "theradiance_orb", "theradiance-orb.wav"),
         (SkillSoundEvent.OrbExplosion, "theradiance_orbburst", "theradiance-orbburst.wav"),
@@ -249,10 +250,10 @@ internal static class Program
             False(SkillAudio.EnsureNativeHookInstalledForTests(() => installs++));
             Equal(1, installs);
         });
-        Test("B combat audio events map, dispatch once and degrade once when WAV is absent", () => {
+        Test("Dream and combat audio events map, dispatch once and degrade once when WAV is absent", () => {
             foreach (var item in Cases)
             {
-                if (item.Event != SkillSoundEvent.LaserHit && item.Event != SkillSoundEvent.MeditationStart) continue;
+                if (item.Event != SkillSoundEvent.DreamNail && item.Event != SkillSoundEvent.LaserHit && item.Event != SkillSoundEvent.MeditationStart) continue;
                 Equal(item.Id, SkillAudio.SoundIdFor(item.Event).value);
                 Equal(Path.GetFileNameWithoutExtension(item.File), ReadMappedNames(validRoot,item.Event)[0]);
                 var fixture = CreateLoaderFixture(validRoot,item.Event);

@@ -7,7 +7,8 @@ namespace TheRadiance;
 // A brief room-owned cosmetic emitted only after a committed teleport.
 internal sealed class TeleportGoldParticles : CosmeticSprite
 {
-    internal const int ParticleCount = 24;
+    internal const int ParticleCount = 30;
+    internal const float RangeScale = 1.3f;
     private const int MaxLife = 22;
     private static readonly Color Gold = new(1f, 0.82f, 0.38f);
     private static readonly System.Random Random = new();
@@ -37,8 +38,8 @@ internal sealed class TeleportGoldParticles : CosmeticSprite
             float radius = 2f + (float)Random.NextDouble() * 6f;
             particles[i] = new Particle
             {
-                Start = origin + direction * radius,
-                Travel = direction * (12f + (float)Random.NextDouble() * 18f) + tangent * ((float)Random.NextDouble() * 8f - 4f),
+                Start = origin + direction * (radius * RangeScale),
+                Travel = (direction * (12f + (float)Random.NextDouble() * 18f) + tangent * ((float)Random.NextDouble() * 8f - 4f)) * RangeScale,
                 Size = 1.5f + (float)Random.NextDouble() * 2f,
                 Rotation = (float)Random.NextDouble() * 90f,
                 Life = 12 + Random.Next(11)

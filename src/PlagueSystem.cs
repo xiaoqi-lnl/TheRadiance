@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
+using System.Reflection;
 using RWCustom;
 using UnityEngine;
 
@@ -70,8 +71,23 @@ internal sealed class PlagueSystem
     private readonly ConditionalWeakTable<AbstractCreature, AuraClock> auras = new();
     private readonly Dictionary<Player, PlagueRing> auraRings = new();
     private readonly Dictionary<PlagueRing, RainWorldGame> rangeRings = new();
-    private readonly ConditionalWeakTable<UnderwaterShock, object> infectedShocks = new();
-    private bool infectedShockUpdate;
+    private sealed class ShockAttribution
+    {
+        internal Creature Owner;
+        internal bool HeavyAtCreation;
+    }
+    private readonly ConditionalWeakTable<UnderwaterShock, ShockAttribution> infectedShocks = new();
+    private Creature activeElectricOwner;
+    private object activeElectricOrigin;
+    private bool activeElectricHeavy;
+    private NativeDamageContext activeNativeDamage;
+    private sealed class NativeDamageContext
+    {
+        internal Creature Target, Attacker;
+        internal BodyChunk Source;
+        internal object Origin;
+        internal NativeDamageContext Previous;
+    }
     private readonly List<Host> stepHosts = new();
     private readonly Func<Player, bool> isRadiance;
     private readonly Func<Player, double, double> recover;
@@ -95,7 +111,7 @@ internal sealed class PlagueSystem
         this.deathRewardCap = deathRewardCap;
         this.burstRadius = burstRadius;
         this.log = log;
-        damageHooks = new PlagueDamageHooks(ScopeNativeDamage, log);
+        damageHooks = new PlagueDamageHooks(ScopeScaledNativeDamage, log);
     }
 
     internal void Attach()
@@ -106,7 +122,8 @@ internal sealed class PlagueSystem
         On.UnderwaterShock.Update += ShockUpdate;
         On.Creature.Die += Die;
         On.Creature.Grab += Grab;
-        On.Lizard.ActAnimation += LizardActAnimation;
+        On.Lizard.GetFrameSpeed += LizardGetFrameSpeed;
+        On.Lizard.MovementAnimation.Update += LizardMovementAnimationUpdate;
         On.BigSpider.MoveTowards += SpiderMoveTowards;
         On.Spider.ConsiderPrey += SpiderConsiderPrey;
         On.Spider.Centipede.Update += SpiderCentipedeUpdate;
@@ -122,6 +139,7 @@ internal sealed class PlagueSystem
         On.RelationshipTracker.DynamicRelationship.Update += RelationshipUpdate;
         On.RelationshipTracker.SortCreatureIntoModule += SortRelationship;
         FlyingSword.TargetOverride = SwordTarget;
+        TargetInfectionPriority.SeverityLookup = InfectionPriority;
         FlyingSword.BeforeHit = SkillHit;
         FlyingSword.HitScope = ScopeSkillHit;
     }
@@ -134,7 +152,8 @@ internal sealed class PlagueSystem
         On.UnderwaterShock.Update -= ShockUpdate;
         On.Creature.Die -= Die;
         On.Creature.Grab -= Grab;
-        On.Lizard.ActAnimation -= LizardActAnimation;
+        On.Lizard.GetFrameSpeed -= LizardGetFrameSpeed;
+        On.Lizard.MovementAnimation.Update -= LizardMovementAnimationUpdate;
         On.BigSpider.MoveTowards -= SpiderMoveTowards;
         On.Spider.ConsiderPrey -= SpiderConsiderPrey;
         On.Spider.Centipede.Update -= SpiderCentipedeUpdate;
@@ -149,7 +168,10 @@ internal sealed class PlagueSystem
         On.ArtificialIntelligence.DynamicRelationship_CreatureRepresentation_AbstractCreature -= DynamicRelationship;
         On.RelationshipTracker.DynamicRelationship.Update -= RelationshipUpdate;
         On.RelationshipTracker.SortCreatureIntoModule -= SortRelationship;
-        FlyingSword.TargetOverride = null;
+        if (FlyingSword.TargetOverride == (Func<Creature, Player, bool?>)SwordTarget)
+            FlyingSword.TargetOverride = null;
+        if (TargetInfectionPriority.SeverityLookup == (Func<AbstractCreature, int>)InfectionPriority)
+            TargetInfectionPriority.SeverityLookup = null;
         FlyingSword.BeforeHit = null;
         FlyingSword.HitScope = null;
         ClearRings(null);
@@ -192,6 +214,12 @@ internal sealed class PlagueSystem
         }
         snapshot = PlagueRewardRules.Snapshot(PlagueState.InfectionSeverity.Light);
         return false;
+    }
+
+    private int InfectionPriority(AbstractCreature creature)
+    {
+        if (!TryGetInfectionRewardSnapshot(creature, out PlagueRewardSnapshot snapshot)) return 0;
+        return snapshot.Severity == PlagueState.InfectionSeverity.Heavy ? 2 : 1;
     }
 
     private bool IsRadiance(AbstractCreature creature) =>
@@ -261,16 +289,22 @@ internal sealed class PlagueSystem
         hosts.TryGetValue(creature.abstractCreature, out Host host) && host.Owner == owner.abstractCreature
             ? host.OriginallyAttackable : (bool?)null;
 
-    private static Creature DamageAttacker(BodyChunk source) =>
-        source?.owner is Weapon weapon ? weapon.thrownBy : source?.owner as Creature;
+    private static Creature DamageAttacker(BodyChunk source) => source?.owner switch
+    {
+        Weapon weapon => weapon.thrownBy,
+        DartMaggot dart => dart.shotBy,
+        Creature creature => creature,
+        _ => null
+    };
 
     internal bool BlocksDamage(Creature self, BodyChunk source, Creature.DamageType type)
     {
         if (self is not Player target || !isRadiance(target)) return false;
         return Heavy(DamageAttacker(source)?.abstractCreature) ||
-            (source == null && type == Creature.DamageType.Electric && infectedShockUpdate);
+            (source == null && type == Creature.DamageType.Electric && activeElectricHeavy);
     }
 
+    // Keep this exact two-argument entry for the existing native-range harness and its health-window contract.
     private void ScopeNativeDamage(Creature creature, Action original)
     {
         if (creature?.abstractCreature == null || !hosts.TryGetValue(creature.abstractCreature, out Host host))
@@ -288,6 +322,31 @@ internal sealed class PlagueSystem
         }
     }
 
+    private void ScopeScaledNativeDamage(Creature target, BodyChunk source, Creature.DamageType type, float damage,
+        Creature ownerOverride, object origin, Action<float> nativeCall)
+    {
+        Creature attacker = ownerOverride ?? DamageAttacker(source);
+        bool electric = source == null && type == Creature.DamageType.Electric;
+        bool heavyAttacker = Heavy(attacker?.abstractCreature);
+        if (electric && ownerOverride == null)
+        {
+            attacker = activeElectricOwner;
+            origin = activeElectricOrigin;
+            heavyAttacker = activeElectricHeavy;
+        }
+        NativeDamageContext previous = activeNativeDamage;
+        bool nestedSameHit = previous != null && ReferenceEquals(previous.Target, target) &&
+            ReferenceEquals(previous.Source, source) &&
+            ReferenceEquals(previous.Attacker, attacker) && ReferenceEquals(previous.Origin, origin);
+        activeNativeDamage = new NativeDamageContext { Target = target, Source = source,
+            Attacker = attacker, Origin = origin, Previous = previous };
+        try
+        {
+            bool scale = damage > 0f && !nestedSameHit && !isRadiance(target as Player) && heavyAttacker;
+            ScopeNativeDamage(target, () => nativeCall(scale ? damage * 1.5f : damage));
+        }
+        finally { activeNativeDamage = previous; }
+    }
     private void Violence(On.Creature.orig_Violence orig, Creature self, BodyChunk source, Vector2? momentum,
         BodyChunk hitChunk, PhysicalObject.Appendage.Pos appendage, Creature.DamageType type, float damage, float stun)
     {
@@ -297,32 +356,42 @@ internal sealed class PlagueSystem
         // Only an explicitly scoped skill can register here; ordinary weapon/contact damage is native.
         if (context != null && context.Target == self && context.Owner == attacker && !context.Registered && damage > 0f)
             SkillHit(self, context.Owner);
-        orig(self, source, momentum, hitChunk, appendage, type, damage, stun);
-        if (self?.abstractCreature != null && hosts.TryGetValue(self.abstractCreature, out Host host))
-            UpdateHeavyTransition(host, self);
+        ScopeScaledNativeDamage(self, source, type, damage, null, null,
+            scaledDamage => orig(self, source, momentum, hitChunk, appendage, type, scaledDamage, stun));
     }
-
     private void ShockCreated(On.UnderwaterShock.orig_ctor_Room_PhysicalObject_Vector2_int_float_float_PhysicalObject_Color orig,
         UnderwaterShock self, Room room, PhysicalObject exempt, Vector2 pos, int lifeTime, float radius,
         float damage, PhysicalObject owner, Color color)
     {
         orig(self, room, exempt, pos, lifeTime, radius, damage, owner, color);
-        // Keep attribution for the effect's lifetime, even if its host dies before the first update.
-        if (owner is Creature creature && Heavy(creature.abstractCreature))
-            infectedShocks.GetValue(self, _ => new object());
+        // Keep both the real source and the Heavy-at-emission snapshot for this effect's lifetime.
+        if (owner is Creature creature && Heavy(creature.abstractCreature) && !infectedShocks.TryGetValue(self, out _))
+            infectedShocks.Add(self, new ShockAttribution { Owner = creature, HeavyAtCreation = true });
     }
 
     private void ShockUpdate(On.UnderwaterShock.orig_Update orig, UnderwaterShock self, bool eu)
     {
-        if (Heavy((self.poTagHolder as Creature)?.abstractCreature) || Heavy(self.killTagHolder?.abstractCreature))
-            infectedShocks.GetValue(self, _ => new object());
-        bool previous = infectedShockUpdate;
-        infectedShockUpdate = infectedShocks.TryGetValue(self, out _);
-        // Native UnderwaterShock uses Violence(null, ..., Electric). Scope this exception to its update.
+        if (!infectedShocks.TryGetValue(self, out ShockAttribution attribution) &&
+            self.poTagHolder is Creature tagHolder && Heavy(tagHolder.abstractCreature))
+        {
+            attribution = new ShockAttribution { Owner = tagHolder, HeavyAtCreation = true };
+            infectedShocks.Add(self, attribution);
+        }
+        Creature previousOwner = activeElectricOwner;
+        object previousOrigin = activeElectricOrigin;
+        bool previousHeavy = activeElectricHeavy;
+        activeElectricOwner = attribution?.Owner;
+        activeElectricOrigin = attribution == null ? null : self;
+        activeElectricHeavy = attribution?.HeavyAtCreation == true;
+        // Do not infer attribution from killTagHolder; it may refer to unrelated earlier damage.
         try { orig(self, eu); }
-        finally { infectedShockUpdate = previous; }
+        finally
+        {
+            activeElectricOwner = previousOwner;
+            activeElectricOrigin = previousOrigin;
+            activeElectricHeavy = previousHeavy;
+        }
     }
-
     private void Die(On.Creature.orig_Die orig, Creature self)
     {
         // Freeze owner, severity and H before native death processing can alter the template/state.
@@ -472,29 +541,39 @@ internal sealed class PlagueSystem
             if (leech.school.prey[i].creature is Player prey && isRadiance(prey)) leech.school.prey.RemoveAt(i);
     }
 
-    // ActAnimation returns the speed consumed by Lizard.Act after its native AI update.
-    // Alter the per-call result rather than the persistent AI state.
-    private float LizardActAnimation(On.Lizard.orig_ActAnimation orig, Lizard self)
+    // GetFrameSpeed is the final scalar consumed by FollowConnection's body-chunk pushes.
+    private float LizardGetFrameSpeed(On.Lizard.orig_GetFrameSpeed orig, Lizard self, float runSpeed)
     {
-        float speed = orig(self);
-        return Heavy(self.abstractCreature) && speed > 0f ? speed * 1.1f : speed;
+        float speed = orig(self, runSpeed);
+        return Heavy(self.abstractCreature) && speed > 0f ? speed * 1.3f : speed;
     }
 
-    // BigSpider.MoveTowards reads this individual field for its native movement force.
-    // Restore it even if native movement throws; native updates never see a boosted value.
+    private static readonly FieldInfo MovementAnimationParent = typeof(Lizard.MovementAnimation).GetField("parent", BindingFlags.Instance | BindingFlags.NonPublic);
+
+    private void LizardMovementAnimationUpdate(On.Lizard.MovementAnimation.orig_Update orig,
+        Lizard.MovementAnimation self, float speedFac)
+    {
+        var parent = (Lizard)MovementAnimationParent.GetValue(self);
+        orig(self, Heavy(parent?.abstractCreature) && speedFac > 0f ? speedFac * 1.3f : speedFac);
+    }
+    // Scale only the velocity increments produced by this active BigSpider steering call.
     private void SpiderMoveTowards(On.BigSpider.orig_MoveTowards orig, BigSpider self, Vector2 destination)
     {
-        float speed = self.runSpeed;
-        if (!Heavy(self.abstractCreature) || speed <= 0f || speed >= 1f)
+        if (!Heavy(self.abstractCreature))
         {
             orig(self, destination);
             return;
         }
-        self.runSpeed = Mathf.Min(1f, speed * 1.1f);
-        try { orig(self, destination); }
-        finally { self.runSpeed = speed; }
+        BodyChunk main = self.mainBodyChunk;
+        BodyChunk secondary = self.bodyChunks != null && self.bodyChunks.Length > 1 ? self.bodyChunks[1] : null;
+        Vector2 mainBefore = main?.vel ?? Vector2.zero;
+        Vector2 secondaryBefore = secondary?.vel ?? Vector2.zero;
+        orig(self, destination);
+        // Scale only the velocity increment produced by this active AI call. Existing momentum,
+        // gravity, friction, collisions, and the persistent native runSpeed remain unchanged.
+        if (main != null) main.vel = mainBefore + (main.vel - mainBefore) * 1.3f;
+        if (secondary != null) secondary.vel = secondaryBefore + (secondary.vel - secondaryBefore) * 1.3f;
     }
-
     private bool SpiderConsiderPrey(On.Spider.orig_ConsiderPrey orig, Spider self, Creature other)
     {
         if (Heavy(self.abstractCreature) && other != null && IsRadiance(other.abstractCreature)) return false;
@@ -649,7 +728,13 @@ internal sealed class PlagueSystem
                     EnsureEyes(host, creature);
                     UpdateHeavyTransition(host, creature);
                     if (host.State.HeavyWindowRemaining > 0m && host.WindowStartedUpdate == updateSerial) continue;
-                    int pulses = host.State.Advance(1d / 40d, true, true);
+                    int pulses = host.State.Advance(1d / 40d, true, true, out int protectedFaithTicks);
+                    if (protectedFaithTicks > 0)
+                    {
+                        var snapshot = PlagueRewardRules.Snapshot(host.State.Severity);
+                        GiveFaith(host.Owner, protectedFaithTicks * PlagueRewardRules.Apply(pulseFaith, snapshot),
+                            creature.room, creature.mainBodyChunk.pos, 2);
+                    }
                     for (int i = 0; i < pulses && !creature.dead; i++) DamagePulse(host, creature);
                 }
             }

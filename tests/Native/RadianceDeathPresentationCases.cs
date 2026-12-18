@@ -36,6 +36,7 @@ internal static class RadianceDeathPresentationCases
             FadeRestoresPerCameraAndPreservesNativeAlpha();
             CustomColorMeshFadesPerVertexWithoutAccumulation();
             OptionalDeathAssetsStayIndependent();
+            DeathSheetUsesSixFullAtlasFrames();
             OldRoomParticlesEndWithoutResettingDeathGate();
         }
         finally { reader.SetValue(null, oldReader); release.SetValue(null, oldRelease); conflict.SetValue(null, oldConflict); physical.SetValue(null, oldPhysical); }
@@ -216,11 +217,13 @@ internal static class RadianceDeathPresentationCases
             if (item.Png) { Directory.CreateDirectory(Path.GetDirectoryName(pngPath)); File.WriteAllBytes(pngPath, new byte[] { 1 }); }
             string eventRoot = root;
             SkillAudio.AttachForTests(root);
-            var fixture = new FaceLaserPluginTests.Fixture(20);
+            var fixture = new FaceLaserPluginTests.Fixture(20, configDirectory: Path.Combine(root, "config"));
             Set(fixture.PluginInstance, "radianceDeathArtwork", new RadianceDeathArtwork(
                 "illustrations/radiance_death_particle.png", null,
                 relative => Path.Combine(eventRoot, relative.Replace('/', Path.DirectorySeparatorChar)),
-                (file, atlas) => item.Png ? new FAtlasElement { name = atlas, sourceSize = new Vector2(16, 16) } : null));
+                (file, atlas) => item.Png ? new FAtlasElement { name = atlas, sourceSize = new Vector2(16, 16),
+                    sourcePixelSize = new Vector2(16, 16), sourceRect = new Rect(0, 0, 16, 16), uvRect = new Rect(0, 0, 1, 1),
+                    uvTopLeft = new Vector2(0, 1), uvTopRight = new Vector2(1, 1), uvBottomRight = new Vector2(1, 0), uvBottomLeft = new Vector2(0, 0) } : null));
             int soundCalls = 0;
             SoundLoader loader = item.Wav ? BuildLoader(root, SkillSoundEvent.PlayerDeath) : null;
             fixture.PluginInstance.GetType().GetField("RadianceDeathSoundForTests", All).SetValue(fixture.PluginInstance,
@@ -234,8 +237,83 @@ internal static class RadianceDeathPresentationCases
             var particle = (RadianceDeathParticles)fixture.Room.updateList.Find(x => x is RadianceDeathParticles);
             FAtlasElement actualArtwork = (FAtlasElement)typeof(RadianceDeathParticles).GetField("artwork", All).GetValue(particle);
             if ((actualArtwork != null) != item.Png) throw new Exception(item.Name + ": PNG presence did not select expected particle artwork.");
+            FAtlasElement[] particleFrames = (FAtlasElement[])typeof(RadianceDeathParticles).GetField("artworkFrames", All).GetValue(particle);
+            if (particleFrames != null) throw new Exception("Legacy 16x16 single-image art must retain its single-image path.");
             if (soundCalls != (item.Wav ? 1 : 0)) throw new Exception(item.Name + $": expected {(item.Wav ? 1 : 0)} dispatched sound, got {soundCalls}.");
         }
+    }
+
+    private static void DeathSheetUsesSixFullAtlasFrames()
+    {
+        var atlas = (FAtlas)FormatterServices.GetUninitializedObject(typeof(FAtlas));
+        var sheet = new FAtlasElement
+        {
+            name = "DeathSheet", atlas = atlas, sourceSize = new Vector2(80, 479),
+            sourcePixelSize = new Vector2(80, 479), sourceRect = new Rect(0, 0, 80, 479),
+            uvRect = new Rect(0, 0, 1, 1), uvTopLeft = new Vector2(0, 1), uvTopRight = new Vector2(1, 1),
+            uvBottomRight = new Vector2(1, 0), uvBottomLeft = new Vector2(0, 0)
+        };
+        FAtlasElement[] frames = RadianceDeathArtwork.Frames(sheet);
+        int[] topRows = { 0, 80, 160, 240, 320, 399 };
+        if (frames == null || frames.Length != 6) throw new Exception("Death sheet did not produce six frames.");
+        for (int i = 0; i < frames.Length; i++)
+        {
+            FAtlasElement frame = frames[i];
+            if (!ReferenceEquals(frame.atlas, atlas) || frame.sourceSize.x != 80 || frame.sourceSize.y != 80 ||
+                frame.sourcePixelSize.x != 80 || frame.sourcePixelSize.y != 80 || frame.sourceRect.x != 0 ||
+                frame.sourceRect.y != 0 || frame.sourceRect.width != 80 || frame.sourceRect.height != 80)
+                throw new Exception("Death frame lost its shared atlas or 80x80 transparent canvas.");
+            float expectedBottom = (479f - topRows[i] - 80f) / 479f;
+            Near(expectedBottom, frame.uvRect.y);
+            Near(80f / 479f, frame.uvRect.height);
+        }
+        if (Environment.GetEnvironmentVariable("RADIANCE_DEATH_PREVIEW_DUMP") == "1")
+        {
+            var fixture = new FaceLaserPluginTests.Fixture(20,
+                configDirectory: Path.Combine(FindRepoRoot(), "artifacts", "death-render-sample"));
+            var particleGroup = new RadianceDeathParticles(fixture.Player, sheet);
+            Array actual = (Array)typeof(RadianceDeathParticles).GetField("particles", All).GetValue(particleGroup);
+            for (int i = 0; i < actual.Length; i++)
+            {
+                object particle = actual.GetValue(i);
+                Type type = particle.GetType();
+                Vector2 start = (Vector2)type.GetField("Start", All).GetValue(particle);
+                Vector2 travel = (Vector2)type.GetField("Travel", All).GetValue(particle);
+                string sample = string.Join(",", i.ToString(), start.x.ToString("R", System.Globalization.CultureInfo.InvariantCulture),
+                    start.y.ToString("R", System.Globalization.CultureInfo.InvariantCulture), travel.x.ToString("R", System.Globalization.CultureInfo.InvariantCulture),
+                    travel.y.ToString("R", System.Globalization.CultureInfo.InvariantCulture),
+                    ((float)type.GetField("Size", All).GetValue(particle)).ToString("R", System.Globalization.CultureInfo.InvariantCulture),
+                    ((float)type.GetField("Rotation", All).GetValue(particle)).ToString("R", System.Globalization.CultureInfo.InvariantCulture),
+                    type.GetField("Life", All).GetValue(particle).ToString());
+                Console.WriteLine("DEATH_RENDER_SAMPLE|" + sample);
+            }
+            typeof(RadianceDeathParticles).GetMethod("Finish", All).Invoke(particleGroup, null);
+        }
+        int previous = -1;
+        for (int tick = 0; tick <= 30; tick++)
+        {
+            int frame = RadianceDeathParticles.AnimationFrame(tick, 7);
+            if (tick < 7 && frame != -1) throw new Exception("Staggered particle appeared before its start.");
+            if (frame < previous) throw new Exception("Death animation frames must progress monotonically.");
+            if (frame > 5) throw new Exception("Death animation cycled past its final glint.");
+            previous = frame;
+        }
+        if (RadianceDeathParticles.AnimationFrame(6, 7) != -1 || RadianceDeathParticles.AnimationFrame(7, 7) != 0 ||
+            RadianceDeathParticles.AnimationFrame(11, 7) != 1 || RadianceDeathParticles.AnimationFrame(50, 7) != 5)
+            throw new Exception("Staggered frame timing is not a one-way six-frame sequence.");
+        Vector2 direction = Vector2.right, tangent = Vector2.up;
+        for (int i = 0; i < RadianceDeathParticles.ParticleCount; i++)
+        {
+            Vector2 travel = RadianceDeathParticles.TravelFor(i, direction, tangent, .5f);
+            float length = travel.magnitude;
+            if (i % 3 == 0 ? length < 8f || length > 20f : length < 55f || length > 100f)
+                throw new Exception("Death particles do not preserve the intended inner/outer travel groups.");
+        }
+        if (RadianceDeathParticles.EaseOut(.5f) <= .5f || RadianceDeathParticles.EaseOut(1f) != 1f)
+            throw new Exception("Death spread must begin fast and settle smoothly.");
+        if (RadianceDeathParticles.FadeAlpha(0, 48) != 1f || RadianceDeathParticles.FadeAlpha(38, 48) != .5f ||
+            RadianceDeathParticles.FadeAlpha(48, 48) != 0f)
+            throw new Exception("Death sheet particles must fade only through their final twenty ticks.");
     }
 
     private static void DeathInRealRoomEmitsOnceWithoutAssets()

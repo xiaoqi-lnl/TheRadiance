@@ -167,6 +167,31 @@ internal sealed class RadianceDeathArtwork
         return element;
     }
 
+    internal static FAtlasElement[] Frames(FAtlasElement sheet)
+    {
+        if (sheet == null || sheet.sourcePixelSize.x != 80 || sheet.sourcePixelSize.y != 479) return null;
+        // Six 80px cells share the one atlas texture. The last cell starts at row 399;
+        // all frames retain their transparent 80x80 canvas for stable sizing/alignment.
+        int[] topRows = { 0, 80, 160, 240, 320, 399 };
+        var result = new FAtlasElement[topRows.Length];
+        for (int i = 0; i < topRows.Length; i++)
+        {
+            float bottom = (479f - topRows[i] - 80f) / 479f;
+            float height = 80f / 479f;
+            Rect uv = new Rect(sheet.uvRect.x, sheet.uvRect.y + sheet.uvRect.height * bottom,
+                sheet.uvRect.width, sheet.uvRect.height * height);
+            result[i] = new FAtlasElement
+            {
+                name = sheet.name + "_frame_" + (i + 1), atlas = sheet.atlas,
+                sourceSize = new Vector2(80f, 80f), sourcePixelSize = new Vector2(80f, 80f),
+                sourceRect = new Rect(0f, 0f, 80f, 80f), uvRect = uv,
+                uvTopLeft = new Vector2(uv.x, uv.yMax), uvTopRight = new Vector2(uv.xMax, uv.yMax),
+                uvBottomRight = new Vector2(uv.xMax, uv.yMin), uvBottomLeft = new Vector2(uv.x, uv.yMin)
+            };
+        }
+        return result;
+    }
+
     private static FAtlasElement LoadElement(string file, string atlasName) => SkillArtwork.LoadElement(file, atlasName);
 }
 
@@ -187,13 +212,36 @@ internal sealed class RadianceDeathParticles : CosmeticSprite
     private readonly Player owner;
     private readonly RainWorldGame game;
     private readonly FAtlasElement artwork;
+    private readonly FAtlasElement[] artworkFrames;
     private readonly Particle[] particles = new Particle[ParticleCount];
     private int age;
+
+    internal static int AnimationFrame(int elapsed, int stagger)
+    {
+        if (elapsed < stagger) return -1;
+        return Mathf.Min(5, (elapsed - stagger) / 4);
+    }
+
+    internal static Vector2 TravelFor(int index, Vector2 direction, Vector2 tangent, float sample)
+    {
+        float distance = index % 3 == 0 ? 8f + Mathf.Clamp01(sample) * 10f : 55f + Mathf.Clamp01(sample) * 45f;
+        return direction * distance + tangent * (Mathf.Clamp01(sample) * 12f - 6f);
+    }
+
+    internal static float EaseOut(float t)
+    {
+        t = Mathf.Clamp01(t);
+        return 1f - (1f - t) * (1f - t);
+    }
+
+    internal static float FadeAlpha(int age, int life) => Mathf.Clamp01((life - age) / 20f);
+
 
     internal RadianceDeathParticles(Player owner, FAtlasElement artwork)
     {
         this.owner = owner;
         this.artwork = artwork;
+        artworkFrames = RadianceDeathArtwork.Frames(artwork);
         game = owner?.room?.game;
         pos = lastPos = owner?.mainBodyChunk?.pos ?? Vector2.zero;
         for (int i = 0; i < particles.Length; i++)
@@ -201,13 +249,25 @@ internal sealed class RadianceDeathParticles : CosmeticSprite
             float angle = (float)(Random.NextDouble() * Mathf.PI * 2f);
             Vector2 direction = new(Mathf.Cos(angle), Mathf.Sin(angle));
             Vector2 tangent = new(-direction.y, direction.x);
+            float startSample = (float)Random.NextDouble();
+            float travelSample = (float)Random.NextDouble();
+            float tangentSample = (float)Random.NextDouble();
+            float sizeSample = (float)Random.NextDouble();
+            float rotation = (float)Random.NextDouble() * 360f;
+            int life = artworkFrames == null ? 34 + Random.Next(19) : 42 + Random.Next(11);
+            Vector2 start = artworkFrames == null
+                ? direction * (2f + startSample * 7f)
+                : direction * (startSample * 16f);
+            Vector2 travel = artworkFrames == null
+                ? direction * (10f + travelSample * 25f) + tangent * (tangentSample * 8f - 4f)
+                : TravelFor(i, direction, tangent, travelSample);
             particles[i] = new Particle
             {
-                Start = direction * (2f + (float)Random.NextDouble() * 7f),
-                Travel = direction * (10f + (float)Random.NextDouble() * 25f) + tangent * ((float)Random.NextDouble() * 8f - 4f),
-                Size = 2f + (float)Random.NextDouble() * 3f,
-                Rotation = (float)Random.NextDouble() * 360f,
-                Life = 34 + Random.Next(19)
+                Start = start,
+                Travel = travel,
+                Size = artworkFrames == null ? 2f + sizeSample * 3f : 22f + sizeSample * 18f,
+                Rotation = rotation,
+                Life = life
             };
         }
         Active.Add(this);
@@ -225,11 +285,26 @@ internal sealed class RadianceDeathParticles : CosmeticSprite
 
     public override void InitiateSprites(RoomCamera.SpriteLeaser leaser, RoomCamera camera)
     {
-        leaser.sprites = new FSprite[ParticleCount];
+        leaser.sprites = new FSprite[ParticleCount * (artworkFrames == null ? 1 : 2)];
         for (int i = 0; i < ParticleCount; i++)
-            leaser.sprites[i] = new FSprite(artwork?.name ?? "Futile_White")
-            { color = artwork == null ? Gold : Color.white, anchorX = .5f, anchorY = .5f };
-        AddToContainer(leaser, camera, artwork == null ? null : camera.ReturnFContainer("GrabShaders"));
+        {
+            if (artworkFrames == null)
+                leaser.sprites[i] = artwork == null
+                    ? new FSprite("Futile_White") { shader = camera.game.rainWorld.Shaders["FlatLight"], color = Gold, anchorX = .5f, anchorY = .5f }
+                    : new FSprite(artwork.name) { color = Color.white, anchorX = .5f, anchorY = .5f };
+            else
+            {
+                leaser.sprites[i] = new FSprite("Futile_White")
+                    { shader = camera.game.rainWorld.Shaders["FlatLight"], color = Gold, anchorX = .5f, anchorY = .5f };
+            }
+        }
+        if (artworkFrames != null)
+            for (int i = 0; i < ParticleCount; i++)
+                leaser.sprites[ParticleCount + i] = new FSprite(artworkFrames[0])
+                    { color = Color.white, anchorX = .5f, anchorY = .5f };
+        AddToContainer(leaser, camera, artworkFrames == null
+            ? (artwork == null ? null : camera.ReturnFContainer("GrabShaders"))
+            : camera.ReturnFContainer("Foreground"));
     }
 
     public override void DrawSprites(RoomCamera.SpriteLeaser leaser, RoomCamera camera, float timeStacker, Vector2 camPos)
@@ -241,13 +316,39 @@ internal sealed class RadianceDeathParticles : CosmeticSprite
         {
             Particle particle = particles[i];
             FSprite sprite = leaser.sprites[i];
-            float progress = Mathf.Clamp01(age / (float)particle.Life);
-            float alpha = 1f - progress;
-            sprite.isVisible = age < particle.Life;
-            sprite.SetPosition(center + particle.Start + particle.Travel * progress);
-            sprite.width = sprite.height = particle.Size * (.5f + .5f * alpha);
-            sprite.rotation = particle.Rotation;
-            sprite.alpha = alpha;
+            int stagger = i % 6;
+            int frame = AnimationFrame(age, stagger);
+            if (artworkFrames != null && artworkFrames.Length == 6)
+            {
+                if (frame >= 0) leaser.sprites[ParticleCount + i].element = artworkFrames[frame];
+            }
+            float rawProgress = Mathf.Clamp01(age / (float)particle.Life);
+            float progress = artworkFrames == null ? rawProgress : EaseOut(rawProgress);
+            float alpha = artworkFrames == null ? 1f - rawProgress : FadeAlpha(age, particle.Life);
+            if (artworkFrames == null)
+            {
+                sprite.isVisible = age < particle.Life;
+                sprite.SetPosition(center + particle.Start + particle.Travel * progress);
+                sprite.width = sprite.height = particle.Size * (.5f + .5f * alpha);
+                sprite.rotation = particle.Rotation;
+                sprite.alpha = alpha;
+            }
+            else
+            {
+                FSprite glow = leaser.sprites[i];
+                FSprite image = leaser.sprites[ParticleCount + i];
+                bool visible = frame >= 0 && age < particle.Life;
+                Vector2 p = center + particle.Start + particle.Travel * progress;
+                float size = particle.Size * (.72f + .28f * alpha);
+                glow.isVisible = visible;
+                image.isVisible = visible;
+                glow.SetPosition(p); image.SetPosition(p);
+                glow.width = glow.height = size * 1.5f;
+                image.width = image.height = size;
+                image.rotation = glow.rotation = particle.Rotation;
+                glow.alpha = alpha * .10f;
+                image.alpha = alpha * .85f;
+            }
         }
     }
 

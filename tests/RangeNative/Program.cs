@@ -24,6 +24,9 @@ internal static partial class Program
             ("Leviathan tail infection reaches real graphical tail and preserves range guards", MeditationEelVisualTailNative),
             ("Leviathan tail infection shares corrected geometry with death spores", EelTailDeathSpreadNative),
             ("Infection particles are denser and larger for Heavy without color changes", InfectionParticleDensityNative),
+            ("Heavy native attack damage scales once by source and only for attributed Heavy attackers", PlagueDamageScalingNative),
+            ("Heavy UnderwaterShock uses its actual owner, never stale killTag", PlagueElectricOwnerNative),
+            ("Heavy lizard and BigSpider active movement are 1.3x without cumulative speed", PlagueHeavyMovementNative),
             ("Infection particles actual production sprite preview", InfectionParticlePreviewNative),
             ("Darkness tier3 default eight second period and half second interruption freeze on pause", DarknessEightSecondGaspNative),
             ("Darkness gasp matches native body amplitudes without oxygen or physics mutations", DarknessGaspKinematicsNative),
@@ -44,6 +47,8 @@ internal static partial class Program
             ("B2 leaves other characters death pause flight and land untouched", SwimSpeedIsolationNative),
             ("B2 surface boost composes with unchanged darkness movement factors", SwimSpeedDarknessCompositionNative),
             ("B2 active EnergyCell preserves native cap without amplifying braking", SwimSpeedEnergyCellNative),
+            ("Special movement production jump and animation hooks scale only classified Radiance actions", SpecialMovementProductionHooksNative),
+            ("Inspector active skill damage", InspectorActiveSkillNativeDamageRoute),
             ("Darkness local body pose restores even when native drawing throws", DarknessBodyPoseNative),
 
             ("Darkness actual paid Orb uses its captured cost and damage", DarknessPaidOrbNative),
@@ -205,9 +210,12 @@ internal static partial class Program
                 // The native Deer.Update loop removes a disconnected entry rather than invoking link.Update.
                 if (!deer.playersInAntlers[0].playerDisconnected) throw new Exception("native deer would reapply attachment movement");
                 deer.playersInAntlers.RemoveAt(0);
-                Near(220,f.Owner.mainBodyChunk.pos.x); Near(2,f.Owner.mainBodyChunk.vel.x); Near(3,f.Owner.mainBodyChunk.vel.y);
+                Near(220,f.Owner.mainBodyChunk.pos.x); Near(0,f.Owner.mainBodyChunk.vel.x); Near(0,f.Owner.mainBodyChunk.vel.y);
             }),
             ("Successful teleport releases only native player-bound restraints", TeleportNativeRestraints),
+            ("Successful teleports clear both body velocities; failed teleports preserve them", TeleportVelocityNative),
+            ("Teleport gravity recovers over twenty effective frames with native physics and lifecycle boundaries", TeleportGravityNative),
+            ("Flying sword and HomingOrb prioritize live infection severity across selectors", TargetPriorityNative),
             ("Failed teleport leaves native deer attachment intact", () => {
                 var f=new Fixture(); OpenRoom(f.Room); Pair(f.Owner);
                 var deer=Bare<Deer>(); var link=Bare<Deer.PlayerInAntlers>();
@@ -2328,6 +2336,7 @@ internal static partial class Program
         internal static Func<RangeCreature,bool> InfectionProbe;
         internal static Func<Creature,bool> BeforeDamageProbe;
         internal int AcceptedHits;
+        internal BodyChunk LastSource;
         internal float LastDamage,LastStun,HealthBefore;
         internal Vector2? LastMomentum;
         internal global::Creature.DamageType LastType;
@@ -2336,7 +2345,7 @@ internal static partial class Program
         public override void Die(){base.dead=true;}
         public override void Violence(BodyChunk source,Vector2? momentum,BodyChunk hitChunk,PhysicalObject.Appendage.Pos appendage,DamageType type,float damage,float stun)
         {
-            AcceptedHits++; LastDamage=damage; LastStun=stun; LastMomentum=momentum; LastType=type; LastDamageType=type;
+            AcceptedHits++; LastSource=source; LastDamage=damage; LastStun=stun; LastMomentum=momentum; LastType=type; LastDamageType=type;
             WasInfectedBeforeDamage=BeforeDamageProbe?.Invoke(this)??false;
             InfectionAtHit=InfectionProbe?.Invoke(this)??WasInfectedBeforeDamage;
             var health=abstractCreature.state as HealthState; HealthBefore=health?.health??0; if(health!=null)health.health-=damage;
