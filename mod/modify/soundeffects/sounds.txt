@@ -9,3 +9,5 @@
 [ADD]theradiance_laserhit/vol=0.25/pitch=1/dopplerFac=0/ignoreEffects=1 : theradiance-laserhit
 [ADD]theradiance_meditationstart/vol=0.25/pitch=1/dopplerFac=0/ignoreEffects=1 : theradiance-meditationstart
 [ADD]theradiance_death/vol=0.35/pitch=1/dopplerFac=0/ignoreEffects=1 : theradiance-death
+
+[ADD]theradiance_dreamnail/vol=0.25/pitch=1/dopplerFac=0/ignoreEffects=1 : theradiance-dreamnail

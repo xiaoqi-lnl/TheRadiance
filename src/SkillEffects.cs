@@ -22,7 +22,8 @@ internal static class SkillEffectMath
         plague.ScopeSkillHit(creature, owner, () => {
             plague.ExplicitSkillHit(creature,owner);
             creature.SetKillTag(owner.abstractCreature);
-            creature.Violence(owner.mainBodyChunk, momentum, chunk, null, type, damage, 0f);
+            creature.Violence(SkillDamageSource.ForActiveHit(creature, owner),
+                SkillDamageSource.MomentumForActiveHit(creature, owner, momentum), chunk, null, type, damage, 0f);
         });
         return true;
     }

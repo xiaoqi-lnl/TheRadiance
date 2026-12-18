@@ -26,7 +26,8 @@ public enum SkillSoundEvent
     PlayerAppear,
     LaserHit,
     MeditationStart,
-    PlayerDeath
+    PlayerDeath,
+    DreamNail
 }
 
 /// <summary>Optional one-shot custom sounds for successful Radiance skill events.</summary>
@@ -96,7 +97,8 @@ public static class SkillAudio
         [SkillSoundEvent.PlayerAppear] = new("theradiance_appear"),
         [SkillSoundEvent.LaserHit] = new("theradiance_laserhit"),
         [SkillSoundEvent.MeditationStart] = new("theradiance_meditationstart"),
-        [SkillSoundEvent.PlayerDeath] = new("theradiance_death")
+        [SkillSoundEvent.PlayerDeath] = new("theradiance_death"),
+        [SkillSoundEvent.DreamNail] = new("theradiance_dreamnail")
     };
 
     private static readonly object Gate = new();
@@ -111,6 +113,7 @@ public static class SkillAudio
     private static bool nativeHookInstalled;
     private static string modRoot;
     private static ConfigEntry<bool> enabled;
+    internal static float DreamVolume => enabled?.Value == false ? 0f : masterVolume?.Value ?? 1f;
     private static ConfigEntry<float> masterVolume;
     private static Action<string> warning;
 

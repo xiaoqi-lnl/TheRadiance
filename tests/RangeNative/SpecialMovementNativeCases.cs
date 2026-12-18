@@ -14,11 +14,31 @@ internal static partial class Program
         SetConfig(plugin, "backflipVerticalMultiplier", 1.5f);
         SetConfig(plugin, "longJumpHorizontalMultiplier", 2f);
         SetConfig(plugin, "longJumpVerticalMultiplier", 1.5f);
+        SetConfig(plugin, "specialMovementPreset", "Rivulet");
 
         // Short slide-counter backflip uses the production Jump hook and scales launch/boost.
         var flip = CreateSwimmer(Player.AnimationIndex.None, 1f).Player;
         flip.standing = true; flip.slideCounter = 5; flip.bodyMode = Player.BodyModeIndex.Default;
         var flipHook = typeof(TheRadiance.Plugin).GetMethod("PlayerJump", Hidden);
+        var presetFlip = CreateSwimmer(Player.AnimationIndex.None, 1f).Player;
+        presetFlip.standing = true; presetFlip.slideCounter = 5; presetFlip.bodyMode = Player.BodyModeIndex.Default;
+        flipHook.Invoke(plugin, new object[] { (On.Player.orig_Jump)(p => {
+            p.animation = Player.AnimationIndex.Flip; p.slideCounter = 0;
+            p.bodyChunks[0].vel = new Vector2(3f, 9f); p.bodyChunks[1].vel = new Vector2(2f, 7f); p.jumpBoost = 5f;
+        }), presetFlip });
+        Near(6f, presetFlip.bodyChunks[0].vel.x); Near(18f, presetFlip.bodyChunks[0].vel.y);
+        Near(4f, presetFlip.bodyChunks[1].vel.x); Near(15f, presetFlip.bodyChunks[1].vel.y); Near(13.5f, presetFlip.jumpBoost);
+        SetConfig(plugin, "backflipHorizontalMultiplier", 1f); SetConfig(plugin, "backflipVerticalMultiplier", 1f);
+        SetConfig(plugin, "specialMovementPreset", "Current");
+        var currentFlip = CreateSwimmer(Player.AnimationIndex.None, 1f).Player;
+        currentFlip.standing = true; currentFlip.slideCounter = 5; currentFlip.bodyMode = Player.BodyModeIndex.Default;
+        flipHook.Invoke(plugin, new object[] { (On.Player.orig_Jump)(p => {
+            p.animation = Player.AnimationIndex.Flip; p.slideCounter = 0;
+            p.bodyChunks[0].vel = new Vector2(3f, 9f); p.bodyChunks[1].vel = new Vector2(2f, 7f); p.jumpBoost = 5f;
+        }), currentFlip });
+        Near(3f, currentFlip.bodyChunks[0].vel.x); Near(9f, currentFlip.bodyChunks[0].vel.y);
+        Near(2f, currentFlip.bodyChunks[1].vel.x); Near(7f, currentFlip.bodyChunks[1].vel.y); Near(5f, currentFlip.jumpBoost);
+        SetConfig(plugin, "backflipHorizontalMultiplier", 2f); SetConfig(plugin, "backflipVerticalMultiplier", 1.5f);
         flipHook.Invoke(plugin, new object[] { (On.Player.orig_Jump)(p => {
             p.animation = Player.AnimationIndex.Flip; p.slideCounter = 0;
             p.bodyChunks[0].vel = new Vector2(3f, 4f); p.bodyChunks[1].vel = new Vector2(2f, 3f); p.jumpBoost = 4f;
@@ -75,6 +95,22 @@ internal static partial class Program
         }), charged });
         Near(10f, charged.bodyChunks[0].vel.x); Near(6f, charged.bodyChunks[0].vel.y);
         Near(9f, charged.bodyChunks[1].vel.x); Near(8f, charged.bodyChunks[1].vel.y); Near(9f, charged.jumpBoost);
+
+        // Rivulet horizontal charge bonus is based on the native second-chunk +4 y impulse,
+        // then existing 2x user tuning scales both native +9 x and the +3 baseline bonus.
+        SetConfig(plugin, "specialMovementPreset", "Rivulet");
+        SetConfig(plugin, "longJumpHorizontalMultiplier", 2f);
+        var rivuletCharged = CreateSwimmer(Player.AnimationIndex.None, 1f).Player;
+        rivuletCharged.standing = false; rivuletCharged.superLaunchJump = 20; rivuletCharged.jumpBoost = 3f;
+        rivuletCharged.bodyChunks[0].vel = new Vector2(0f, 3f); rivuletCharged.bodyChunks[1].vel = new Vector2(0f, 2f);
+        rivuletCharged.bodyChunks[0].pos.x = 10f; rivuletCharged.bodyChunks[1].pos.x = 0f;
+        flipHook.Invoke(plugin, new object[] { (On.Player.orig_Jump)(p => {
+            p.bodyChunks[0].vel.y += 2f; p.bodyChunks[1].vel.y += 4f;
+            p.bodyChunks[0].vel.x += 9f; p.bodyChunks[1].vel.x += 9f;
+            p.superLaunchJump = 0; p.animation = Player.AnimationIndex.None; p.jumpBoost = 6f;
+        }), rivuletCharged });
+        Near(24f, rivuletCharged.bodyChunks[0].vel.x); Near(24f, rivuletCharged.bodyChunks[1].vel.x);
+        SetConfig(plugin, "specialMovementPreset", "Current");
 
         // Non-neutral animation can use the same native generic long-jump success branch.
         var crouchedLong = CreateSwimmer(Player.AnimationIndex.DownOnFours, 1f).Player;

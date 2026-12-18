@@ -711,7 +711,13 @@ internal sealed class PlagueSystem
                     EnsureEyes(host, creature);
                     UpdateHeavyTransition(host, creature);
                     if (host.State.HeavyWindowRemaining > 0m && host.WindowStartedUpdate == updateSerial) continue;
-                    int pulses = host.State.Advance(1d / 40d, true, true);
+                    int pulses = host.State.Advance(1d / 40d, true, true, out int protectedFaithTicks);
+                    if (protectedFaithTicks > 0)
+                    {
+                        var snapshot = PlagueRewardRules.Snapshot(host.State.Severity);
+                        GiveFaith(host.Owner, protectedFaithTicks * PlagueRewardRules.Apply(pulseFaith, snapshot),
+                            creature.room, creature.mainBodyChunk.pos, 2);
+                    }
                     for (int i = 0; i < pulses && !creature.dead; i++) DamagePulse(host, creature);
                 }
             }

@@ -48,6 +48,7 @@ internal static partial class Program
             ("B2 surface boost composes with unchanged darkness movement factors", SwimSpeedDarknessCompositionNative),
             ("B2 active EnergyCell preserves native cap without amplifying braking", SwimSpeedEnergyCellNative),
             ("Special movement production jump and animation hooks scale only classified Radiance actions", SpecialMovementProductionHooksNative),
+            ("Inspector active skill damage", InspectorActiveSkillNativeDamageRoute),
             ("Darkness local body pose restores even when native drawing throws", DarknessBodyPoseNative),
 
             ("Darkness actual paid Orb uses its captured cost and damage", DarknessPaidOrbNative),
@@ -2335,6 +2336,7 @@ internal static partial class Program
         internal static Func<RangeCreature,bool> InfectionProbe;
         internal static Func<Creature,bool> BeforeDamageProbe;
         internal int AcceptedHits;
+        internal BodyChunk LastSource;
         internal float LastDamage,LastStun,HealthBefore;
         internal Vector2? LastMomentum;
         internal global::Creature.DamageType LastType;
@@ -2343,7 +2345,7 @@ internal static partial class Program
         public override void Die(){base.dead=true;}
         public override void Violence(BodyChunk source,Vector2? momentum,BodyChunk hitChunk,PhysicalObject.Appendage.Pos appendage,DamageType type,float damage,float stun)
         {
-            AcceptedHits++; LastDamage=damage; LastStun=stun; LastMomentum=momentum; LastType=type; LastDamageType=type;
+            AcceptedHits++; LastSource=source; LastDamage=damage; LastStun=stun; LastMomentum=momentum; LastType=type; LastDamageType=type;
             WasInfectedBeforeDamage=BeforeDamageProbe?.Invoke(this)??false;
             InfectionAtHit=InfectionProbe?.Invoke(this)??WasInfectedBeforeDamage;
             var health=abstractCreature.state as HealthState; HealthBefore=health?.health??0; if(health!=null)health.health-=damage;

@@ -5,6 +5,22 @@ using TheRadiance;
 internal static class PlagueHeavyWindowCases
 {
     internal static readonly (string Name, Action Test)[] Cases = {
+        ("Protected heavy infection pays eight faith ticks without damage", () => {
+            var s = new PlagueState();
+            s.TryUpgradeToHeavy();
+            s.TryStartHeavyWindow();
+            double total = 0;
+            for (int frame = 1; frame <= 320; frame++) {
+                s.Advance(1, false, true, out int paused);
+                s.Advance(1, true, false, out int absent);
+                int damage = s.Advance(0.025, true, true, out int ticks);
+                if (paused != 0 || absent != 0 || damage != 0 || ticks != (frame % 40 == 0 ? 1 : 0))
+                    throw new Exception($"wrong protected tick at {frame}");
+                total += ticks * PlagueRewardRules.Apply(1, PlagueRewardRules.Snapshot(s.Severity));
+            }
+            if (total != 12 || s.Advance(1, true, true, out int extra) != 1 || extra != 0)
+                throw new Exception("incorrect reward or duplicate tick after protection");
+        }),
         ("C plague state clock: one transition, 320 valid steps, frozen time and fresh pulse phase", () => {
             var s = new PlagueState();
             s.Advance(0.975, true, true);

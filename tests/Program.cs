@@ -284,6 +284,8 @@ var cases = new (string, Action)[] {
  .Concat(ProgressionCases.Cases)
  .Concat(SwordGrowthCases.Cases)
  .Concat(PlagueSeverityCases.Cases)
+ .Concat(OracleDialogueCases.Cases)
+ .Concat(DreamCases.Cases)
  .Concat(PlagueHeavyWindowCases.Cases)
  .Concat(PlagueRewardCases.Cases)
  .Concat(TeleportStateCases.Cases)

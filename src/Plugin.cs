@@ -14,7 +14,7 @@ namespace TheRadiance;
 [BepInPlugin(ModId, "The Radiance", "0.6.5")]
 [BepInDependency("slime-cubed.slugbase")]
 [BepInDependency("dressmyslugcat", BepInDependency.DependencyFlags.SoftDependency)]
-public sealed class Plugin : BaseUnityPlugin
+public sealed partial class Plugin : BaseUnityPlugin
 {
     public const string ModId = "local.theradiance";
     internal const double DefaultFaceLaserFaithCost = 6d;
@@ -36,6 +36,7 @@ public sealed class Plugin : BaseUnityPlugin
     private ConfigEntry<double> meditationRecovery;
     private ConfigEntry<float> selfGlowTier1To3Radius, selfGlowTier4To6Radius, selfGlowTier7To9Radius, selfGlowTier10Radius;
     private ConfigEntry<float> jumpMultiplier;
+    private ConfigEntry<string> specialMovementPreset;
     private ConfigEntry<float> slideSpeedMultiplier, slideDistanceMultiplier;
     private ConfigEntry<float> backflipHorizontalMultiplier, backflipVerticalMultiplier;
     private ConfigEntry<float> longJumpHorizontalMultiplier, longJumpVerticalMultiplier;
@@ -111,6 +112,8 @@ public sealed class Plugin : BaseUnityPlugin
             new ConfigDescription("Radiance's own-light radius in room pixels at tier 10.", new AcceptableValueRange<float>(50f, 1000f)));
         jumpMultiplier = Config.Bind("Movement", "JumpMultiplier", JumpTuning.DefaultMultiplier,
             new ConfigDescription("Normal standing jump vertical launch/held boost multiplier; 1 restores vanilla. Special slide jumps use their own multipliers.", new AcceptableValueRange<float>(0.5f, 3f)));
+        specialMovementPreset = Config.Bind("Movement", "SpecialMovementPreset", "Current",
+            new ConfigDescription("Special-action baseline: Current preserves existing Radiance tuning; Rivulet borrows Rivulet's stronger action impulses. Other movement and identity are unchanged.", new AcceptableValueList<string>("Current", "Rivulet")));
         slideSpeedMultiplier = Config.Bind("Movement", "SlideSpeedMultiplier", SpecialMovementTuning.DefaultMultiplier,
             new ConfigDescription("Radiance belly-slide horizontal propulsion impulse multiplier; 1 keeps the native impulse. Not a whole-velocity multiplier.", new AcceptableValueRange<float>(0.5f, 3f)));
         slideDistanceMultiplier = Config.Bind("Movement", "SlideDistanceMultiplier", SpecialMovementTuning.DefaultMultiplier,
@@ -251,6 +254,9 @@ public sealed class Plugin : BaseUnityPlugin
         On.RainWorldGame.Update += TeleportGameUpdate;
         On.RainWorldGame.ShutDownProcess += TeleportShutdown;
         On.Player.Jump += PlayerJump;
+        AttachDialogues();
+        dreamKey=Config.Bind("Dream","Key",KeyCode.E,"Hold to read; down to set a gate, up to return.");
+        On.OverWorld.WorldLoaded += DreamWorldLoaded;
         On.Creature.Violence += CreatureViolence;
         On.Player.CanIPickThisUp += CanPickUp;
         On.Player.ctor += PlayerCtor;
@@ -319,6 +325,9 @@ public sealed class Plugin : BaseUnityPlugin
         On.RainWorldGame.Update -= TeleportGameUpdate;
         On.RainWorldGame.ShutDownProcess -= TeleportShutdown;
         On.Player.Jump -= PlayerJump;
+        On.OverWorld.WorldLoaded -= DreamWorldLoaded;
+        EndDream();journey=null;DisposeDreamAudio();
+        DetachDialogues();
         On.Creature.Violence -= CreatureViolence;
         On.Player.CanIPickThisUp -= CanPickUp;
         On.Player.ctor -= PlayerCtor;
@@ -460,6 +469,7 @@ public sealed class Plugin : BaseUnityPlugin
                     self.room.game.pauseMenu != null, self.room.game.pauseUpdate, self.room.game.GamePaused));
             }
         }
+        if(self==dreamPlayer && self.dead)EndDream();
         if (!IsRadiance(self)) { if (self != null) teleport?.ClearGravityRamp(self); orig(self, eu); return; }
         FlightState flight = flightStates.GetValue(self.abstractCreature, _ => new FlightState());
         if (HasFlightSupport(self)) flight.Cancel();
@@ -476,7 +486,7 @@ public sealed class Plugin : BaseUnityPlugin
         darkness?.TickPaid(self, SimulationStep, active, supportedAfterNative, flight, faith);
         bool interrupted=darkness?.ControlsInterrupted(self)==true;
         Options.ControlSetup gestureControls = FaceLaserInput.ControlsFor(self);
-        bool meditationDown = FaceLaserInput.IsDown(meditationKey.Value);
+        bool meditationDown = !DreamBusy() && FaceLaserInput.IsDown(meditationKey.Value);
         bool sharedMeditationGrab = KeyboardGrabBinding(self,gestureControls) == meditationKey.Value;
         bool gestureCanRun = active && !simulationFrozen && !interrupted && self.Consious && !self.dead
             && !self.inShortcut && !self.enteringShortCut.HasValue && self.grabbedBy.Count == 0
@@ -647,7 +657,12 @@ public sealed class Plugin : BaseUnityPlugin
             || (self.mainBodyChunk.pos-self.mainBodyChunk.lastPos).sqrMagnitude>1f || (self.bodyChunks[1].pos-self.bodyChunks[1].lastPos).sqrMagnitude>1f;
         bool hasTier = DivineProgression.TryGetTier(self, out int currentTier);
         bool airborneMeditation = hasTier && SkillLearningRules.AllowsAirborneMeditation(currentTier) && !IsGrounded(self);
-        bool meditate=active && !teleportBusyDuringUpdate && !interrupted && (!flight.IsFlying || airborneMeditation) && !attacking && !input.BlockMeditation && !laserState.IsActive
+        if(!simulationFrozen)
+        {
+            try { TickDream(self,faith,interrupted || teleportBusyDuringUpdate || attacking || laserState.IsActive || skills.Cast!=SkillIntent.None); }
+            catch(Exception error){ DreamError(error); }
+        }
+        bool meditate=!DreamBusy() && active && !teleportBusyDuringUpdate && !interrupted && (!flight.IsFlying || airborneMeditation) && !attacking && !input.BlockMeditation && !laserState.IsActive
             && input.Intent!=SkillIntent.FaceLaser && MeditationGestureAllows(sharedGesture) && self.Consious && (!moving || airborneMeditation)
             && !self.inShortcut && !self.enteringShortCut.HasValue && self.grabbedBy.Count==0;
         bool depleted=faith.Tick(SimulationStep,active,meditate,meditationRecovery.Value);
@@ -940,10 +955,12 @@ public sealed class Plugin : BaseUnityPlugin
                 }
         orig(self);
         meditationPresentation?.Update(self);
+        try { DreamUpdate(self); } catch(Exception error){ DreamError(error); }
     }
 
     private void RainWorldGameShutDownProcess(On.RainWorldGame.orig_ShutDownProcess orig, RainWorldGame self)
     {
+        EndDream();journey=null;dreamFailed=false;
         ClearRadianceDeaths(self);
         RadianceDeathParticles.Clear(self);
         meditationPresentation?.ClearSession(self);
@@ -1039,6 +1056,27 @@ public sealed class Plugin : BaseUnityPlugin
             || player.abstractCreature == null || !states.TryGetValue(player.abstractCreature, out FaithState state))
         {
             orig(self, sLeaser, rCam, timeStacker, camPos);
+            return;
+        }
+
+        if (player==dreamPlayer && (words!=null || (dreamInput.Mode==DreamAction.Read && dreamFile!=null)))
+        {
+            int closed=player.eyesClosedTime, blink=self.blink;
+            var look=self.lookDirection;
+            var last=self.lastLookDir;
+            try
+            {
+                player.eyesClosedTime=0;
+                self.blink=0;
+                var delta=DreamOrigin-player.mainBodyChunk.pos;
+                if(delta.sqrMagnitude>1) self.lastLookDir=self.lookDirection=delta.normalized;
+                orig(self,sLeaser,rCam,timeStacker,camPos);
+            }
+            finally
+            {
+                player.eyesClosedTime=closed; self.blink=blink;
+                self.lookDirection=look; self.lastLookDir=last;
+            }
             return;
         }
 
@@ -1144,6 +1182,9 @@ public sealed class Plugin : BaseUnityPlugin
         orig(self);
     }
 
+    private float SpecialMoveFactor(Player player) =>
+        player.room?.game?.IsStorySession == true ? (float)(darkness?.MovementMultiplier(player) ?? 1) : 1f;
+
     private void PlayerMovementUpdate(On.Player.orig_MovementUpdate orig,Player self,bool eu)
     {
         bool affects=IsRadiance(self)&&self.room?.game?.IsStorySession==true&&!self.dead;
@@ -1187,13 +1228,17 @@ public sealed class Plugin : BaseUnityPlugin
                 self.surfaceFriction = nativeFriction;
             if (tuneBellySlide && nativeUpdateCompleted && self.animation == Player.AnimationIndex.BellySlide)
             {
+                var preset = ReadSpecialMovementPreset();
                 float shortImpulse = 18.1f, longImpulse = 14f;
                 if (slideIsRivulet) { shortImpulse = 25f; longImpulse = 20f; }
                 else if (slideIsGourmand) { shortImpulse = slideGourmandExhausted ? 14f : 45f; longImpulse = slideGourmandExhausted ? 10f : 40f; }
                 else if (slideIsSlugpup) { shortImpulse = 9f; longImpulse = 7f; }
-                float impulse = (slideIsLong ? longImpulse : shortImpulse)
-                    * slideRollDirection * Mathf.Sin(slideRollCounter / (slideIsLong ? 39f : 15f) * Mathf.PI);
-                float addedImpulse = SpecialMovementTuning.SlidePropulsionDelta(impulse, slideSpeedMultiplier.Value);
+                float nativeAmplitude = slideIsLong ? longImpulse : shortImpulse;
+                float targetAmplitude = SpecialMovementTuning.SlideTargetAmplitude(nativeAmplitude, slideIsLong, preset,
+                    slideIsRivulet || slideIsGourmand || slideIsSlugpup);
+                float addedImpulse = SpecialMovementTuning.SlideCorrection(nativeAmplitude, targetAmplitude,
+                    slideSpeedMultiplier.Value, SpecialMoveFactor(self)) * slideRollDirection
+                    * Mathf.Sin(slideRollCounter / (slideIsLong ? 39f : 15f) * Mathf.PI);
                 if (slidePropulsionIsFrictioned) addedImpulse *= effectiveSlideFriction;
                 self.bodyChunks[0].vel.x += addedImpulse;
             }
@@ -1241,6 +1286,7 @@ public sealed class Plugin : BaseUnityPlugin
 
     private void PlayerJump(On.Player.orig_Jump orig, Player self)
     {
+        var preset = IsRivuletPreset(self) ? SpecialMovementTuning.Preset.Rivulet : SpecialMovementTuning.Preset.Current;
         bool radiance = IsRadiance(self) && !self.dead;
         bool jumpUsesGenericMovement = self.bodyMode != Player.BodyModeIndex.WallClimb
             && self.bodyMode != Player.BodyModeIndex.CorridorClimb;
@@ -1273,30 +1319,54 @@ public sealed class Plugin : BaseUnityPlugin
             && self.superLaunchJump == 0 && self.jumpBoost == 6f;
         if (bellyBackflip || slideCounterBackflip)
         {
-            if (backflipHorizontalMultiplier.Value == 1f && backflipVerticalMultiplier.Value == 1f) return;
+            float movement = SpecialMoveFactor(self);
+            float xMultiplier = backflipHorizontalMultiplier.Value * (bellyBackflip ? SpecialMovementTuning.WhiplashX(preset) : 1f);
+            bool preservePainFlip = self.PainJumps && slideCounterBackflip;
+            float firstVertical = backflipVerticalMultiplier.Value * (bellyBackflip ? SpecialMovementTuning.WhiplashY(preset, 0) : preservePainFlip ? 1f : SpecialMovementTuning.BackflipY(preset, 0));
+            float secondVertical = backflipVerticalMultiplier.Value * (bellyBackflip ? SpecialMovementTuning.WhiplashY(preset, 1) : preservePainFlip ? 1f : SpecialMovementTuning.BackflipY(preset, 1));
+            if (bellyBackflip) xMultiplier *= movement;
+            else if (movement != 1f)
+            {
+                self.bodyChunks[0].vel.x = SpecialMovementTuning.TurnFlipX(firstBefore.x, self.bodyChunks[0].vel.x, movement);
+                self.bodyChunks[1].vel.x = SpecialMovementTuning.TurnFlipX(secondBefore.x, self.bodyChunks[1].vel.x, movement);
+            }
+            firstVertical *= movement;
+            secondVertical *= movement;
+            if (movement == 1f && xMultiplier == 1f && firstVertical == 1f && secondVertical == 1f) return;
             SpecialMovementTuning.ScaleAxes(ref self.bodyChunks[0].vel.x, ref self.bodyChunks[0].vel.y,
-                backflipHorizontalMultiplier.Value, backflipVerticalMultiplier.Value);
+                xMultiplier, firstVertical);
             SpecialMovementTuning.ScaleAxes(ref self.bodyChunks[1].vel.x, ref self.bodyChunks[1].vel.y,
-                backflipHorizontalMultiplier.Value, backflipVerticalMultiplier.Value);
-            if (self.jumpBoost > 0f) self.jumpBoost *= backflipVerticalMultiplier.Value;
+                xMultiplier, secondVertical);
+            if (self.jumpBoost > 0f) self.jumpBoost *= backflipVerticalMultiplier.Value * SpecialMovementTuning.BackflipBoost(preset);
             return;
         }
         if (slideJump || chargedLongJump || rollLaunch)
         {
-            if (longJumpHorizontalMultiplier.Value == 1f && longJumpVerticalMultiplier.Value == 1f) return;
+            float movement = SpecialMoveFactor(self);
+            float hx = longJumpHorizontalMultiplier.Value * movement * (slideJump ? SpecialMovementTuning.SlideJumpX(preset) : rollLaunch ? SpecialMovementTuning.RollLaunchX(preset) : 1f);
+            float vy = longJumpVerticalMultiplier.Value * movement * (slideJump ? SpecialMovementTuning.SlideJumpY(preset) : 1f);
+            if ((!chargedLongJump || preset != SpecialMovementTuning.Preset.Rivulet) && hx == 1f && vy == 1f && longJumpVerticalMultiplier.Value == 1f) return;
             if (slideJump || rollLaunch)
             {
                 SpecialMovementTuning.ScaleAxes(ref self.bodyChunks[0].vel.x, ref self.bodyChunks[0].vel.y,
-                    longJumpHorizontalMultiplier.Value, longJumpVerticalMultiplier.Value);
+                    hx, vy);
                 SpecialMovementTuning.ScaleAxes(ref self.bodyChunks[1].vel.x, ref self.bodyChunks[1].vel.y,
-                    longJumpHorizontalMultiplier.Value, longJumpVerticalMultiplier.Value);
+                    hx, vy);
             }
             else
             {
+                float nativeSecondYDelta = self.bodyChunks[1].vel.y - secondBefore.y;
+                float rivuletBonus = !self.PainJumps ? SpecialMovementTuning.ChargedJumpXBonus(preset, nativeSecondYDelta) : 0f;
+                float direction = self.bodyChunks[0].pos.x > self.bodyChunks[1].pos.x ? 1f : -1f;
+                if (rivuletBonus != 0f)
+                {
+                    self.bodyChunks[0].vel.x += direction * rivuletBonus;
+                    self.bodyChunks[1].vel.x += direction * rivuletBonus;
+                }
                 SpecialMovementTuning.ScaleDelta(firstBefore.x, firstBefore.y, ref self.bodyChunks[0].vel.x, ref self.bodyChunks[0].vel.y,
-                    longJumpHorizontalMultiplier.Value, longJumpVerticalMultiplier.Value);
+                    hx, vy);
                 SpecialMovementTuning.ScaleDelta(secondBefore.x, secondBefore.y, ref self.bodyChunks[1].vel.x, ref self.bodyChunks[1].vel.y,
-                    longJumpHorizontalMultiplier.Value, longJumpVerticalMultiplier.Value);
+                    hx, vy);
                 self.jumpBoost *= longJumpVerticalMultiplier.Value;
             }
             return;
@@ -1310,6 +1380,12 @@ public sealed class Plugin : BaseUnityPlugin
         self.bodyChunks[1].vel.y = secondY;
         self.jumpBoost = boost;
     }
+    private SpecialMovementTuning.Preset ReadSpecialMovementPreset()
+    {
+        return string.Equals(specialMovementPreset?.Value, "Rivulet", StringComparison.OrdinalIgnoreCase)
+            ? SpecialMovementTuning.Preset.Rivulet : SpecialMovementTuning.Preset.Current;
+    }
+    private bool IsRivuletPreset(Player player) => ReadSpecialMovementPreset() == SpecialMovementTuning.Preset.Rivulet && !player.isRivulet;
     private static bool CanPickUp(On.Player.orig_CanIPickThisUp orig, Player self, PhysicalObject item) =>
         !IsRadiance(self) && orig(self, item);
 

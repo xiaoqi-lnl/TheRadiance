@@ -238,7 +238,9 @@ internal sealed class FlyingSword : CosmeticSprite, SharedPhysics.IProjectileTra
             {
                 BeforeHit?.Invoke(creature, owner);
                 creature.SetKillTag(owner.abstractCreature);
-                creature.Violence(owner.mainBodyChunk, vel.normalized * 4f, chunk, null, Creature.DamageType.Stab, damage, 20f);
+                Vector2? momentum = SkillDamageSource.MomentumForActiveHit(creature, owner, vel.normalized * 4f);
+                creature.Violence(SkillDamageSource.ForActiveHit(creature, owner), momentum, chunk, null,
+                    Creature.DamageType.Stab, damage, 20f);
             }
             if (HitScope != null) HitScope(creature, owner, ApplyHit);
             else ApplyHit();
