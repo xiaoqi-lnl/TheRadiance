@@ -9,18 +9,45 @@ internal sealed class PlagueRingArt
     internal const float DefaultRotation = 15f;
     internal const string DefaultAuraImage = "illustrations/radiance_aura.png";
     internal const string DefaultDeathImage = "illustrations/radiance_death_ring.png";
+    internal const string DefaultMeditationScreamImage = "illustrations/radiance_meditation_scream.png";
     internal readonly float RotationDegreesPerSecond;
-    private readonly string auraPath, deathPath;
+    private readonly string auraPath, deathPath, screamPath;
     private readonly Action<string> log;
+    private readonly Func<string, string> resolve;
+    private readonly Func<string, string, FAtlasElement> loadElement;
     private FAtlasElement auraElement, deathElement;
     private bool auraAttempted, deathAttempted;
+    private FAtlasElement screamElement;
+    private bool screamAttempted;
 
     internal PlagueRingArt(string auraPath, string deathPath, float rotationDegreesPerSecond, Action<string> log)
+        : this(auraPath, deathPath, rotationDegreesPerSecond, log, DefaultMeditationScreamImage) { }
+
+    internal PlagueRingArt(string auraPath, string deathPath, float rotationDegreesPerSecond, Action<string> log,
+        string screamPath)
+        : this(auraPath, deathPath, rotationDegreesPerSecond, log, screamPath, null, null) { }
+
+    internal PlagueRingArt(string auraPath, string deathPath, float rotationDegreesPerSecond, Action<string> log,
+        string screamPath, Func<string, string> resolve, Func<string, string, FAtlasElement> loadElement)
     {
         this.auraPath = auraPath;
         this.deathPath = deathPath;
         RotationDegreesPerSecond = rotationDegreesPerSecond;
         this.log = log;
+        this.screamPath = screamPath;
+        this.resolve = resolve ?? AssetManager.ResolveFilePath;
+        this.loadElement = loadElement ?? LoadElement;
+    }
+
+    internal FAtlasElement GetScreamElement()
+    {
+        if (!screamAttempted)
+        {
+            screamAttempted = true;
+            if (!string.IsNullOrWhiteSpace(screamPath))
+                screamElement = Load(screamPath, "theradiance_meditation_scream_v1", "expanding program ring");
+        }
+        return screamElement;
     }
 
     internal FAtlasElement GetElement(bool death)
@@ -42,17 +69,33 @@ internal sealed class PlagueRingArt
         return auraElement;
     }
 
-    private FAtlasElement Load(string image, string atlasName)
+    private FAtlasElement Load(string image, string atlasName, string fallback = "thin range ring")
+    {
+        try
+        {
+            string path = resolve(image);
+            if (!File.Exists(path))
+            {
+                log?.Invoke($"Ring artwork missing: {image}; using the {fallback} fallback. Add a square transparent PNG and restart.");
+                return null;
+            }
+            FAtlasElement element = loadElement(path, atlasName);
+            if (element == null || element.sourceSize.x <= 0 || element.sourceSize.x != element.sourceSize.y)
+                throw new InvalidDataException("Expected one square ring image.");
+            return element;
+        }
+        catch (Exception error)
+        {
+            log?.Invoke($"Ring artwork unavailable: {image}; using the {fallback} fallback. {error.Message}");
+            return null;
+        }
+    }
+
+    private static FAtlasElement LoadElement(string path, string atlasName)
     {
         Texture2D decoded = null;
         try
         {
-            string path = AssetManager.ResolveFilePath(image);
-            if (!File.Exists(path))
-            {
-                log?.Invoke($"Ring artwork missing: {image}; keeping the thin range ring. Add a square transparent PNG and restart.");
-                return null;
-            }
             FAtlas atlas;
             if (Futile.atlasManager.DoesContainAtlas(atlasName)) atlas = Futile.atlasManager.GetAtlasWithName(atlasName);
             else
@@ -66,20 +109,10 @@ internal sealed class PlagueRingArt
                 atlas = Futile.atlasManager.LoadAtlasFromTexture(atlasName, decoded, false);
                 decoded = null; // Atlas owns the uploaded texture; reuse it until the game exits.
             }
-            if (atlas.elements.Count != 1 || atlas.elements[0].sourceSize.x <= 0 ||
-                atlas.elements[0].sourceSize.x != atlas.elements[0].sourceSize.y)
-                throw new InvalidDataException("Expected one square ring image.");
+            if (atlas.elements.Count != 1) throw new InvalidDataException("Expected one image in the ring atlas.");
             return atlas.elements[0];
         }
-        catch (Exception error)
-        {
-            log?.Invoke($"Ring artwork unavailable: {image}; keeping the thin range ring. {error.Message}");
-            return null;
-        }
-        finally
-        {
-            if (decoded != null) UnityEngine.Object.Destroy(decoded);
-        }
+        finally { if (decoded != null) UnityEngine.Object.Destroy(decoded); }
     }
 
     internal static bool HasVisiblePixels(Color32[] pixels)

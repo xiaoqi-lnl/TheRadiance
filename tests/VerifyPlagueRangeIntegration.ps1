@@ -26,6 +26,8 @@ try {
         if ((Calls $method 'ClearRings').Count -ne 1) { throw "$name must clear every owned range marker." }
     }
     if ((Calls $death 'EmitBurst').Count -ne 1 -or (Calls $burst 'TrackRing').Count -ne 1) { throw 'Death markers need ownership until they expire or the plugin detaches.' }
+    $scream = $system.Methods | Where-Object Name -eq 'MeditationScream'
+    if ((Calls $scream 'TrackRing').Count -ne 1) { throw 'Meditation scream markers need the same teardown ownership as other rings.' }
     $update = $system.Methods | Where-Object Name -eq 'GameUpdate'
     if ((Calls $update 'PruneRings').Count -ne 1) { throw 'Expired markers must release tracked references during normal simulation.' }
     $plugin = $assembly.MainModule.Types | Where-Object Name -eq 'Plugin'
@@ -41,7 +43,7 @@ try {
         if ($constructors.Count -ne 1) { throw ($entry[0] + ' must forward art to the created ring.') }
     }
     $art = $assembly.MainModule.Types | Where-Object Name -eq 'PlagueRingArt'
-    $load = $art.Methods | Where-Object Name -eq 'Load'
+    $load = $art.Methods | Where-Object Name -eq 'LoadElement'
     $visible = Calls $load 'HasVisiblePixels'
     $upload = Calls $load 'LoadAtlasFromTexture'
     if ($visible.Count -ne 1 -or $upload.Count -ne 1 -or $visible[0].Offset -ge $upload[0].Offset) {

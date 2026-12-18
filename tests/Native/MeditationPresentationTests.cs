@@ -29,7 +29,9 @@ internal static class MeditationPresentationTests
         Equal(false, Edge(a, false, false, 10));
         Equal(true, Edge(a, false, true, 10));
         Equal(false, Edge(b, false, true, 9));
+        Equal(true, Get(b, "BeganMeditating")); // valid entry does not depend on tier-10 presentation.
         Equal(false, Edge(b, false, true, 10)); // upgrade while meditating
+        Equal(false, Get(b, "BeganMeditating"));
         Equal(true, Get(b, "WantsPresentation"));
         Equal(false, Edge(b, false, true, 9));
         Equal(false, Get(b, "WantsPresentation"));
