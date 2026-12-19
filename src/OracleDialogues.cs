@@ -148,6 +148,12 @@ public sealed partial class Plugin
         room?.game?.IsStorySession == true && room.game.StoryCharacter?.value == CharacterId;
     private static bool MothAtPebbles(SSOracleBehavior o) =>
         o.oracle?.ID == Oracle.OracleID.SS && MothStory(o.oracle.room);
+    private static bool IsOracleInfectedSafe(Oracle oracle)
+    {
+        if (oracle == null || OracleInfectionQuery == null) return false;
+        try { return OracleInfectionQuery(oracle); }
+        catch { return false; }
+    }
 
     // Distinguish a hostile greeting from a reaction to e.g. a weapon hit.
     private SSOracleBehavior seeingMoth;
@@ -155,7 +161,13 @@ public sealed partial class Plugin
     {
         var previous = seeingMoth;
         seeingMoth = MothAtPebbles(self) ? self : null;
-        try { orig(self); }
+        try
+        {
+            orig(self);
+            if (MothAtPebbles(self) && IsOracleInfectedSafe(self.oracle) &&
+                self.action == SSOracleBehavior.Action.ThrowOut_SecondThrowOut)
+                self.getToWorking = 1f;
+        }
         finally { seeingMoth = previous; }
     }
 
@@ -167,7 +179,16 @@ public sealed partial class Plugin
             if (self.action == SSOracleBehavior.Action.MeetWhite_Shocked &&
                 (next == SSOracleBehavior.Action.MeetWhite_Curious || next == SSOracleBehavior.Action.General_GiveMark))
                 next = SSOracleBehavior.Action.General_MarkTalk;
-            if (seeingMoth == self && next == SSOracleBehavior.Action.ThrowOut_KillOnSight)
+            if (IsOracleInfectedSafe(self.oracle))
+            {
+                if (next == SSOracleBehavior.Action.ThrowOut_KillOnSight)
+                    next = seeingMoth == self
+                        ? SSOracleBehavior.Action.ThrowOut_SecondThrowOut
+                        : SSOracleBehavior.Action.General_Idle;
+                else if (next == SSOracleBehavior.Action.ThrowOut_ThrowOut)
+                    next = SSOracleBehavior.Action.General_Idle;
+            }
+            else if (seeingMoth == self && next == SSOracleBehavior.Action.ThrowOut_KillOnSight)
                 next = SSOracleBehavior.Action.ThrowOut_SecondThrowOut;
         }
         orig(self, next);
@@ -177,6 +198,32 @@ public sealed partial class Plugin
         SSOracleBehavior.ThrowOutBehavior self)
     {
         var o = self.owner;
+        if (MothAtPebbles(o) && IsOracleInfectedSafe(o.oracle))
+        {
+            o.killFac = 0f;
+            self.telekinThrowOut = false;
+            o.getToWorking = 1f;
+            o.oracle.room?.lockedShortcuts.Clear();
+            if (o.action == SSOracleBehavior.Action.ThrowOut_SecondThrowOut)
+            {
+                bool inRoom = o.player != null && o.player.room == o.oracle.room;
+                if (inRoom) o.throwOutCounter = Math.Min(o.throwOutCounter + 1, 600);
+                if (inRoom && o.throwOutCounter == 50)
+                {
+                    int encounters = o.oracle.room.game.GetStorySession.saveState.miscWorldSaveData.SSaiConversationsHad;
+                    SpeakInfectedDirect(o, OracleScript.ReturnFile(encounters));
+                }
+                if (o.playerOutOfRoomCounter > 100 && o.throwOutCounter > 400)
+                    o.NewAction(SSOracleBehavior.Action.General_Idle);
+            }
+            else if (o.action == SSOracleBehavior.Action.ThrowOut_ThrowOut ||
+                     o.action == SSOracleBehavior.Action.ThrowOut_KillOnSight)
+            {
+                o.NewAction(SSOracleBehavior.Action.General_Idle);
+            }
+            return;
+        }
+
         bool returning = o.action == SSOracleBehavior.Action.ThrowOut_SecondThrowOut;
         if (!MothAtPebbles(o) || (!returning && o.action != SSOracleBehavior.Action.ThrowOut_ThrowOut))
         { orig(self); return; }
@@ -191,6 +238,27 @@ public sealed partial class Plugin
             Direct(o, OracleScript.ReturnFile(encounters), () => orig(self));
         }
         else orig(self);
+    }
+
+    private void SpeakInfectedDirect(OracleBehavior speaker, string key)
+    {
+        var script = ReadDialogue(speaker, key);
+        if (script == null || script.Lines.Count == 0) return;
+        var box = speaker.dialogBox;
+        if (box == null) return;
+        try
+        {
+            if (box.ShowingAMessage) box.Interrupt("", 0);
+            box.messages.Clear();
+            foreach (var line in script.Lines)
+            {
+                var message = new DialogBox.Message(line.Text, box.defaultXOrientation, box.defaultYPos, 20);
+                if (line.Wait > 0) delays.Add(message, new Delay { Frames = line.Wait });
+                box.NewMessage(message);
+            }
+            Queued(speaker, script);
+        }
+        catch (Exception e) { DialogueError(script.Key, e); }
     }
 
     private void CaptureGreeting(On.HUD.DialogBox.orig_NewMessage_string_float_float_int orig,

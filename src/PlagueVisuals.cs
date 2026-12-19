@@ -154,6 +154,7 @@ internal sealed class FaithMote : CosmeticSprite
 internal class PlagueRing : CosmeticSprite
 {
     private const int Segments = 96;
+    private static readonly Vector2[] UnitDirections = CreateDirections();
     private readonly float opacity;
     private float radius;
     private readonly int lifetime;
@@ -163,6 +164,31 @@ internal class PlagueRing : CosmeticSprite
     private float imageSourceSize;
     private int age;
     private float rotation, lastRotation;
+
+    private static Vector2[] CreateDirections()
+    {
+        var directions = new Vector2[Segments];
+        for (int i = 0; i < Segments; i++)
+        {
+            float angle = i * Mathf.PI * 2f / Segments;
+            directions[i] = new Vector2(Mathf.Cos(angle), Mathf.Sin(angle));
+        }
+        return directions;
+    }
+
+    private static void WriteOffsets(Vector2[] target, float targetRadius)
+    {
+        float inner = Mathf.Max(0f, targetRadius - 1.5f);
+        for (int i = 0; i < Segments; i++)
+        {
+            Vector2 direction = UnitDirections[i];
+            target[i * 2] = direction * inner;
+            target[i * 2 + 1] = direction * targetRadius;
+        }
+    }
+
+    private static Vector2 RotateOffset(Vector2 offset, float cos, float sin) =>
+        new(offset.x * cos - offset.y * sin, offset.x * sin + offset.y * cos);
 
     internal PlagueRing(Player owner, float radius) : this(owner, radius, null) { }
 
@@ -176,13 +202,7 @@ internal class PlagueRing : CosmeticSprite
     {
         if (Mathf.Abs(radius - value) < 0.001f) return;
         radius = Mathf.Max(0f, value);
-        for (int i = 0; i < Segments; i++)
-        {
-            float angle = i * Mathf.PI * 2f / Segments;
-            Vector2 direction = new(Mathf.Cos(angle), Mathf.Sin(angle));
-            offsets[i * 2] = direction * Mathf.Max(0f, radius - 1.5f);
-            offsets[i * 2 + 1] = direction * radius;
-        }
+        WriteOffsets(offsets, radius);
     }
 
     protected PlagueRing(Vector2 origin, float radius, float opacity, int lifetime) : this(origin, radius, opacity, lifetime, null) { }
@@ -194,16 +214,12 @@ internal class PlagueRing : CosmeticSprite
         this.radius = radius;
         this.lifetime = lifetime;
         this.art = art;
-        for (int i = 0; i < Segments; i++)
-        {
-            float angle = i * Mathf.PI * 2f / Segments;
-            Vector2 direction = new(Mathf.Cos(angle), Mathf.Sin(angle));
-            offsets[i * 2] = direction * Mathf.Max(0f, radius - 1.5f);
-            offsets[i * 2 + 1] = direction * radius;
-        }
+        WriteOffsets(offsets, radius);
     }
 
     protected virtual FAtlasElement EffectImage => art?.GetElement(lifetime > 0);
+    protected virtual float InterpolatedRadius(float t) => radius;
+    protected virtual float InterpolatedAlpha(float t) => opacity;
 
     public override void Update(bool eu)
     {
@@ -256,39 +272,76 @@ internal class PlagueRing : CosmeticSprite
         float t = SwordMath.IsSimulationPaused(room.game.pauseMenu != null, room.game.pauseUpdate, room.game.GamePaused) ? 1f : timeStacker;
         Vector2 center = Vector2.Lerp(lastPos, pos, t) - camPos;
         float angle = Mathf.Lerp(lastRotation, rotation, t);
+        float drawRadius = InterpolatedRadius(t);
         FSprite sprite = leaser.sprites[0];
         if (sprite is TriangleMesh mesh)
         {
             // Mesh vertices are already in camera space; rotate offsets around the infection center.
             float cos = Mathf.Cos(-angle * Mathf.Deg2Rad), sin = Mathf.Sin(-angle * Mathf.Deg2Rad);
-            for (int i = 0; i < offsets.Length; i++)
-                mesh.MoveVertice(i, center + new Vector2(offsets[i].x * cos - offsets[i].y * sin,
-                    offsets[i].x * sin + offsets[i].y * cos));
+            if (Mathf.Abs(drawRadius - radius) < 0.001f)
+            {
+                for (int i = 0; i < offsets.Length; i++)
+                    mesh.MoveVertice(i, center + RotateOffset(offsets[i], cos, sin));
+            }
+            else
+            {
+                float inner = Mathf.Max(0f, drawRadius - 1.5f);
+                for (int i = 0; i < Segments; i++)
+                {
+                    Vector2 direction = UnitDirections[i];
+                    mesh.MoveVertice(i * 2, center + RotateOffset(direction * inner, cos, sin));
+                    mesh.MoveVertice(i * 2 + 1, center + RotateOffset(direction * drawRadius, cos, sin));
+                }
+            }
         }
         else
         {
             sprite.x = center.x;
             sprite.y = center.y;
             sprite.rotation = angle;
-            sprite.scale = radius * 2f / imageSourceSize;
+            sprite.scale = drawRadius * 2f / imageSourceSize;
         }
+        sprite.alpha = InterpolatedAlpha(t);
     }
 }
 
-// One short expanding screen-independent ring for the meditation scream.
+// Expanding screen-clearing ring for the meditation scream with smoothstep tail fade.
 internal sealed class MeditationScreamRing : PlagueRing
 {
-    private int ticks;
-    internal MeditationScreamRing(Vector2 origin, PlagueRingArt art) : base(origin, 0f, 0.95f, 24, art) { }
+    private const int LifetimeTicks = 40;
+    private const float MaxRadius = 1600f;
+    private const float InitialAlpha = 0.95f;
+    private const float FadeStartProgress = 0.30f;
+    private const float RadiusPerTick = MaxRadius / LifetimeTicks;
+    private int ticks, lastTicks;
+
+    internal MeditationScreamRing(Vector2 origin, PlagueRingArt art)
+        : base(origin, 0f, InitialAlpha, LifetimeTicks, art) { }
+
     protected override FAtlasElement EffectImage => art?.GetScreamElement();
 
     public override void Update(bool eu)
     {
+        if (slatedForDeletetion || room == null) return;
+        if (SwordMath.IsSimulationPaused(room.game.pauseMenu != null, room.game.pauseUpdate, room.game.GamePaused)) return;
+        // Advance radius before base.Update so the final tick reaches MaxRadius before Destroy().
+        lastTicks = ticks;
+        SetRadius(++ticks * RadiusPerTick);
         base.Update(eu);
-        if (slatedForDeletetion || room == null ||
-            SwordMath.IsSimulationPaused(room.game.pauseMenu != null, room.game.pauseUpdate, room.game.GamePaused)) return;
-        SetRadius(++ticks * 24f);
     }
+
+    protected override float InterpolatedRadius(float t) => ProgressAt(t) * MaxRadius;
+
+    protected override float InterpolatedAlpha(float t)
+    {
+        float p = ProgressAt(t);
+        if (p <= FadeStartProgress) return InitialAlpha;
+        float u = Mathf.Clamp01((p - FadeStartProgress) / (1f - FadeStartProgress));
+        float fade = 1f - u * u * (3f - 2f * u);
+        return InitialAlpha * fade;
+    }
+
+    private float ProgressAt(float t) => Mathf.Clamp01(Mathf.Lerp(lastTicks, ticks, t) / LifetimeTicks);
 }
 
 internal sealed class PlagueBurst : PlagueRing

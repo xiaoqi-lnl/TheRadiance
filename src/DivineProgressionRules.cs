@@ -27,6 +27,7 @@ internal static class DivineProgressionRules
     }
 internal static int PreserveKarmaAcrossStoryRestore(int currentKarma, int nativeRestoredKarma) => ClampKarma(currentKarma);
     internal static int ClampKarma(int karma) => Math.Max(0, Math.Min(MaximumKarma, karma));
+    internal static int AdjustKarma(int currentKarma, int delta) => ClampKarma(ClampKarma(currentKarma) + delta);
 }
 
 internal sealed class ProgressionSessionGuard

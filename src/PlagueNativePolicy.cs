@@ -23,12 +23,12 @@ internal static class PlagueNativePolicy
         return copy;
     }
 
-    internal static void ClearDaddyCaptures(DaddyLongLegs daddy, System.Func<Player, bool> protectedPlayer)
+    internal static void ClearDaddyCaptures(DaddyLongLegs daddy, System.Func<Creature, bool> protectedCreature)
     {
         foreach (DaddyTentacle tentacle in daddy.tentacles)
         {
-            if (tentacle.grabChunk?.owner is Player player && protectedPlayer(player)) tentacle.grabChunk = null;
-            if (tentacle.huntCreature?.representedCreature.realizedCreature is Player prey && protectedPlayer(prey))
+            if (tentacle.grabChunk?.owner is Creature grabbed && protectedCreature(grabbed)) tentacle.grabChunk = null;
+            if (tentacle.huntCreature?.representedCreature?.realizedCreature is Creature prey && protectedCreature(prey))
                 tentacle.huntCreature = null;
         }
         IList food = (IList)DaddyFood.GetValue(daddy);
@@ -37,22 +37,22 @@ internal static class PlagueNativePolicy
             object entry = food[i];
             FieldInfo chunkField = entry.GetType().GetField("chunk", InstanceFields);
             BodyChunk chunk = (BodyChunk)chunkField.GetValue(entry);
-            if (chunk.owner is not Player player || !protectedPlayer(player)) continue;
+            if (chunk?.owner is not Creature victim || !protectedCreature(victim)) continue;
             food.RemoveAt(i);
-            if (player.collisionLayer == 0) player.ChangeCollisionLayer(1);
-            daddy.graphicsModule?.ReleaseSpecificInternallyContainedObjectSprites((PhysicalObject)player);
-            Vector2 away = player.mainBodyChunk.pos - daddy.mainBodyChunk.pos;
-            foreach (BodyChunk body in player.bodyChunks)
+            if (victim.collisionLayer == 0) victim.ChangeCollisionLayer(1);
+            daddy.graphicsModule?.ReleaseSpecificInternallyContainedObjectSprites(victim);
+            Vector2 away = victim.mainBodyChunk.pos - daddy.mainBodyChunk.pos;
+            foreach (BodyChunk body in victim.bodyChunks)
                 body.vel += (away.sqrMagnitude > 0.01f ? away.normalized : Vector2.up) * 4f;
         }
     }
 
-    internal static bool ProtectedBitePoint(BigEel eel, Vector2 pos, float margin, System.Func<Player, bool> protectedPlayer)
+    internal static bool ProtectedBitePoint(BigEel eel, Vector2 pos, float margin, System.Func<Creature, bool> protectedCreature)
     {
         if (eel.room == null) return false;
         foreach (AbstractCreature abs in eel.room.abstractRoom.creatures)
-            if (abs.realizedCreature is Player player && protectedPlayer(player))
-                foreach (BodyChunk chunk in player.bodyChunks)
+            if (abs.realizedCreature is Creature creature && protectedCreature(creature) && creature.bodyChunks != null)
+                foreach (BodyChunk chunk in creature.bodyChunks)
                     if ((chunk.pos - pos).sqrMagnitude < 0.0001f && Mathf.Abs(chunk.rad * 0.5f - margin) < 0.001f)
                         return true;
         return false;

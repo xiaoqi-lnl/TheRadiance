@@ -58,6 +58,36 @@ internal static class OracleDialogueCases
             Pick(true).MarkQueued(save);
             if (Pick(true).Key != "moon/infected_revisit" || Pick().Key != "moon/tier_4") throw new Exception("repeat");
         }),
+        ("Infected oracle never falls back to tier or regular dialogue even when infection files are empty", () => {
+            var save = new List<string>();
+            var nonEmpty = new HashSet<string> {
+                "pebbles/tier_4", "pebbles/tier_7", "pebbles/tier_10",
+                "pebbles/second_meeting", "pebbles/revisit",
+                "moon/tier_7", "moon/tier_10", "moon/revisit"
+            };
+            OracleScript Read(string key) {
+                var s = new OracleScript();
+                if (nonEmpty.Contains(key)) s.Lines.Add(("ok", 0));
+                return s;
+            }
+
+            var fpFirst = OracleScript.Select("pebbles/revisit", 10, true, save, Read);
+            if (fpFirst.Key != "pebbles/infected" || fpFirst.Lines.Count != 0)
+                throw new Exception($"Expected empty pebbles/infected, got {fpFirst.Key} ({fpFirst.Lines.Count})");
+
+            var fpSecond = OracleScript.Select("pebbles/second_meeting", 10, true, save, Read);
+            if (fpSecond.Key != "pebbles/infected" || fpSecond.Lines.Count != 0)
+                throw new Exception($"Expected empty pebbles/infected on second_meeting, got {fpSecond.Key} ({fpSecond.Lines.Count})");
+
+            fpFirst.MarkQueued(save);
+            var fpRevisit = OracleScript.Select("pebbles/revisit", 10, true, save, Read);
+            if (fpRevisit.Key != "pebbles/infected_revisit" || fpRevisit.Lines.Count != 0)
+                throw new Exception($"Expected empty pebbles/infected_revisit, got {fpRevisit.Key} ({fpRevisit.Lines.Count})");
+
+            var moonFirst = OracleScript.Select("moon/revisit", 10, true, save, Read);
+            if (moonFirst.Key != "moon/infected" || moonFirst.Lines.Count != 0)
+                throw new Exception($"Expected empty moon/infected, got {moonFirst.Key} ({moonFirst.Lines.Count})");
+        }),
         ("Oracle repeat visits keep the push and avoid escalation", () => {
             for (int visit = 1; visit <= 5; visit++) {
                 if (visit > 1 && OracleScript.ReturnFile(visit) != (visit == 2 ? "pebbles/second_meeting" : "pebbles/revisit"))

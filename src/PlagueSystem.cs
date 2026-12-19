@@ -13,6 +13,8 @@ internal sealed class PlagueSystem
     internal const float RepulsionRadius = 85f;
     internal Func<Player,float> OwnerDamageMultiplier;
     internal Func<Player,float> MeditationRadiusFor;
+    internal static Func<Creature, bool> IsProtectedFamiliar;
+    internal static Func<AbstractCreature, bool> IsProtectedFamiliarAbstract;
     private sealed class Host
     {
         internal AbstractCreature Creature, Owner;
@@ -183,9 +185,16 @@ internal sealed class PlagueSystem
 
     internal void SkillHit(Creature target, Player owner) => ExplicitSkillHit(target, owner);
 
-    internal void ExplicitSkillHit(Creature target, Player owner)
+    internal void ExplicitSkillHit(Creature target, Player owner) =>
+        ApplyExplicitSkillHit(target, owner, forceHeavy: false);
+
+    internal void ExplicitHeavySkillHit(Creature target, Player owner) =>
+        ApplyExplicitSkillHit(target, owner, forceHeavy: true);
+
+    private void ApplyExplicitSkillHit(Creature target, Player owner, bool forceHeavy)
     {
-        if (target != null && PlagueRules.CanInfect(target is Player, target.dead) && !target.slatedForDeletetion &&
+        if (target != null && IsProtectedFamiliar?.Invoke(target) != true &&
+            PlagueRules.CanInfect(target is Player, target.dead) && !target.slatedForDeletetion &&
             isRadiance(owner) && target.room != null && owner.room?.game == target.room.game && SameLayer(target, owner))
         {
             if (skillHitContext != null && skillHitContext.Target == target && skillHitContext.Owner == owner)
@@ -197,9 +206,16 @@ internal sealed class PlagueSystem
             {
                 UpdateHeavyTransition(existing, target, explicitHit: true);
             }
-            else Infect(target, owner.abstractCreature);
+            else
+            {
+                Infect(target, owner.abstractCreature);
+                if (forceHeavy && hosts.TryGetValue(target.abstractCreature, out Host infected))
+                    UpdateHeavyTransition(infected, target, explicitHit: true);
+            }
         }
     }
+
+    internal bool IsHeavyInfected(Creature creature) => creature?.abstractCreature != null && Heavy(creature.abstractCreature);
 
     private bool Heavy(AbstractCreature creature) => creature != null &&
         hosts.TryGetValue(creature, out Host host) && host.State.Severity == PlagueState.InfectionSeverity.Heavy;
@@ -226,6 +242,14 @@ internal sealed class PlagueSystem
         creature?.realizedCreature is Player player ? isRadiance(player) :
         creature?.state is PlayerState state && state.slugcatCharacter.value == "Radiance";
 
+    private bool IsProtectedFromHeavy(Creature creature) =>
+        creature != null && ((creature is Player p && isRadiance(p)) || IsProtectedFamiliar?.Invoke(creature) == true);
+
+    private bool IsProtectedFromHeavy(AbstractCreature creature) =>
+        creature != null && (IsRadiance(creature)
+            || IsProtectedFamiliarAbstract?.Invoke(creature) == true
+            || (creature.realizedCreature != null && IsProtectedFamiliar?.Invoke(creature.realizedCreature) == true));
+
     private static bool SameLayer(PhysicalObject a, PhysicalObject b) => SameLayer(a.abstractPhysicalObject, b.abstractPhysicalObject);
 
     private static bool SameLayer(AbstractPhysicalObject a, AbstractPhysicalObject b) =>
@@ -233,7 +257,8 @@ internal sealed class PlagueSystem
 
     private bool Infect(Creature creature, AbstractCreature owner)
     {
-        if (creature == null || !PlagueRules.CanInfect(creature is Player, creature.dead) ||
+        if (creature == null || IsProtectedFamiliar?.Invoke(creature) == true ||
+            !PlagueRules.CanInfect(creature is Player, creature.dead) ||
             creature.slatedForDeletetion || creature.room == null || !creature.room.game.IsStorySession ||
             creature.bodyChunks == null || creature.bodyChunks.Length == 0 || hosts.ContainsKey(creature.abstractCreature)) return false;
         var host = new Host {
@@ -274,11 +299,11 @@ internal sealed class PlagueSystem
         if (host.Eyes != null) host.Eyes.Heavy = true;
         if (creature is Spider spider && spider.centipede != null)
             RemoveHeavySpidersFromRadianceHunt(spider.centipede);
-        if (creature is DaddyLongLegs daddy) PlagueNativePolicy.ClearDaddyCaptures(daddy, isRadiance);
+        if (creature is DaddyLongLegs daddy) PlagueNativePolicy.ClearDaddyCaptures(daddy, IsProtectedFromHeavy);
         if (creature is Leech leech) EnsureLeechSchool(host, leech);
         if (creature.grasps != null)
             for (int i = 0; i < creature.grasps.Length; i++)
-                if (creature.grasps[i]?.grabbed is Player player && isRadiance(player)) creature.ReleaseGrasp(i);
+                if (creature.grasps[i]?.grabbed is Creature grabbed && IsProtectedFromHeavy(grabbed)) creature.ReleaseGrasp(i);
         ArtificialIntelligence ai = creature.abstractCreature.abstractAI?.RealAI;
         if (ai?.relationshipTracker != null)
             foreach (RelationshipTracker.DynamicRelationship relation in new List<RelationshipTracker.DynamicRelationship>(ai.relationshipTracker.relationships))
@@ -299,7 +324,7 @@ internal sealed class PlagueSystem
 
     internal bool BlocksDamage(Creature self, BodyChunk source, Creature.DamageType type)
     {
-        if (self is not Player target || !isRadiance(target)) return false;
+        if (!IsProtectedFromHeavy(self)) return false;
         return Heavy(DamageAttacker(source)?.abstractCreature) ||
             (source == null && type == Creature.DamageType.Electric && activeElectricHeavy);
     }
@@ -342,7 +367,7 @@ internal sealed class PlagueSystem
             Attacker = attacker, Origin = origin, Previous = previous };
         try
         {
-            bool scale = damage > 0f && !nestedSameHit && !isRadiance(target as Player) && heavyAttacker;
+            bool scale = damage > 0f && !nestedSameHit && !IsProtectedFromHeavy(target) && heavyAttacker;
             ScopeNativeDamage(target, () => nativeCall(scale ? damage * 1.5f : damage));
         }
         finally { activeNativeDamage = previous; }
@@ -410,7 +435,7 @@ internal sealed class PlagueSystem
     private bool Grab(On.Creature.orig_Grab orig, Creature self, PhysicalObject obj, int grasp, int chunk,
         Creature.Grasp.Shareability shareability, float dominance, bool overrideEqual, bool pacifying)
     {
-        if (Heavy(self.abstractCreature) && obj is Player player && isRadiance(player)) return false;
+        if (Heavy(self.abstractCreature) && obj is Creature target && IsProtectedFromHeavy(target)) return false;
         return orig(self, obj, grasp, chunk, shareability, dominance, overrideEqual, pacifying);
     }
 
@@ -452,6 +477,7 @@ internal sealed class PlagueSystem
         {
             Creature creature = abs?.realizedCreature;
             if (creature == null || creature.room != room || creature is Player || creature.dead ||
+                IsProtectedFamiliar?.Invoke(creature) == true ||
                 creature.slatedForDeletetion || !PlagueRules.CanInfect(creature is Player, creature.dead) ||
                 !SameLayer(player, creature)) continue;
             Infect(creature, player.abstractCreature);
@@ -461,7 +487,8 @@ internal sealed class PlagueSystem
 
     private static bool InInfectionRange(Creature creature, Room room, AbstractCreature source, Vector2 center, float radius)
     {
-        if (creature == null || !PlagueRules.CanInfect(creature is Player, creature.dead) ||
+        if (creature == null || IsProtectedFamiliar?.Invoke(creature) == true ||
+            !PlagueRules.CanInfect(creature is Player, creature.dead) ||
             creature.room != room || creature.slatedForDeletetion || creature.bodyChunks == null ||
             creature.bodyChunks.Length == 0 || !SameLayer(source, creature.abstractCreature)) return false;
         float radiusSquared = radius * radius;
@@ -536,9 +563,9 @@ internal sealed class PlagueSystem
             leech.school = host.LeechSchool;
             leech.school.AddLeech(leech);
         }
-        if (leech.huntPrey is Player player && isRadiance(player)) leech.huntPrey = null;
+        if (leech.huntPrey is Creature prey && IsProtectedFromHeavy(prey)) leech.huntPrey = null;
         for (int i = leech.school.prey.Count - 1; i >= 0; i--)
-            if (leech.school.prey[i].creature is Player prey && isRadiance(prey)) leech.school.prey.RemoveAt(i);
+            if (leech.school.prey[i].creature is Creature c && IsProtectedFromHeavy(c)) leech.school.prey.RemoveAt(i);
     }
 
     // GetFrameSpeed is the final scalar consumed by FollowConnection's body-chunk pushes.
@@ -576,13 +603,13 @@ internal sealed class PlagueSystem
     }
     private bool SpiderConsiderPrey(On.Spider.orig_ConsiderPrey orig, Spider self, Creature other)
     {
-        if (Heavy(self.abstractCreature) && other != null && IsRadiance(other.abstractCreature)) return false;
+        if (Heavy(self.abstractCreature) && other != null && IsProtectedFromHeavy(other)) return false;
         return orig(self, other);
     }
 
     private void RemoveHeavySpidersFromRadianceHunt(Spider.Centipede group)
     {
-        if (group.prey == null || !IsRadiance(group.prey.abstractCreature)) return;
+        if (group.prey == null || !IsProtectedFromHeavy(group.prey)) return;
         // Preserve the shared prey for healthy members. Tighten runs before native body
         // pruning, so remove the detached spider's body part before the next group update.
         foreach (Spider spider in new List<Spider>(group.spiders))
@@ -613,25 +640,25 @@ internal sealed class PlagueSystem
         if (Heavy(self.abstractCreature))
         {
             // A private school must not merge with healthy schools or acquire Radiance as prey.
-            if (other is Leech || (other != null && IsRadiance(other.abstractCreature))) return;
+            if (other is Leech || (other != null && IsProtectedFromHeavy(other))) return;
         }
         else if (other is Leech && Heavy(other.abstractCreature)) return;
         orig(self, other);
     }
 
     private bool EelBiteArea(On.BigEel.orig_InBiteArea orig, BigEel self, Vector2 pos, float margin) =>
-        Heavy(self.abstractCreature) && PlagueNativePolicy.ProtectedBitePoint(self, pos, margin, isRadiance)
+        Heavy(self.abstractCreature) && PlagueNativePolicy.ProtectedBitePoint(self, pos, margin, IsProtectedFromHeavy)
             ? false : orig(self, pos, margin);
 
     private void DaddyCollide(On.DaddyLongLegs.orig_Collide orig, DaddyLongLegs self, PhysicalObject other, int mine, int theirs)
     {
-        if (Heavy(self.abstractCreature) && other is Player player && isRadiance(player)) return;
+        if (Heavy(self.abstractCreature) && other is Creature target && IsProtectedFromHeavy(target)) return;
         orig(self, other, mine, theirs);
     }
 
     private void DaddyEat(On.DaddyLongLegs.orig_Eat orig, DaddyLongLegs self, bool eu)
     {
-        if (Heavy(self.abstractCreature)) PlagueNativePolicy.ClearDaddyCaptures(self, isRadiance);
+        if (Heavy(self.abstractCreature)) PlagueNativePolicy.ClearDaddyCaptures(self, IsProtectedFromHeavy);
         orig(self, eu);
     }
 
@@ -648,7 +675,7 @@ internal sealed class PlagueSystem
 
     private CreatureTemplate.Relationship? RageRelationship(ArtificialIntelligence ai, AbstractCreature other)
     {
-        if (ai == null || !Heavy(ai.creature) || other == null || !IsRadiance(other)) return null;
+        if (ai == null || !Heavy(ai.creature) || other == null || !IsProtectedFromHeavy(other)) return null;
         return new CreatureTemplate.Relationship(CreatureTemplate.Relationship.Type.Ignores, 0f);
     }
 

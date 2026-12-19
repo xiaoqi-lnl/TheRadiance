@@ -279,17 +279,32 @@ var cases = new (string, Action)[] {
     ("Uninitialized feather can draw a finite straight fallback", () => {var f=new FeatherDynamics();var p=f.PointAt(new(2,3),new(1,0),40,0.5,0.5);Near(22,p.X);Near(3,p.Y);}),
     ("First draw after a room warp cannot use an old room tip", () => {var f=new FeatherDynamics();f.Step(new(0,0),new(1,0),40,true);var p=f.PointAt(new(2000,1000),new(1,0),40,0.5,0.5);Near(2020,p.X);Near(1000,p.Y);}),
     ("Interpolated reversal cannot fold a feather shaft backwards", () => {var f=new FeatherDynamics();f.Step(new(0,0),new(1,0),40,true);f.Step(new(0,0),new(-1,0),40,true);double previous=0;for(int i=1;i<=8;i++){var p=f.PointAt(new(0,0),new(-1,0),40,0.5,i/8d);True(p.X<=previous+1e-8);previous=p.X;}}),
+    ("Debug tier karma adjustment clamps 1..10 bounds, steps, and maxes cleanly", () => {
+        Equal(0, DivineProgressionRules.AdjustKarma(0, -1));
+        Equal(0, DivineProgressionRules.AdjustKarma(-5, -1));
+        Equal(1, DivineProgressionRules.AdjustKarma(0, 1));
+        Equal(0, DivineProgressionRules.AdjustKarma(1, -1));
+        Equal(8, DivineProgressionRules.AdjustKarma(9, -1));
+        Equal(9, DivineProgressionRules.AdjustKarma(9, 1));
+        Equal(9, DivineProgressionRules.AdjustKarma(20, 1));
+        Equal(9, DivineProgressionRules.AdjustKarma(0, DivineProgressionRules.MaximumKarma));
+        Equal(9, DivineProgressionRules.AdjustKarma(5, DivineProgressionRules.MaximumKarma));
+        Equal(1, DivineProgressionRules.TierFromKarma(0));
+        Equal(10, DivineProgressionRules.TierFromKarma(9));
+    }),
 }.Concat(SkillInputTests.Cases)
  .Concat(SkillInputTests.GraceCases)
  .Concat(ProgressionCases.Cases)
  .Concat(SwordGrowthCases.Cases)
  .Concat(PlagueSeverityCases.Cases)
  .Concat(OracleDialogueCases.Cases)
+ .Concat(OracleInfectionCases.Cases)
  .Concat(DreamCases.Cases)
  .Concat(PlagueHeavyWindowCases.Cases)
  .Concat(PlagueRewardCases.Cases)
  .Concat(TeleportStateCases.Cases)
- .Concat(MeditationTeleportGestureCases.Cases).ToArray();
+ .Concat(MeditationTeleportGestureCases.Cases)
+ .Concat(MothFamiliarCases.Cases).ToArray();
 if (args.Length > 0)
 {
     cases = cases.Where(test => test.Item1.IndexOf(args[0], StringComparison.OrdinalIgnoreCase) >= 0).ToArray();

@@ -53,6 +53,15 @@ internal static class FaithCarryover
         return state;
     }
 
+    internal static bool TryGetState(RainWorldGame game, SaveState save, int slot, out FaithState state)
+    {
+        state = null;
+        if (game == null || save == null || slot < 0) return false;
+        if (!sessions.TryGetValue(game, out Session session) || !ReferenceEquals(session.Save, save))
+            return false;
+        return session.States.TryGetValue(slot, out state) && state != null;
+    }
+
     // Called only from the production SessionEnded boundary after a marked,
     // non-malnourished shelter close. The normal story save owns this record;
     // DeathPersistentSaveData and its permanent skill-learning strings are untouched.

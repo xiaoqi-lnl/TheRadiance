@@ -68,4 +68,6 @@ internal static class PlagueRules
     internal static bool ShowMotes(bool livingSource, bool sameRoom) => livingSource && sameRoom;
     internal static bool CanInfect(bool player, bool dead) => !player && !dead;
     internal static bool RageTarget(bool radiance, bool sameCreature, bool dead) => !radiance && !sameCreature && !dead;
+    internal static bool RageTarget(bool radiance, bool protectedFamiliar, bool sameCreature, bool dead) =>
+        !radiance && !protectedFamiliar && !sameCreature && !dead;
 }

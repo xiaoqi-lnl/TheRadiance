@@ -61,3 +61,15 @@ internal sealed class DreamPoint
     }
 }
 
+internal static class DreamOracleFile
+{
+    /// <summary>Selects the dream dialogue file stem for an oracle by infection state, faith tier, and file availability.</summary>
+    internal static string Select(string name, int tier, bool infected, Func<string, bool> exists)
+    {
+        if (infected && exists(name + "_infected")) return name + "_infected";
+        if (tier >= 10 && exists(name + "_10")) return name + "_10";
+        if (tier >= 7 && exists(name + "_7")) return name + "_7";
+        return name;
+    }
+}
+

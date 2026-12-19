@@ -57,8 +57,7 @@ public sealed partial class Plugin
                     string name = o.ID == Oracle.OracleID.SL ? "moon" : o.ID == Oracle.OracleID.SS ? "pebbles" : null;
                     if (name == null) continue;
                     DivineProgression.TryGetTier(p, out int tier);
-                    file = name + (OracleInfectionQuery?.Invoke(o) == true ? "_infected" : tier >= 7 ? "_7" : "");
-                    if (!File.Exists(DreamPath(file))) file = name;
+                    file = DreamOracleFile.Select(name, tier, OracleInfectionQuery?.Invoke(o) == true, f => File.Exists(DreamPath(f)));
                 }
                 else if (obj is Creature c) file = "creatures/" + c.Template.type.value;
                 else if (obj.abstractPhysicalObject != null) file = "objects/" + obj.abstractPhysicalObject.type.value;

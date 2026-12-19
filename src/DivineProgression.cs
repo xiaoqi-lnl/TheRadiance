@@ -136,7 +136,10 @@ internal static class DivineProgression
         bool shelterClosed = pendingHibernation.TryGetValue(self, out _) && !IsSpinningTopEnding(self);
         pendingHibernation.Remove(self);
         if (survived && shelterClosed && !newMalnourished)
+        {
+            MothFamiliarSystem.CommitHibernation(game, self);
             FaithCarryover.CommitSuccessfulHibernation(game, self);
+        }
         DeathPersistentSaveData data = self.deathPersistentSaveData;
         int current = DivineProgressionRules.MigrateKarma(data.karma, data.karmaCap);
         if (!survived || newMalnourished)

@@ -57,6 +57,20 @@ internal static class DreamCases
             var p=DreamPoint.Read(entries);
             Check(entries.Count==2 && entries[0]=="other" && p.Region=="LF" && p.Room=="LF_A01" && p.X==75 && p.Y==40 && p.Camera==2);
             entries[1]+="bad";Check(DreamPoint.Read(entries)==null);
+        }),
+        ("Dream oracle file routes tier 10 and fallbacks",()=>{
+            bool All(string f) => true;
+            bool No10(string f) => !f.EndsWith("_10", StringComparison.Ordinal);
+            bool BaseOnly(string f) => f == "moon" || f == "pebbles";
+            Check(DreamOracleFile.Select("moon", 1, false, All) == "moon");
+            Check(DreamOracleFile.Select("moon", 6, false, All) == "moon");
+            Check(DreamOracleFile.Select("moon", 7, false, All) == "moon_7");
+            Check(DreamOracleFile.Select("moon", 9, false, All) == "moon_7");
+            Check(DreamOracleFile.Select("moon", 10, false, All) == "moon_10");
+            Check(DreamOracleFile.Select("pebbles", 10, false, No10) == "pebbles_7");
+            Check(DreamOracleFile.Select("moon", 7, false, BaseOnly) == "moon");
+            Check(DreamOracleFile.Select("pebbles", 10, false, BaseOnly) == "pebbles");
+            Check(DreamOracleFile.Select("moon", 10, true, All) == "moon_infected");
         })
     };
 }

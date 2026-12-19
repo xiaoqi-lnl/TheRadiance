@@ -32,8 +32,7 @@ internal sealed class OracleScript
             {
                 string first = Marker("infected");
                 bool seen = history.Contains(first);
-                var infection = Load(folder + (seen ? "infected_revisit" : "infected"), seen ? "" : first);
-                if (infection.Lines.Count > 0) return infection;
+                return Load(folder + (seen ? "infected_revisit" : "infected"), seen ? "" : first);
             }
             foreach (int level in Tiers)
             {

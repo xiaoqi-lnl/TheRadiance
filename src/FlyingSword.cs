@@ -91,7 +91,8 @@ internal sealed class FlyingSword : CosmeticSprite, SharedPhysics.IProjectileTra
     {
         if (creature == null || creature.room != owner.room || creature.slatedForDeletetion ||
             creature.bodyChunks == null || creature.bodyChunks.Length == 0 ||
-            creature is Player || creature.dead || !creature.canBeHitByWeapons) return false;
+            creature is Player || creature.dead || !creature.canBeHitByWeapons ||
+            PlagueSystem.IsProtectedFamiliar?.Invoke(creature) == true) return false;
         if (owner.abstractPhysicalObject.rippleLayer != creature.abstractPhysicalObject.rippleLayer &&
             !owner.abstractPhysicalObject.rippleBothSides && !creature.abstractPhysicalObject.rippleBothSides) return false;
         bool companion = IsCompanion(creature, owner.abstractCreature);

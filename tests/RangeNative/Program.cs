@@ -583,6 +583,9 @@ internal static partial class Program
                 Near(170,sprite.width); Near(170,sprite.height); Near(80,sprite.x); Near(70,sprite.y);
                 Near(1,sprite.alpha); Near(1,sprite.color.r); Near(1,sprite.color.g); Near(1,sprite.color.b);
                 PreviewImage(sprite,"custom-ring-aura.png");
+                for(int i=0;i<20;i++)ring.Update(false);
+                ring.DrawSprites(view.Item1,view.Item2,1,new Vector2(20,30));
+                Near(170,sprite.width); Near(1,sprite.alpha);
             }),
             ("Custom death image uses separate artwork configured radius and forty percent opacity", () => {
                 var f=new Fixture(); var ring=ArtBurst(new Vector2(100,100),180,Art(15)); var view=View(ring,f.Room);
@@ -590,7 +593,10 @@ internal static partial class Program
                 False(sprite is TriangleMesh); True(sprite.element.name=="DeathFixture");
                 Near(360,sprite.width); Near(360,sprite.height); Near(0.4,sprite.alpha);
                 PreviewImage(sprite,"custom-ring-death.png");
-                for(int i=0;i<22;i++)ring.Update(false); True(ring.slatedForDeletetion);
+                for(int i=0;i<20;i++)ring.Update(false);
+                ring.DrawSprites(view.Item1,view.Item2,1,Vector2.zero);
+                Near(360,sprite.width); Near(0.4,sprite.alpha);
+                for(int i=0;i<2;i++)ring.Update(false); True(ring.slatedForDeletetion);
             }),
             ("Ring rotation uses simulation seconds and draw interpolation without advancing state", () => {
                 var f=new Fixture(); var ring=ArtAura(f.Owner,Art(30)); var view=View(ring,f.Room);

@@ -31,6 +31,7 @@ internal static partial class PlagueSeverityBoundaryCases
             RunArtworkFailureCase(Path.Combine(fixtureDirectory, "meditation-scream.missing"),
                 badInput, false, badBytes);
             RunArtworkFailureCase(badInput, badInput, true, badBytes);
+            RunCustomImageScreamAndStandardRingChecks(badInput);
         }
         finally
         {
@@ -75,24 +76,149 @@ internal static partial class PlagueSeverityBoundaryCases
         Equal(true, logs[0].Contains("expanding program ring"));
 
         ring.Update(false);
-        ring.DrawSprites(view.Item1, view.Item2, 1f, Vector2.zero);
+        ring.DrawSprites(view.Item1, view.Item2, 0.5f, Vector2.zero);
         var mesh = (TriangleMesh)view.Item1.sprites[0];
-        Near(24d, (mesh.vertices[1] - ring.pos).magnitude);
-        Near(22.5d, (mesh.vertices[0] - ring.pos).magnitude);
+        Near(20d, (mesh.vertices[1] - ring.pos).magnitude);
+        Near(18.5d, (mesh.vertices[0] - ring.pos).magnitude);
         Near(0.95d, mesh.alpha);
-        float radius = (float)ring.GetType().BaseType.GetProperty("Radius", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public).GetValue(ring);
+        ring.DrawSprites(view.Item1, view.Item2, 1f, Vector2.zero);
+        Near(40d, (mesh.vertices[1] - ring.pos).magnitude);
+        Near(38.5d, (mesh.vertices[0] - ring.pos).magnitude);
+        Near(0.95d, mesh.alpha);
+        PropertyInfo radiusProp = ring.GetType().BaseType.GetProperty("Radius", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
+        float radius = (float)radiusProp.GetValue(ring);
         f.Room.game.pauseUpdate = true;
         ring.Update(false);
-        Near(radius, (float)ring.GetType().BaseType.GetProperty("Radius", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public).GetValue(ring));
+        Near(radius, (float)radiusProp.GetValue(ring));
+        ring.DrawSprites(view.Item1, view.Item2, 0.25f, Vector2.zero);
+        Near(40d, (mesh.vertices[1] - ring.pos).magnitude);
+        Near(0.95d, mesh.alpha);
+        ring.DrawSprites(view.Item1, view.Item2, 0.75f, Vector2.zero);
+        Near(40d, (mesh.vertices[1] - ring.pos).magnitude);
+        Near(0.95d, mesh.alpha);
         Equal(true, ReferenceEquals(host, f.Host(target.abstractCreature)));
-        for (int i = 0; i < 22; i++) { f.Room.game.pauseUpdate = false; ring.Update(false); }
+        f.Room.game.pauseUpdate = false;
+        float previousAlpha = mesh.alpha;
+        for (int tick = 2; tick <= 39; tick++)
+        {
+            ring.Update(false);
+            ring.DrawSprites(view.Item1, view.Item2, 1f, Vector2.zero);
+            if (tick <= 12) Near(0.95d, mesh.alpha);
+            else Equal(true, mesh.alpha < previousAlpha);
+            previousAlpha = mesh.alpha;
+            if (tick == 26)
+            {
+                double pausedRadius = (mesh.vertices[1] - ring.pos).magnitude;
+                double pausedAlpha = mesh.alpha;
+                Near(1040d, pausedRadius);
+                Near(0.475d, pausedAlpha);
+                f.Room.game.pauseUpdate = true;
+                ring.Update(false);
+                ring.DrawSprites(view.Item1, view.Item2, 0.2f, Vector2.zero);
+                Near(pausedRadius, (mesh.vertices[1] - ring.pos).magnitude);
+                Near(pausedAlpha, mesh.alpha);
+                ring.DrawSprites(view.Item1, view.Item2, 0.8f, Vector2.zero);
+                Near(pausedRadius, (mesh.vertices[1] - ring.pos).magnitude);
+                Near(pausedAlpha, mesh.alpha);
+                f.Room.game.pauseUpdate = false;
+            }
+        }
         Equal(false, ring.slatedForDeletetion);
+        double endRadius = (mesh.vertices[1] - ring.pos).magnitude;
+        Equal(true, endRadius > 1400d);
+        Near(1560d, endRadius);
+        Equal(true, mesh.alpha > 0f && mesh.alpha < 0.01f);
         ring.Update(false);
         Equal(true, ring.slatedForDeletetion);
+        Near(1600d, (float)radiusProp.GetValue(ring));
         var tracked = (IDictionary)SystemType.GetField("rangeRings", Private).GetValue(f.SystemInstance);
         Equal(true, tracked.Contains(ring));
         f.Call("PruneRings");
         Equal(false, tracked.Contains(ring));
+    }
+
+    private static void RunCustomImageScreamAndStandardRingChecks(string existingPath)
+    {
+        var f = new Fixture();
+        var imageElement = new FAtlasElement
+        {
+            name = "ScreamFixture",
+            sourceSize = new Vector2(512, 512),
+            sourcePixelSize = new Vector2(512, 512),
+            sourceRect = new Rect(0, 0, 512, 512),
+            uvRect = new Rect(0, 0, 1, 1),
+            uvBottomLeft = Vector2.zero,
+            uvBottomRight = new Vector2(1, 0),
+            uvTopLeft = new Vector2(0, 1),
+            uvTopRight = Vector2.one
+        };
+        Type artType = typeof(Plugin).Assembly.GetType("TheRadiance.PlagueRingArt", true);
+        object art = Activator.CreateInstance(artType, BindingFlags.Instance | BindingFlags.NonPublic, null,
+            new object[] { "", "", 15f, null, existingPath,
+                new Func<string, string>(_ => existingPath),
+                new Func<string, string, FAtlasElement>((_, __) => imageElement) }, null);
+        f.Call("ConfigureRingArt", art);
+
+        f.Call("MeditationScream", f.Owner);
+        var ring = (CosmeticSprite)f.Room.updateList.Find(item => item.GetType().Name == "MeditationScreamRing");
+        Equal(true, ring != null);
+        var view = ScreamRingView(ring, f.Room);
+        FSprite sprite = view.Item1.sprites[0];
+        Equal(false, sprite is TriangleMesh);
+
+        ring.Update(false);
+        ring.DrawSprites(view.Item1, view.Item2, 0.5f, Vector2.zero);
+        Near(40d, sprite.width);
+        Near(0.95d, sprite.alpha);
+        ring.DrawSprites(view.Item1, view.Item2, 1f, Vector2.zero);
+        Near(80d, sprite.width);
+        Near(0.95d, sprite.alpha);
+
+        float previousAlpha = sprite.alpha;
+        for (int tick = 2; tick <= 39; tick++)
+        {
+            ring.Update(false);
+            ring.DrawSprites(view.Item1, view.Item2, 1f, Vector2.zero);
+            if (tick <= 12) Near(0.95d, sprite.alpha);
+            else Equal(true, sprite.alpha < previousAlpha);
+            previousAlpha = sprite.alpha;
+            if (tick == 26)
+            {
+                Near(2080d, sprite.width);
+                Near(0.475d, sprite.alpha);
+                f.Room.game.pauseUpdate = true;
+                ring.Update(false);
+                ring.DrawSprites(view.Item1, view.Item2, 0.2f, Vector2.zero);
+                Near(2080d, sprite.width);
+                Near(0.475d, sprite.alpha);
+                ring.DrawSprites(view.Item1, view.Item2, 0.8f, Vector2.zero);
+                Near(2080d, sprite.width);
+                Near(0.475d, sprite.alpha);
+                f.Room.game.pauseUpdate = false;
+            }
+        }
+        Equal(false, ring.slatedForDeletetion);
+        Equal(true, sprite.width * 0.5f > 1400f);
+        Near(3120d, sprite.width);
+        Equal(true, sprite.alpha > 0f && sprite.alpha < 0.01f);
+        ring.Update(false);
+        Equal(true, ring.slatedForDeletetion);
+
+        Type auraType = typeof(Plugin).Assembly.GetType("TheRadiance.PlagueRing", true);
+        Type burstType = typeof(Plugin).Assembly.GetType("TheRadiance.PlagueBurst", true);
+        var aura = (CosmeticSprite)Activator.CreateInstance(auraType, Private, null, new object[] { f.Owner, 85f }, null);
+        var burst = (CosmeticSprite)Activator.CreateInstance(burstType, Private, null, new object[] { new Vector2(100f, 100f), 120f }, null);
+        var auraView = ScreamRingView(aura, f.Room);
+        var burstView = ScreamRingView(burst, f.Room);
+        for (int i = 0; i < 15; i++) { aura.Update(false); burst.Update(false); }
+        aura.DrawSprites(auraView.Item1, auraView.Item2, 1f, Vector2.zero);
+        burst.DrawSprites(burstView.Item1, burstView.Item2, 1f, Vector2.zero);
+        var auraMesh = (TriangleMesh)auraView.Item1.sprites[0];
+        var burstMesh = (TriangleMesh)burstView.Item1.sprites[0];
+        Near(85d, (auraMesh.vertices[1] - aura.pos).magnitude);
+        Near(1d, auraMesh.alpha);
+        Near(120d, (burstMesh.vertices[1] - burst.pos).magnitude);
+        Near(0.4d, burstMesh.alpha);
     }
 
     private static void MeditationScreamRingTeardown()

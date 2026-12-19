@@ -26,6 +26,7 @@ public sealed partial class Plugin : BaseUnityPlugin
     private const double SimulationStep = 1d / 40d;
     private readonly ConditionalWeakTable<AbstractCreature, FaithState> states = new();
     private readonly Dictionary<FoodMeter, FLabel> labels = new();
+    private readonly Dictionary<FoodMeter, MothFaithExtensionBar> mothFaithBars = new();
     private DarknessSystem darkness;
     private FaithHudFeedback faithHudFeedback;
     private MeditationPresentation meditationPresentation;
@@ -80,6 +81,13 @@ public sealed partial class Plugin : BaseUnityPlugin
     private KarmaArtwork karmaArtwork;
     private readonly Dictionary<AbstractCreature, SkillPlayerState> skillStates = new();
     private readonly List<UpdatableAndDeletable> skillObjects = new();
+    private OracleInfectionSystem oracleInfection;
+    private ConfigEntry<bool> debugTierEnabled;
+    private ConfigEntry<KeyCode> debugTierDecreaseKey, debugTierIncreaseKey, debugTierMaxKey, debugSpawnMothEggKey, debugMaxFaithKey;
+    private DebugTierControl debugTier;
+    private ConfigEntry<int> mothEggFaithSegment;
+    private ConfigEntry<float> mothEggRoomSpawnChance, mothEggMeditationSeconds, mothAlertRadius, mothAttackCooldownSeconds;
+    private MothFamiliarSystem mothFamiliars;
     private bool dmsMainMenuHooked;
     private bool dmsBindingWarningReported;
     private bool dmsBindingRegistered;
@@ -257,7 +265,60 @@ public sealed partial class Plugin : BaseUnityPlugin
         On.RainWorldGame.ShutDownProcess += TeleportShutdown;
         On.Player.Jump += PlayerJump;
         AttachDialogues();
+        oracleInfection = new OracleInfectionSystem(
+            Config,
+            IsRadiance,
+            player => player?.abstractCreature != null && states.TryGetValue(player.abstractCreature, out FaithState fs) && fs.IsMeditating,
+            player => StateFor(player).Remaining,
+            () => dialogueRoot,
+            message => Logger.LogWarning(message),
+            message => Logger.LogInfo(message));
+        oracleInfection.Attach();
         dreamKey=Config.Bind("Dream","Key",KeyCode.E,"Hold to read; down to set a gate, up to return.");
+        debugTierEnabled = Config.Bind("DebugTier", "Enabled", false,
+            "Enable in-game Radiance divine tier debug hotkeys (tiers 1-10). Disabled by default.");
+        debugTierDecreaseKey = Config.Bind("DebugTier", "DecreaseKey", KeyCode.F6,
+            "Decrease Radiance divine tier by 1 (minimum tier 1).");
+        debugTierIncreaseKey = Config.Bind("DebugTier", "IncreaseKey", KeyCode.F7,
+            "Increase Radiance divine tier by 1 (maximum tier 10).");
+        debugTierMaxKey = Config.Bind("DebugTier", "MaxTierKey", KeyCode.F8,
+            "Set Radiance divine tier directly to 10 (maximum).");
+        debugSpawnMothEggKey = Config.Bind("DebugTier", "SpawnMothEggKey", KeyCode.F9,
+            "Spawn a test moth egg in front of Radiance when DebugTier.Enabled is true.");
+        debugMaxFaithKey = Config.Bind("DebugTier", "MaxFaithKey", KeyCode.F10,
+            "Fill Radiance's faith to the effective maximum (including moth egg bonus) when DebugTier.Enabled is true.");
+        debugTier = new DebugTierControl(
+            () => debugTierEnabled.Value,
+            () => debugTierDecreaseKey.Value,
+            () => debugTierIncreaseKey.Value,
+            () => debugTierMaxKey.Value,
+            IsRadiance,
+            message => Logger.LogInfo(message));
+        mothEggFaithSegment = Config.Bind("MothFamiliar", "EggFaithSegment", (int)MothFamiliarRules.DefaultEggFaithSegment,
+            new ConfigDescription("Temporary bonus faith capacity per unhatched moth egg.", new AcceptableValueRange<int>(5, 50)));
+        mothEggRoomSpawnChance = Config.Bind("MothFamiliar", "EggRoomSpawnChance", MothFamiliarRules.DefaultSpawnChance,
+            new ConfigDescription("Deterministic per-room spawn chance for moth eggs in SI/CC/UW.", new AcceptableValueRange<float>(0f, 1f)));
+        mothEggMeditationSeconds = Config.Bind("MothFamiliar", "EggMeditationSeconds", 1.5f,
+            new ConfigDescription("Meditation seconds required near a moth egg to absorb it into the dream.", new AcceptableValueRange<float>(0.3f, 10f)));
+        mothAlertRadius = Config.Bind("MothFamiliar", "AlertRadius", MothFamiliarRules.DefaultAlertRadius,
+            new ConfigDescription("Guard alert radius in pixels around Radiance.", new AcceptableValueRange<float>(120f, 800f)));
+        mothAttackCooldownSeconds = Config.Bind("MothFamiliar", "AttackCooldownSeconds", 0.65f,
+            new ConfigDescription("Seconds between familiar guard strikes.", new AcceptableValueRange<float>(0.2f, 3f)));
+        mothFamiliars = new MothFamiliarSystem(
+            IsRadiance,
+            StateFor,
+            plague,
+            DreamNotice,
+            message => Logger.LogInfo(message),
+            message => Logger.LogWarning(message),
+            () => mothEggFaithSegment.Value,
+            () => mothEggRoomSpawnChance.Value,
+            () => mothEggMeditationSeconds.Value,
+            () => mothAlertRadius.Value,
+            () => mothAttackCooldownSeconds.Value,
+            () => debugTierEnabled.Value,
+            () => debugSpawnMothEggKey.Value);
+        mothFamiliars.Attach();
         On.OverWorld.WorldLoaded += DreamWorldLoaded;
         On.Creature.Violence += CreatureViolence;
         On.Player.CanIPickThisUp += CanPickUp;
@@ -329,6 +390,11 @@ public sealed partial class Plugin : BaseUnityPlugin
         On.Player.Jump -= PlayerJump;
         On.OverWorld.WorldLoaded -= DreamWorldLoaded;
         EndDream();journey=null;DisposeDreamAudio();
+        oracleInfection?.Detach();
+        oracleInfection = null;
+        mothFamiliars?.Detach();
+        mothFamiliars = null;
+        debugTier = null;
         DetachDialogues();
         On.Creature.Violence -= CreatureViolence;
         On.Player.CanIPickThisUp -= CanPickUp;
@@ -354,6 +420,8 @@ public sealed partial class Plugin : BaseUnityPlugin
         On.HUD.FoodMeter.ClearSprites -= ClearFoodMeter;
         foreach (FLabel label in labels.Values) label.RemoveFromContainer();
         labels.Clear();
+        foreach (MothFaithExtensionBar bar in mothFaithBars.Values) bar.Dispose();
+        mothFaithBars.Clear();
     }
 
     private void DmsModsInit(On.RainWorld.orig_OnModsInit orig, RainWorld self)
@@ -426,6 +494,7 @@ public sealed partial class Plugin : BaseUnityPlugin
                     }
                 }
                 else states.Add(player.abstractCreature, carried);
+                mothFamiliars?.SyncPlayerBonus(player, carried);
                 return carried;
             }
 
@@ -655,8 +724,9 @@ public sealed partial class Plugin : BaseUnityPlugin
         PhysicalObject target=attacking && canAttack && attack.Ready ? FlyingSword.FindPhysicalTarget(room,self,self.mainBodyChunk.pos) : null;
         if (!simulationFrozen) TryFireDarkVolley(self,room,target,attacking,canAttack,attack,faith,
             (shotTarget,damage,speed,offset)=>room.AddObject(new FlyingSword(self,shotTarget,damage,speed,offset,message=>Logger.LogInfo(message))));
+        bool externalPush = oracleInfection?.IsPushingPlayer(self) == true;
         bool moving=self.input[0].x!=0 || self.input[0].y!=0 || self.input[0].jmp || self.input[0].analogueDir.sqrMagnitude>.01f
-            || (self.mainBodyChunk.pos-self.mainBodyChunk.lastPos).sqrMagnitude>1f || (self.bodyChunks[1].pos-self.bodyChunks[1].lastPos).sqrMagnitude>1f;
+            || (!externalPush && ((self.mainBodyChunk.pos-self.mainBodyChunk.lastPos).sqrMagnitude>1f || (self.bodyChunks[1].pos-self.bodyChunks[1].lastPos).sqrMagnitude>1f));
         bool hasTier = DivineProgression.TryGetTier(self, out int currentTier);
         bool airborneMeditation = hasTier && SkillLearningRules.AllowsAirborneMeditation(currentTier) && !IsGrounded(self);
         if(!simulationFrozen)
@@ -668,6 +738,7 @@ public sealed partial class Plugin : BaseUnityPlugin
             && input.Intent!=SkillIntent.FaceLaser && MeditationGestureAllows(sharedGesture) && self.Consious && (!moving || airborneMeditation)
             && !self.inShortcut && !self.enteringShortCut.HasValue && self.grabbedBy.Count==0;
         bool depleted=faith.Tick(SimulationStep,active,meditate,meditationRecovery.Value);
+        oracleInfection?.TickPlayerInRoom(self,faith,SimulationStep,active && !depleted);
         bool meditationEntered = meditationPresentation?.Observe(self, room, room != null && simulationFrozen,
             faith.IsMeditating, hasTier ? currentTier : 0) == true;
         if (meditationEntered) plague.MeditationScream(self);
@@ -957,6 +1028,31 @@ public sealed partial class Plugin : BaseUnityPlugin
                     skills.Input.ObserveFrozen(l,i,throwing,release);
                 }
         orig(self);
+        if (debugTier != null && debugTier.TryUpdate(self, out int debugNewTier)
+            && dreamPlayer != null && !dreamFailed && words == null
+            && dreamInput.Mode == DreamAction.None && journey == null)
+            DreamNotice($"神力等级：{debugNewTier} 级");
+        if (debugTier != null && debugTier.TryFillMaxFaith(
+                self,
+                debugMaxFaithKey?.Value ?? KeyCode.None,
+                player => StateFor(player, self),
+                (player, faith) => mothFamiliars?.SyncPlayerBonus(player, faith),
+                MirrorFood,
+                out FaithState filledFaith))
+        {
+            (int eggCount, _, decimal seg, decimal invested) = mothFamiliars != null
+                ? mothFamiliars.GetHudStatus(self)
+                : (0, 0, MothFamiliarRules.DefaultEggFaithSegment, 0m);
+            if (eggCount > 0)
+            {
+                decimal totalReq = eggCount * seg;
+                DreamNotice($"信仰与梦境卵已补满（{filledFaith.Remaining:F0} / {filledFaith.EffectiveMaximum:0}，+{eggCount}卵 {invested:0}/{totalReq:0}）");
+            }
+            else
+            {
+                DreamNotice($"信仰已补满（{filledFaith.Remaining:F0} / {filledFaith.EffectiveMaximum:0}）");
+            }
+        }
         meditationPresentation?.Update(self);
         try { DreamUpdate(self); } catch(Exception error){ DreamError(error); }
     }
@@ -964,6 +1060,7 @@ public sealed partial class Plugin : BaseUnityPlugin
     private void RainWorldGameShutDownProcess(On.RainWorldGame.orig_ShutDownProcess orig, RainWorldGame self)
     {
         EndDream();journey=null;dreamFailed=false;
+        oracleInfection?.ClearSession(self);
         ClearRadianceDeaths(self);
         RadianceDeathParticles.Clear(self);
         meditationPresentation?.ClearSession(self);
@@ -1490,7 +1587,34 @@ public sealed partial class Plugin : BaseUnityPlugin
                 labels.Add(self, label);
                 Logger.LogInfo($"Faith HUD initialized using current-language font: {font}.");
             }
-            label.text = string.Format(CultureInfo.InvariantCulture, "FAITH {0:F1} / 100{1}", state.Remaining, state.IsMeditating ? "  MEDITATING" : "");
+            (int eggCount, int readyCount, decimal seg, decimal investedFaith) = mothFamiliars != null
+                ? mothFamiliars.GetHudStatus(player)
+                : (0, 0, MothFamiliarRules.DefaultEggFaithSegment, 0m);
+            if (eggCount > 0 || state.BonusMaximum > 0m)
+            {
+                if (eggCount <= 0)
+                {
+                    seg = Math.Max(1m, (decimal)(mothEggFaithSegment?.Value ?? (int)MothFamiliarRules.DefaultEggFaithSegment));
+                    eggCount = Math.Max(1, Math.Min(MothFamiliarRules.MaxTotalFamiliars, (int)Math.Ceiling((double)(state.BonusMaximum / seg))));
+                }
+                decimal totalRequired = eggCount * seg;
+                decimal displayedInvested = Math.Min(totalRequired, Math.Max(0m, investedFaith) + Math.Max(0m, state.ExactRemaining - FaithState.Maximum));
+                string readyText = readyCount > 0 ? "·待孵" : "";
+                label.text = string.Format(CultureInfo.InvariantCulture, "FAITH {0:F1} / 100 (+{1}卵 {2:0}/{3:0}{4}){5}",
+                    state.Remaining, eggCount, displayedInvested, totalRequired, readyText, state.IsMeditating ? "  MEDITATING" : "");
+                if (!mothFaithBars.TryGetValue(self, out MothFaithExtensionBar bar))
+                {
+                    bar = new MothFaithExtensionBar(self.hud.fContainers[1]);
+                    mothFaithBars.Add(self, bar);
+                }
+                bar.Update(self, state, eggCount, investedFaith, seg, timeStacker);
+            }
+            else
+            {
+                label.text = string.Format(CultureInfo.InvariantCulture, "FAITH {0:F1} / 100{1}", state.Remaining, state.IsMeditating ? "  MEDITATING" : "");
+                if (mothFaithBars.TryGetValue(self, out MothFaithExtensionBar bar))
+                    bar.Hide();
+            }
             if (swordStates.TryGetValue(player.abstractCreature, out SwordAttackState attack))
             {
                 if (attack.Feedback == SwordFeedback.NoTarget) label.text += "  SWORD: NO TARGET";
@@ -1519,6 +1643,11 @@ public sealed partial class Plugin : BaseUnityPlugin
         {
             label.RemoveFromContainer();
             labels.Remove(self);
+        }
+        if (mothFaithBars.TryGetValue(self, out MothFaithExtensionBar bar))
+        {
+            bar.Dispose();
+            mothFaithBars.Remove(self);
         }
         orig(self);
     }
