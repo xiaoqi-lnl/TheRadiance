@@ -73,3 +73,111 @@ internal static class DreamOracleFile
     }
 }
 
+internal static class DreamPaletteRemap
+{
+    internal static float StrengthForPixel(int x, int y)
+    {
+        if (y < 0 || y >= 8 || x < 0 || x >= 32) return 0f;
+        if (y == 7)
+        {
+            if (x == 0 || x == 1 || (x >= 4 && x <= 8)) return 0.82f;
+            if (x == 2) return 0.35f;
+            return 0f;
+        }
+        return 0.82f;
+    }
+
+    internal static void RemapToWarmGold(float r, float g, float b, float strength, out float outR, out float outG, out float outB)
+    {
+        r = Clamp01(r);
+        g = Clamp01(g);
+        b = Clamp01(b);
+        strength = Clamp01(strength);
+        if (strength <= 0f)
+        {
+            outR = r;
+            outG = g;
+            outB = b;
+            return;
+        }
+
+        float lum = 0.2126f * r + 0.7152f * g + 0.0722f * b;
+        float maxC = Math.Max(r, Math.Max(g, b));
+        float energy = Clamp01(lum * 0.78f + maxC * 0.22f);
+
+        float targetR, targetG, targetB;
+        if (energy <= 0.35f)
+        {
+            float t = energy / 0.35f;
+            targetR = Lerp(0.06f, 0.68f, t);
+            targetG = Lerp(0.025f, 0.27f, t);
+            targetB = Lerp(0.008f, 0.03f, t);
+        }
+        else if (energy <= 0.70f)
+        {
+            float t = (energy - 0.35f) / 0.35f;
+            targetR = Lerp(0.68f, 0.98f, t);
+            targetG = Lerp(0.27f, 0.62f, t);
+            targetB = Lerp(0.03f, 0.12f, t);
+        }
+        else
+        {
+            float t = (energy - 0.70f) / 0.30f;
+            targetR = Lerp(0.98f, 1.00f, t);
+            targetG = Lerp(0.62f, 0.90f, t);
+            targetB = Lerp(0.12f, 0.48f, t);
+        }
+
+        outR = r + (targetR - r) * strength;
+        outG = g + (targetG - g) * strength;
+        outB = b + (targetB - b) * strength;
+    }
+
+    private static float Clamp01(float v) => v < 0f ? 0f : v > 1f ? 1f : v;
+    private static float Lerp(float a, float b, float t) => a + (b - a) * t;
+}
+
+internal static class DreamFocusGeometry
+{
+    internal readonly struct Ellipse
+    {
+        internal readonly float CenterX, CenterY, Rx, Ry, Angle;
+        internal Ellipse(float centerX, float centerY, float rx, float ry, float angle)
+        {
+            CenterX = centerX;
+            CenterY = centerY;
+            Rx = rx;
+            Ry = ry;
+            Angle = angle;
+        }
+    }
+
+    internal static Ellipse ComputeEllipse(float playerX, float playerY, bool hasTarget, float targetX, float targetY)
+    {
+        if (hasTarget)
+        {
+            float dx = targetX - playerX;
+            float dy = targetY - playerY;
+            float dist = (float)Math.Sqrt(dx * dx + dy * dy);
+            if (dist <= 360f)
+            {
+                float cx = (playerX + targetX) * 0.5f;
+                float cy = (playerY + targetY) * 0.5f;
+                float angle = dist > 1f ? (float)Math.Atan2(dy, dx) : 0f;
+                float rx = Math.Max(60f, Math.Min(240f, dist * 0.5f + 46f));
+                float ry = Math.Max(52f, Math.Min(82f, 52f + dist * 0.12f));
+                return new Ellipse(cx, cy, rx, ry, angle);
+            }
+        }
+        return new Ellipse(playerX, playerY, 62f, 56f, 0f);
+    }
+
+    internal static float StarTrailFactor(float theta, float rotPhase, int lobes)
+    {
+        int n = Math.Max(1, lobes);
+        float wave = 0.5f + 0.5f * (float)Math.Cos(theta * n - rotPhase);
+        float trail = wave * wave * (float)Math.Sqrt(wave);
+        return 0.14f + 0.86f * trail;
+    }
+}
+

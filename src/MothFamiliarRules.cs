@@ -4,16 +4,61 @@ using System.Globalization;
 
 namespace TheRadiance;
 
+internal enum FamiliarCommand { None, Call, Rest }
+
+internal sealed class FamiliarButton
+{
+    private int ticks;
+    private bool locked;
+    internal FamiliarCommand Step(bool down, bool allowed)
+    {
+        if (!allowed || locked)
+        {
+            ticks = 0;
+            locked = down;
+            return FamiliarCommand.None;
+        }
+        if (!down)
+        {
+            bool tap = ticks > 0;
+            ticks = 0;
+            return tap ? FamiliarCommand.Call : FamiliarCommand.None;
+        }
+        if (++ticks < 40) return FamiliarCommand.None;
+        locked = true;
+        ticks = 0;
+        return FamiliarCommand.Rest;
+    }
+}
+
 internal sealed class MothFamiliarData
 {
     internal List<int> LivingAges { get; } = new();
+    // Active ages match the runtime list. The suffix belongs to the dream,
+    // in the same order as RestHealth. Eggs hatch before that suffix.
+    internal List<float> RestHealth { get; } = new();
+    internal int ActiveCount => LivingAges.Count - RestHealth.Count;
+    internal void Rest(int index, float health)
+    {
+        if (index < 0 || index >= ActiveCount) throw new ArgumentOutOfRangeException(nameof(index));
+        int age = LivingAges[index];
+        LivingAges.RemoveAt(index);
+        LivingAges.Insert(ActiveCount, age);
+        RestHealth.Insert(0, health);
+    }
+    internal void HealResting()
+    {
+        for (int i = 0; i < RestHealth.Count; i++)
+            if (RestHealth[i] < 1f) RestHealth[i] = Math.Min(1f, RestHealth[i] + .01f / 40f);
+    }
     internal int LivingCount
     {
         get => LivingAges.Count;
         set
         {
             int target = Math.Max(0, Math.Min(MothFamiliarRules.MaxTotalFamiliars, value));
-            while (LivingAges.Count < target) LivingAges.Add(0);
+            while (LivingAges.Count < target) LivingAges.Insert(ActiveCount, 0);
+            while (RestHealth.Count > target) RestHealth.RemoveAt(RestHealth.Count-1);
             while (LivingAges.Count > target) LivingAges.RemoveAt(LivingAges.Count - 1);
         }
     }
@@ -40,6 +85,7 @@ internal sealed class MothFamiliarData
             copy.LivingAges.Add(LivingAges[i]);
         for (int i = 0; i < EggCycles.Count; i++)
             copy.EggCycles.Add(EggCycles[i]);
+        copy.RestHealth.AddRange(RestHealth);
         return copy;
     }
 }
@@ -60,8 +106,16 @@ internal readonly struct MothHibernationResult
     }
 }
 
+internal enum FamiliarLifecycleState
+{
+    Alive,
+    Dead,
+    NeedsRecovery
+}
+
 internal static class MothFamiliarRules
 {
+    internal const int MinTierForFamiliars = 4;
     internal const int MaxTotalFamiliars = 5;
     internal const int RequiredIncubationCycles = 3;
     internal const int RequiredGrowthCycles = 5;
@@ -70,11 +124,20 @@ internal static class MothFamiliarRules
     internal const decimal DefaultEggFaithSegment = 25m;
     internal const float DefaultSpawnChance = 0.02f;
     internal const float DefaultAlertRadius = 360f;
+    internal const float DefaultForageSearchRadius = 420f;
+    internal const float DefaultForageAbandonRadius = 560f;
     internal const float DefaultFollowLeashRadius = 300f;
     internal const float DefaultFollowReleaseRadius = 200f;
     internal const int TeleportRoomDistanceThreshold = 2;
-    internal const float DefaultSummonMeditationSeconds = 1.0f;
     internal const float SummonSkipDistance = 110f;
+
+    internal static int MaxFamiliarsForTier(int tier)
+    {
+        if (tier >= 10) return 5;
+        if (tier >= 7) return 3;
+        if (tier >= 4) return 1;
+        return 0;
+    }
 
     internal static float ComputeBabyness(int ageCycles)
     {
@@ -145,7 +208,7 @@ internal static class MothFamiliarRules
 
     internal static bool ShouldSpawnEggInRoom(string regionName, string roomName, bool isShelter, bool isGate,
         bool isOffScreenDen, int cycleNumber, float spawnChance, int livingCount, int eggCount,
-        bool alreadyCollectedThisCycle)
+        bool alreadyCollectedThisCycle, int maxFamiliars = MaxTotalFamiliars)
     {
         if (!IsAllowedRegion(regionName)) return false;
         if (string.IsNullOrWhiteSpace(roomName)) return false;
@@ -154,7 +217,8 @@ internal static class MothFamiliarRules
         if (alreadyCollectedThisCycle) return false;
         if (livingCount < 0) livingCount = 0;
         if (eggCount < 0) eggCount = 0;
-        if (livingCount + eggCount >= MaxTotalFamiliars) return false;
+        int cap = Math.Max(0, Math.Min(MaxTotalFamiliars, maxFamiliars));
+        if (cap <= 0 || livingCount + eggCount >= cap) return false;
         if (float.IsNaN(spawnChance) || spawnChance <= 0f) return false;
         if (spawnChance >= 1f) return true;
         return DeterministicRoll(cycleNumber, roomName) < spawnChance;
@@ -196,7 +260,7 @@ internal static class MothFamiliarRules
                 && data.InvestedFaith >= cost)
             {
                 data.EggCycles.RemoveAt(index);
-                data.LivingAges.Add(0);
+                data.LivingAges.Insert(data.ActiveCount, 0);
                 data.InvestedFaith -= cost;
                 hatchedCount++;
             }
@@ -286,38 +350,113 @@ internal static class MothFamiliarRules
         return roomDistance >= minHops;
     }
 
-    internal static bool AdvanceMeditationSummon(
-        ref float holdSeconds,
-        ref bool summonedThisHold,
-        bool isMeditating,
-        float dtSeconds,
-        float requiredSeconds = DefaultSummonMeditationSeconds)
+    internal static bool IsForagePreyType(string creatureTypeName)
     {
-        if (!isMeditating)
-        {
-            holdSeconds = 0f;
-            summonedThisHold = false;
+        if (string.IsNullOrWhiteSpace(creatureTypeName)) return false;
+        string t = creatureTypeName.Trim();
+        return string.Equals(t, "Spider", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(t, "BigSpider", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(t, "SpitterSpider", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(t, "MotherSpider", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(t, "CicadaA", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(t, "CicadaB", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(t, "Hazer", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(t, "Centipede", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(t, "SmallCentipede", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(t, "Centiwing", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(t, "RedCentipede", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(t, "AquaCenti", StringComparison.OrdinalIgnoreCase);
+    }
+
+    internal static bool IsExcludedFromForage(string creatureTypeName)
+    {
+        if (string.IsNullOrWhiteSpace(creatureTypeName)) return false;
+        string t = creatureTypeName.Trim();
+        return string.Equals(t, "Slugcat", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(t, "SlugNPC", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(t, "BigMoth", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(t, "MothGrub", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(t, "Overseer", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(t, "GarbageWorm", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(t, "PoleMimic", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(t, "TentaclePlant", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(t, "TempleGuard", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(t, "Deer", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(t, "Inspector", StringComparison.OrdinalIgnoreCase);
+    }
+
+    internal static bool CanForageCandidate(
+        string creatureTypeName,
+        bool isDead,
+        int meatLeft,
+        bool isHeavyInfected,
+        bool isGrabbedByPlayer,
+        bool isFriendlyOrExcluded)
+    {
+        if (isFriendlyOrExcluded || isGrabbedByPlayer || IsExcludedFromForage(creatureTypeName))
             return false;
-        }
-        if (summonedThisHold || dtSeconds <= 0f || float.IsNaN(dtSeconds))
-            return false;
-        float threshold = Math.Max(0.1f, requiredSeconds);
-        holdSeconds += dtSeconds;
-        if (holdSeconds + 1e-5f >= threshold)
-        {
-            summonedThisHold = true;
-            return true;
-        }
-        return false;
+        if (isDead)
+            return meatLeft > 0;
+        return isHeavyInfected || IsForagePreyType(creatureTypeName);
+    }
+
+    internal static bool ShouldContinueForaging(
+        bool hasGuardTarget,
+        float distanceFromOwner,
+        float abandonRadius = DefaultForageAbandonRadius)
+    {
+        if (hasGuardTarget) return false;
+        if (float.IsNaN(distanceFromOwner) || distanceFromOwner < 0f) return false;
+        return distanceFromOwner <= Math.Max(80f, abandonRadius);
+    }
+
+    internal static FamiliarLifecycleState ClassifyFamiliarLifecycle(
+        bool isNull,
+        bool hasState,
+        bool stateAlive,
+        bool realizedDead,
+        bool slatedForDeletion)
+    {
+        if (isNull || !hasState || !stateAlive || realizedDead)
+            return FamiliarLifecycleState.Dead;
+        if (slatedForDeletion)
+            return FamiliarLifecycleState.NeedsRecovery;
+        return FamiliarLifecycleState.Alive;
+    }
+
+    internal static float ComputeDreamBatchIntensity(int count)
+    {
+        if (count <= 1) return 1f;
+        return (float)Math.Max(0.62, Math.Min(1.0, 1.0 / Math.Pow(Math.Max(1, count), 0.28)));
+    }
+
+    internal static float ComputeDreamRecallTravel(float t)
+    {
+        if (float.IsNaN(t) || t <= 0f) return 0f;
+        if (t >= 1f) return 1f;
+        return t * t * (0.35f + 0.65f * t);
+    }
+
+    internal static float ComputeDreamWakeTravel(float t)
+    {
+        if (float.IsNaN(t) || t <= 0f) return 0f;
+        if (t >= 1f) return 1f;
+        float inv = 1f - t;
+        return 1f - inv * inv * inv;
     }
 }
 
 internal static class MothFamiliarSave
 {
+    private const string RestPrefix = "THERADIANCE_MOTH_REST_V1<mwB>";
     internal const string EntryPrefix = "THERADIANCE_MOTH_FAMILIARS_V1<mwB>";
 
-    internal static bool CanAddEgg(MothFamiliarData data) =>
-        data != null && Math.Max(0, data.LivingCount) + data.EggCycles.Count < MothFamiliarRules.MaxTotalFamiliars;
+    internal static bool CanAddEgg(MothFamiliarData data, int maxFamiliars = MothFamiliarRules.MaxTotalFamiliars)
+    {
+        if (data == null) return false;
+        int cap = Math.Max(0, Math.Min(MothFamiliarRules.MaxTotalFamiliars, maxFamiliars));
+        return cap > 0 && Math.Max(0, data.LivingCount) + data.EggCycles.Count < cap;
+    }
 
     internal static string FormatEntry(MothFamiliarData data)
     {
@@ -449,7 +588,25 @@ internal static class MothFamiliarSave
                     result = parsed;
             }
         }
-        return result ?? new MothFamiliarData();
+        if (result == null) return new MothFamiliarData();
+        foreach (string line in entries)
+        {
+            if (line == null || !line.StartsWith(RestPrefix, StringComparison.Ordinal)) continue;
+            var fields = line.Substring(RestPrefix.Length).Split(',');
+            if (fields.Length > result.LivingCount) continue;
+            result.RestHealth.Clear();
+            foreach (string field in fields)
+            {
+                if (!float.TryParse(field, NumberStyles.Float, CultureInfo.InvariantCulture, out float health)
+                    || float.IsNaN(health) || float.IsInfinity(health))
+                {
+                    result.RestHealth.Clear();
+                    break;
+                }
+                result.RestHealth.Add(health);
+            }
+        }
+        return result;
     }
 
     internal static bool HasEntry(IList<string> entries)
@@ -469,9 +626,12 @@ internal static class MothFamiliarSave
         for (int i = entries.Count - 1; i >= 0; i--)
         {
             string entry = entries[i];
-            if (entry != null && entry.StartsWith(EntryPrefix, StringComparison.Ordinal))
+            if (entry != null && (entry.StartsWith(EntryPrefix, StringComparison.Ordinal)
+                || entry.StartsWith(RestPrefix, StringComparison.Ordinal)))
                 entries.RemoveAt(i);
         }
         entries.Add(serialized);
+        if (data.RestHealth.Count > 0)
+            entries.Add(RestPrefix + string.Join(",", data.RestHealth.ConvertAll(h => h.ToString("R", CultureInfo.InvariantCulture))));
     }
 }

@@ -19,9 +19,10 @@ internal sealed class MeditationEdge
         BeganMeditating = false;
         if (frozen) return false;
         BeganMeditating = realMeditation && !meditating;
-        bool start = realMeditation && !meditating && tier == 10;
+        bool allowScream = SkillLearningRules.AllowsMeditationScream(tier);
+        bool start = realMeditation && !meditating && allowScream;
         meditating = realMeditation;
-        WantsPresentation = meditating && tier == 10;
+        WantsPresentation = meditating && allowScream;
         return start;
     }
 }
@@ -125,7 +126,7 @@ internal sealed class MeditationPresentation
         bool entered = edge.Observe(frozen && !player.dead, realMeditation && !player.dead, tier);
         if (entered)
             audio.TryStart((object)player.abstractCreature ?? player, () => playStart(room, player.mainBodyChunk.pos));
-        return edge.BeganMeditating;
+        return entered;
     }
 
     internal void Update(RainWorldGame game)

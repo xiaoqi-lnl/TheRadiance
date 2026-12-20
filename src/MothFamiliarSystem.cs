@@ -29,6 +29,8 @@ internal sealed class MothFamiliarSystem
         internal Vector2 WanderOffset;
         internal int WanderRetargetTicks;
         internal bool ReturningToOwner;
+        internal Creature ForageTarget;
+        internal int ForageDrainTicks;
         internal LightSource Light;
     }
 
@@ -71,8 +73,7 @@ internal sealed class MothFamiliarSystem
         internal Room LastOwnerNormalShortcutRoom;
         internal IntVector2? LastOwnerNormalShortcutStart;
         internal int LastOwnerNormalShortcutTick;
-        internal float SummonHoldSeconds;
-        internal bool SummonedThisMeditation;
+        internal readonly FamiliarButton Button = new();
 
         internal FamiliarSession(RainWorldGame game, SaveState save, MothFamiliarData data)
         {
@@ -96,7 +97,7 @@ internal sealed class MothFamiliarSystem
     private readonly Func<float> alertRadius;
     private readonly Func<float> attackCooldownSeconds;
     private readonly Func<bool> debugEnabled;
-    private readonly Func<KeyCode> debugSpawnEggKey;
+    private readonly Func<KeyCode> debugSpawnEggKey, commandKey;
 
     private ConditionalWeakTable<RainWorldGame, FamiliarSession> sessions = new();
     private readonly Dictionary<AbstractCreature, FamiliarSession> familiarToSession = new();
@@ -120,7 +121,7 @@ internal sealed class MothFamiliarSystem
         Func<float> alertRadius,
         Func<float> attackCooldownSeconds,
         Func<bool> debugEnabled,
-        Func<KeyCode> debugSpawnEggKey)
+        Func<KeyCode> debugSpawnEggKey, Func<KeyCode> commandKey = null)
     {
         this.isRadiance = isRadiance ?? throw new ArgumentNullException(nameof(isRadiance));
         this.stateFor = stateFor ?? throw new ArgumentNullException(nameof(stateFor));
@@ -135,6 +136,7 @@ internal sealed class MothFamiliarSystem
         this.attackCooldownSeconds = attackCooldownSeconds;
         this.debugEnabled = debugEnabled;
         this.debugSpawnEggKey = debugSpawnEggKey;
+        this.commandKey = commandKey;
     }
 
     internal decimal EggFaithSegmentDecimal =>
@@ -405,7 +407,9 @@ internal sealed class MothFamiliarSystem
         SyncAllPlayerBonuses(self, session);
 
         bool paused = SwordMath.IsSimulationPaused(self.pauseMenu != null, self.pauseUpdate, self.GamePaused);
-        if (paused) return;
+        KeyCode key = commandKey?.Invoke() ?? KeyCode.R;
+        bool down = key != KeyCode.None && Input.GetKey(key);
+        if (paused) { session.Button.Step(down, false); return; }
 
         session.Tick++;
 
@@ -423,50 +427,139 @@ internal sealed class MothFamiliarSystem
         Player owner = FindPrimaryRadiance(self);
         if (owner == null || owner.room == null)
         {
-            session.SummonHoldSeconds = 0f;
-            session.SummonedThisMeditation = false;
+            session.Button.Step(down, false);
             return;
         }
 
         EnsureInitialSpawn(session, owner);
-        PruneDeadFamiliars(session);
+        PruneDeadFamiliars(session, owner);
         PruneDreamEggs(session);
         HandleDebugSpawnHotkey(session, owner);
 
-        if (!owner.inShortcut && !owner.enteringShortCut.HasValue && owner.room.shortCutsReady)
+        if (!owner.dead) session.Data.HealResting();
+        bool ready = !owner.inShortcut && !owner.enteringShortCut.HasValue && owner.room.shortCutsReady;
+        if (ready) TrySpawnRoomEgg(session, owner);
+        bool canMove = ready && owner.room.readyForAI;
+        var action = session.Button.Step(down, canMove && !owner.dead && owner.Consious && owner.grabbedBy.Count == 0);
+        if (!canMove) return;
+        if (action != FamiliarCommand.None) CommandFamiliars(session, owner, action);
+        TransferFamiliarsToRoom(session, owner);
+    }
+
+    private static bool Held(AbstractCreature abs) => abs?.realizedCreature?.grabbedBy?.Count > 0;
+
+    private void CommandFamiliars(FamiliarSession session, Player owner, FamiliarCommand action)
+    {
+        var data = session.Data;
+        if (data.LivingCount == 0) { showNotice?.Invoke("尚无蛾子眷属"); return; }
+        if (session.Familiars.Count != data.ActiveCount) return;
+        if (action == FamiliarCommand.Rest)
         {
-            TrySpawnRoomEgg(session, owner);
-            if (owner.room.readyForAI)
+            int stored = 0;
+            List<MothDreamSnapshot> recalledVisible = null;
+            for (int i = session.Familiars.Count - 1; i >= 0; i--)
             {
-                TransferFamiliarsToRoom(session, owner);
-                if (!owner.dead)
+                var abs = session.Familiars[i];
+                if (Held(abs) || abs?.state is not HealthState health || !health.alive || abs.slatedForDeletion) continue;
+                bool hasVisible = TryCaptureVisibleFamiliarSnapshot(abs, owner.room, out MothDreamSnapshot snap);
+                data.Rest(i, health.health);
+                RemoveFamiliarTrackingOnly(session, abs);
+                RemoveCreatureFromShortcutsIfPresent(session, abs);
+                DisposeAbstractFamiliar(abs);
+                stored++;
+                if (hasVisible)
                 {
-                    bool meditating = stateFor(owner)?.IsMeditating == true;
-                    if (MothFamiliarRules.AdvanceMeditationSummon(
-                        ref session.SummonHoldSeconds,
-                        ref session.SummonedThisMeditation,
-                        meditating,
-                        1f / 40f) && session.Familiars.Count > 0)
-                    {
-                        SummonAllFamiliarsToOwner(session, owner);
-                    }
-                }
-                else
-                {
-                    session.SummonHoldSeconds = 0f;
-                    session.SummonedThisMeditation = false;
+                    recalledVisible ??= new List<MothDreamSnapshot>();
+                    recalledVisible.Add(snap);
                 }
             }
+            showNotice?.Invoke(data.ActiveCount > 0
+                ? $"已收回 {stored} 只，另有 {data.ActiveCount} 只暂时无法收回"
+                : stored == 0 ? "眷属已在梦境中" : $"已将 {stored} 只眷属收回梦境");
+            if (stored == 0) return;
+            if (FaithCarryover.TryGetNormalSaveEntries(session.Save, out IList<string> recallEntries))
+                MothFamiliarSave.Write(recallEntries, data);
+            TryPlayDreamRecallVisuals(owner, recalledVisible);
+            return;
         }
-        else if (owner.inShortcut || owner.enteringShortCut.HasValue || owner.dead)
+        else if (data.ActiveCount > 0)
         {
-            session.SummonHoldSeconds = 0f;
-            session.SummonedThisMeditation = false;
+            SummonAllFamiliarsToOwner(session, owner);
+            return;
         }
+        else
+        {
+            if (!TryGetBigMothTemplate(out CreatureTemplate template)) return;
+            List<MothDreamSnapshot> awakened = null;
+            while (data.RestHealth.Count > 0)
+            {
+                int i = data.ActiveCount;
+                Vector2 pos = FindFollowSpawnPosition(owner.room, owner.mainBodyChunk.pos, i);
+                SpawnFamiliar(session, owner.room, template, pos, i, data.LivingAges[i]);
+                if (session.Familiars[i].state is HealthState health) health.health = data.RestHealth[0];
+                data.RestHealth.RemoveAt(0);
+                if (TryCaptureVisibleFamiliarSnapshot(session.Familiars[i], owner.room, out MothDreamSnapshot snap))
+                {
+                    awakened ??= new List<MothDreamSnapshot>();
+                    awakened.Add(snap);
+                }
+            }
+            showNotice?.Invoke($"已唤回 {data.ActiveCount} 只眷属");
+            if (FaithCarryover.TryGetNormalSaveEntries(session.Save, out IList<string> wakeEntries))
+                MothFamiliarSave.Write(wakeEntries, data);
+            if (awakened != null && awakened.Count > 0)
+                TryPlayDreamWakeVisuals(owner, awakened);
+            return;
+        }
+    }
+
+    private static bool TryCaptureVisibleFamiliarSnapshot(AbstractCreature abs, Room ownerRoom, out MothDreamSnapshot snapshot)
+    {
+        snapshot = default;
+        if (abs?.realizedCreature is Creature c
+            && ownerRoom != null
+            && c.room == ownerRoom
+            && !c.inShortcut
+            && !c.enteringShortCut.HasValue
+            && !c.slatedForDeletetion
+            && c.bodyChunks != null
+            && c.bodyChunks.Length > 0)
+        {
+            Vector2 pos = c is Watcher.BigMoth m && m.bodyChunks.Length > 1 ? m.bodyChunks[1].pos : c.firstChunk.pos;
+            float scale = c is Watcher.BigMoth m2 ? m2.scale : 0.7f;
+            snapshot = new MothDreamSnapshot(pos, scale);
+            return true;
+        }
+        return false;
+    }
+
+    private void TryPlayDreamRecallVisuals(Player owner, IReadOnlyList<MothDreamSnapshot> recalledVisible)
+    {
+        try
+        {
+            MothDreamVisuals.PlayRecall(owner, recalledVisible);
+        }
+        catch { }
+    }
+
+    private void TryPlayDreamWakeVisuals(Player owner, IReadOnlyList<MothDreamSnapshot> awakened)
+    {
+        try
+        {
+            MothDreamVisuals.PlayWake(owner, awakened);
+        }
+        catch { }
+    }
+
+    private static void RemoveCreatureFromShortcutsIfPresent(FamiliarSession session, AbstractCreature abs)
+    {
+        if (abs.realizedCreature is Creature creature)
+            RemoveCreatureFromShortcuts(session.Game?.shortcuts, creature);
     }
 
     private void GameShutdown(On.RainWorldGame.orig_ShutDownProcess orig, RainWorldGame self)
     {
+        MothDreamVisuals.Clear(self);
         if (self != null && sessions.TryGetValue(self, out FamiliarSession session))
         {
             CleanupSessionFamiliars(session);
@@ -626,8 +719,14 @@ internal sealed class MothFamiliarSystem
             bug.ReleaseGrasp(0);
 
         Player owner = FindNearestLivingRadiance(bug.room, bug.firstChunk.pos) ?? FindPrimaryRadiance(session.Game);
+        if (!session.Runtimes.TryGetValue(bug.abstractCreature, out FamiliarRuntime runtime))
+        {
+            runtime = new FamiliarRuntime();
+            session.Runtimes[bug.abstractCreature] = runtime;
+        }
         if (owner == null || owner.room != bug.room)
         {
+            CancelForaging(bug, runtime);
             self.behavior = Watcher.BigMothAI.Behavior.Idle;
             self.focusCreature = null;
             self.lastFocusCreature = null;
@@ -636,18 +735,12 @@ internal sealed class MothFamiliarSystem
             return;
         }
 
-        if (!session.Runtimes.TryGetValue(bug.abstractCreature, out FamiliarRuntime runtime))
-        {
-            runtime = new FamiliarRuntime();
-            session.Runtimes[bug.abstractCreature] = runtime;
-        }
-
         Creature target = FindGuardTarget(bug, owner);
         Vector2 mothPos = bug.bodyChunks != null && bug.bodyChunks.Length > 1 ? bug.bodyChunks[1].pos : bug.firstChunk.pos;
         if (target != null)
         {
             runtime.ReturningToOwner = false;
-            if (bug.grasps[0] != null) bug.ReleaseGrasp(0);
+            CancelForaging(bug, runtime);
             self.behavior = Watcher.BigMothAI.Behavior.Attack;
             Tracker.CreatureRepresentation rep = self.tracker?.RepresentationForCreature(target.abstractCreature, addIfMissing: true);
             if (rep != null)
@@ -672,50 +765,108 @@ internal sealed class MothFamiliarSystem
         }
         else
         {
-            self.behavior = Watcher.BigMothAI.Behavior.Idle;
-            self.focusCreature = null;
-            self.lastFocusCreature = null;
-            self.fear = 0f;
-
-            float distToOwner = Vector2.Distance(mothPos, owner.mainBodyChunk.pos);
-            runtime.ReturningToOwner = MothFamiliarRules.ShouldReturnToOwner(runtime.ReturningToOwner, distToOwner);
-
-            if (runtime.ReturningToOwner)
+            Creature forageTarget = ResolveForageTarget(bug, owner, runtime);
+            if (forageTarget != null)
             {
-                Vector2 returnPos = ComputeReturnAnchor(session, bug.abstractCreature, runtime, owner);
-                WorldCoordinate targetCoord = bug.room.GetWorldCoordinate(returnPos);
-                self.tempIdlePos = targetCoord;
-                self.creature.abstractAI?.SetDestination(targetCoord);
+                runtime.ReturningToOwner = false;
+                self.behavior = Watcher.BigMothAI.Behavior.Eat;
+                self.fear = 0f;
 
-                float dist = Vector2.Distance(mothPos, returnPos);
-                float dy = returnPos.y - mothPos.y;
-                float targetRunSpeed = Mathf.Lerp(0.65f, 0.85f, Mathf.InverseLerp(120f, 360f, dist));
-                bug.runSpeed = Custom.LerpAndTick(bug.runSpeed, targetRunSpeed, 0.05f, 0.1f);
-                if (dy < -14f)
+                Tracker.CreatureRepresentation rep = self.tracker?.RepresentationForCreature(forageTarget.abstractCreature, addIfMissing: true);
+                if (rep != null)
+                {
+                    self.focusCreature = rep;
+                    if (self.creatureLooker != null) self.creatureLooker.lookCreature = rep;
+                }
+
+                if (bug.grasps[0] != null && bug.grasps[0].grabbed != forageTarget)
+                    bug.ReleaseGrasp(0);
+                if (bug.drinkChunk != null && bug.drinkChunk.owner != forageTarget)
+                    bug.ReleaseTongue();
+
+                BodyChunk targetChunk = FindClosestChunk(bug.firstChunk.pos, forageTarget) ?? forageTarget.mainBodyChunk;
+                if (!forageTarget.dead && (bug.grasps[0] == null || bug.grasps[0].grabbed != forageTarget))
+                    self.TryGrab(forageTarget, frontLegsOnly: false);
+
+                if (bug.drinkChunk == null && targetChunk != null)
+                {
+                    float distToChunk = Vector2.Distance(bug.firstChunk.pos, targetChunk.pos);
+                    float tongueReach = Mathf.Max(140f, 340f * bug.scale) + targetChunk.rad;
+                    if (distToChunk <= tongueReach && bug.room.VisualContact(bug.firstChunk.pos, targetChunk.pos))
+                    {
+                        self.drinkSpot = bug.bodyChunks[2].pos;
+                        bug.drinkChunk = targetChunk;
+                    }
+                }
+
+                Vector2 hoverGoal = targetChunk != null
+                    ? targetChunk.pos + Vector2.up * (bug.drinkingChunk ? (36f * bug.scale + 10f) : (18f * bug.scale + 8f))
+                    : forageTarget.mainBodyChunk.pos;
+                self.creature.abstractAI?.SetDestination(bug.room.GetWorldCoordinate(hoverGoal));
+                bug.runSpeed = bug.drinkingChunk
+                    ? Custom.LerpAndTick(bug.runSpeed, 0.35f, 0.02f, 0.06f)
+                    : Custom.LerpAndTick(bug.runSpeed, 0.72f, 0.02f, 0.08f);
+                if (hoverGoal.y - mothPos.y < -12f)
                 {
                     bug.wantToFlyCounter = 0;
                     bug.flyUpness = 0f;
                 }
                 else
                 {
-                    bug.wantToFlyCounter = Math.Max(bug.wantToFlyCounter, 6);
+                    bug.wantToFlyCounter = Math.Max(bug.wantToFlyCounter, 5);
                 }
-                bug.lookPos = owner.mainBodyChunk.pos;
+                bug.lookPos = targetChunk != null ? targetChunk.pos : forageTarget.mainBodyChunk.pos;
             }
             else
             {
-                Vector2 wanderPos = GetOrUpdateWanderAnchor(session, bug.abstractCreature, runtime, owner);
-                WorldCoordinate wanderCoord = bug.room.GetWorldCoordinate(wanderPos);
-                self.tempIdlePos = wanderCoord;
-                self.creature.abstractAI?.SetDestination(wanderCoord);
+                if (bug.drinkChunk != null || bug.drinkingChunk) bug.ReleaseTongue();
+                if (bug.grasps[0] != null) bug.ReleaseGrasp(0);
 
-                if (bug.runSpeed > 0.65f)
-                    bug.runSpeed = Custom.LerpAndTick(bug.runSpeed, 0.55f, 0.05f, 0.08f);
+                self.behavior = Watcher.BigMothAI.Behavior.Idle;
+                self.focusCreature = null;
+                self.lastFocusCreature = null;
+                self.fear = 0f;
 
-                if (mothPos.y > owner.mainBodyChunk.pos.y + 190f)
+                float distToOwner = Vector2.Distance(mothPos, owner.mainBodyChunk.pos);
+                runtime.ReturningToOwner = MothFamiliarRules.ShouldReturnToOwner(runtime.ReturningToOwner, distToOwner);
+
+                if (runtime.ReturningToOwner)
                 {
-                    bug.flyUpness = Mathf.Min(bug.flyUpness, 0.15f);
-                    bug.wantToFlyCounter = 0;
+                    Vector2 returnPos = ComputeReturnAnchor(session, bug.abstractCreature, runtime, owner);
+                    WorldCoordinate targetCoord = bug.room.GetWorldCoordinate(returnPos);
+                    self.tempIdlePos = targetCoord;
+                    self.creature.abstractAI?.SetDestination(targetCoord);
+
+                    float dist = Vector2.Distance(mothPos, returnPos);
+                    float dy = returnPos.y - mothPos.y;
+                    float targetRunSpeed = Mathf.Lerp(0.65f, 0.85f, Mathf.InverseLerp(120f, 360f, dist));
+                    bug.runSpeed = Custom.LerpAndTick(bug.runSpeed, targetRunSpeed, 0.05f, 0.1f);
+                    if (dy < -14f)
+                    {
+                        bug.wantToFlyCounter = 0;
+                        bug.flyUpness = 0f;
+                    }
+                    else
+                    {
+                        bug.wantToFlyCounter = Math.Max(bug.wantToFlyCounter, 6);
+                    }
+                    bug.lookPos = owner.mainBodyChunk.pos;
+                }
+                else
+                {
+                    Vector2 wanderPos = GetOrUpdateWanderAnchor(session, bug.abstractCreature, runtime, owner);
+                    WorldCoordinate wanderCoord = bug.room.GetWorldCoordinate(wanderPos);
+                    self.tempIdlePos = wanderCoord;
+                    self.creature.abstractAI?.SetDestination(wanderCoord);
+
+                    if (bug.runSpeed > 0.65f)
+                        bug.runSpeed = Custom.LerpAndTick(bug.runSpeed, 0.55f, 0.05f, 0.08f);
+
+                    if (mothPos.y > owner.mainBodyChunk.pos.y + 190f)
+                    {
+                        bug.flyUpness = Mathf.Min(bug.flyUpness, 0.15f);
+                        bug.wantToFlyCounter = 0;
+                    }
                 }
             }
         }
@@ -780,6 +931,7 @@ internal sealed class MothFamiliarSystem
         Creature target = FindGuardTarget(self, owner);
         if (target != null)
         {
+            CancelForaging(self, runtime);
             runtime.ReturningToOwner = false;
             runtime.StuckAwayTicks = 0;
             BodyChunk hitChunk = FindClosestChunk(self.firstChunk.pos, target);
@@ -815,6 +967,59 @@ internal sealed class MothFamiliarSystem
         }
         else
         {
+            Creature forageTarget = ResolveForageTarget(self, owner, runtime);
+            if (forageTarget != null)
+            {
+                runtime.ReturningToOwner = false;
+                runtime.StuckAwayTicks = 0;
+                BodyChunk targetChunk = FindClosestChunk(self.firstChunk.pos, forageTarget) ?? forageTarget.mainBodyChunk;
+                if (targetChunk != null)
+                {
+                    if (self.drinkingChunk && self.drinkChunk?.owner == forageTarget)
+                    {
+                        SteerFlightToward(self, targetChunk.pos + Vector2.up * (32f * self.scale + 10f),
+                            maxSpeed: 4.2f, accel: 0.32f, hoverDistance: 24f);
+
+                        if (!forageTarget.dead && forageTarget.State is HealthState hs && hs.health <= 0f)
+                        {
+                            forageTarget.SetKillTag(self.abstractCreature);
+                            forageTarget.Die();
+                        }
+                        else if (!forageTarget.dead && forageTarget.State is not HealthState
+                            && (forageTarget.State == null || forageTarget.State.meatLeft <= 0))
+                        {
+                            runtime.ForageDrainTicks++;
+                            if (runtime.ForageDrainTicks >= 60)
+                            {
+                                if (self.State is Watcher.BigMoth.BigMothState mothState)
+                                    mothState.foodStored++;
+                                forageTarget.SetKillTag(self.abstractCreature);
+                                forageTarget.Die();
+                                CancelForaging(self, runtime);
+                            }
+                        }
+                    }
+                    else
+                    {
+                        runtime.ForageDrainTicks = 0;
+                        SteerFlightToward(self, targetChunk.pos + Vector2.up * (16f * self.scale + 8f),
+                            maxSpeed: 7.6f, accel: 0.62f, hoverDistance: 14f);
+                        if (!forageTarget.dead && self.AI != null
+                            && (self.grasps[0] == null || self.grasps[0].grabbed != forageTarget))
+                        {
+                            float distToChunk = Vector2.Distance(self.firstChunk.pos, targetChunk.pos);
+                            float grabReach = 36f + 18f * self.scale + targetChunk.rad;
+                            if (distToChunk <= grabReach)
+                                self.AI.TryGrab(forageTarget, frontLegsOnly: false);
+                        }
+                    }
+                }
+                return;
+            }
+
+            if (self.drinkChunk != null || self.drinkingChunk) self.ReleaseTongue();
+            if (self.grasps[0] != null) self.ReleaseGrasp(0);
+
             float distToOwner = Vector2.Distance(self.bodyChunks[1].pos, owner.mainBodyChunk.pos);
             if (!owner.inShortcut && !owner.enteringShortCut.HasValue
                 && !self.inShortcut && !self.enteringShortCut.HasValue)
@@ -838,6 +1043,8 @@ internal sealed class MothFamiliarSystem
                         self.wantToFly = false;
                         runtime.StuckAwayTicks = 0;
                         runtime.ReturningToOwner = false;
+                        runtime.ForageTarget = null;
+                        runtime.ForageDrainTicks = 0;
                         return;
                     }
                 }
@@ -884,6 +1091,8 @@ internal sealed class MothFamiliarSystem
                     runtime.LastFollowedShortcutTick = session.LastOwnerNormalShortcutTick;
                     runtime.StuckAwayTicks = 0;
                     runtime.ReturningToOwner = false;
+                    runtime.ForageTarget = null;
+                    runtime.ForageDrainTicks = 0;
                     return;
                 }
             }
@@ -1080,6 +1289,100 @@ internal sealed class MothFamiliarSystem
         }
     }
 
+    private static void CancelForaging(Watcher.BigMoth moth, FamiliarRuntime runtime)
+    {
+        if (runtime != null)
+        {
+            runtime.ForageTarget = null;
+            runtime.ForageDrainTicks = 0;
+        }
+        if (moth != null)
+        {
+            if (moth.drinkChunk != null || moth.drinkingChunk)
+                moth.ReleaseTongue();
+            if (moth.grasps != null && moth.grasps.Length > 0 && moth.grasps[0] != null)
+                moth.ReleaseGrasp(0);
+        }
+    }
+
+    private static bool IsGrabbedByAnyPlayer(Creature candidate)
+    {
+        if (candidate?.grabbedBy == null) return false;
+        for (int i = 0; i < candidate.grabbedBy.Count; i++)
+        {
+            if (candidate.grabbedBy[i]?.grabber is Player)
+                return true;
+        }
+        return false;
+    }
+
+    private bool IsValidForageCandidate(Watcher.BigMoth moth, Player owner, Creature candidate, float maxDistFromOwner)
+    {
+        if (candidate == null || candidate.room != owner.room || candidate.slatedForDeletetion
+            || candidate.inShortcut || candidate.bodyChunks == null || candidate.bodyChunks.Length == 0)
+            return false;
+        if (candidate == moth || candidate is Player || IsFamiliarOrEggCreature(candidate))
+            return false;
+        if (!SameLayer(candidate, owner))
+            return false;
+
+        float distFromOwner = Vector2.Distance(candidate.mainBodyChunk.pos, owner.mainBodyChunk.pos);
+        if (distFromOwner > maxDistFromOwner)
+            return false;
+
+        string typeName = candidate.Template?.type?.value;
+        int meatLeft = candidate.State != null ? candidate.State.meatLeft : 0;
+        bool isHeavy = !candidate.dead && plague.IsHeavyInfected(candidate);
+        return MothFamiliarRules.CanForageCandidate(
+            typeName,
+            candidate.dead,
+            meatLeft,
+            isHeavy,
+            IsGrabbedByAnyPlayer(candidate),
+            isFriendlyOrExcluded: false);
+    }
+
+    private Creature ResolveForageTarget(Watcher.BigMoth moth, Player owner, FamiliarRuntime runtime)
+    {
+        if (owner?.room == null || moth?.room != owner.room)
+        {
+            if (runtime != null)
+            {
+                runtime.ForageTarget = null;
+                runtime.ForageDrainTicks = 0;
+            }
+            return null;
+        }
+
+        if (runtime.ForageTarget != null)
+        {
+            if (IsValidForageCandidate(moth, owner, runtime.ForageTarget, MothFamiliarRules.DefaultForageAbandonRadius))
+                return runtime.ForageTarget;
+            runtime.ForageTarget = null;
+            runtime.ForageDrainTicks = 0;
+        }
+
+        Creature best = null;
+        float bestDistSq = float.MaxValue;
+        Vector2 origin = moth.firstChunk.pos;
+        foreach (AbstractCreature abs in owner.room.abstractRoom.creatures)
+        {
+            Creature candidate = abs?.realizedCreature;
+            if (!IsValidForageCandidate(moth, owner, candidate, MothFamiliarRules.DefaultForageSearchRadius))
+                continue;
+            float dSq = (candidate.mainBodyChunk.pos - origin).sqrMagnitude;
+            if (dSq < bestDistSq)
+            {
+                bestDistSq = dSq;
+                best = candidate;
+            }
+        }
+
+        runtime.ForageTarget = best;
+        if (best == null) runtime.ForageDrainTicks = 0;
+        return best;
+    }
+
     private Creature FindGuardTarget(Watcher.BigMoth moth, Player owner)
     {
         Room room = owner?.room;
@@ -1268,7 +1571,7 @@ internal sealed class MothFamiliarSystem
 
         CleanupDuplicateShelterMoths(owner.room, session, owner);
 
-        int count = Math.Max(0, Math.Min(MothFamiliarRules.MaxTotalFamiliars, session.Data.LivingAges.Count));
+        int count = Math.Max(0, Math.Min(MothFamiliarRules.MaxTotalFamiliars, session.Data.ActiveCount));
         for (int i = 0; i < count; i++)
         {
             Vector2 spawnPos = FindFollowSpawnPosition(owner.room, owner.mainBodyChunk.pos, i);
@@ -1321,6 +1624,7 @@ internal sealed class MothFamiliarSystem
         copy.forbidStandardShortcutEntry = false;
         copy.bodySize = Mathf.Lerp(0.8f, 3.0f, progress);
         copy.dangerousToPlayer = 0f;
+        copy.ghostSedationImmune = true;
         return copy;
     }
 
@@ -1388,6 +1692,8 @@ internal sealed class MothFamiliarSystem
     private static void PlaceMothAt(Watcher.BigMoth moth, Vector2 pos)
     {
         if (moth?.bodyChunks == null) return;
+        if (moth.drinkChunk != null || moth.drinkingChunk) moth.ReleaseTongue();
+        if (moth.grasps != null && moth.grasps.Length > 0 && moth.grasps[0] != null) moth.ReleaseGrasp(0);
         for (int i = 0; i < moth.bodyChunks.Length; i++)
         {
             moth.bodyChunks[i].HardSetPosition(pos + new Vector2(0f, -i * 2f));
@@ -1405,7 +1711,7 @@ internal sealed class MothFamiliarSystem
         for (int i = session.Familiars.Count - 1; i >= 0; i--)
         {
             AbstractCreature abs = session.Familiars[i];
-            if (abs == null) continue;
+            if (abs == null || abs.slatedForDeletion || Held(abs)) continue;
 
             if (abs.world != targetRoom.world)
             {
@@ -1449,7 +1755,7 @@ internal sealed class MothFamiliarSystem
         for (int i = session.Familiars.Count - 1; i >= 0; i--)
         {
             AbstractCreature abs = session.Familiars[i];
-            if (abs == null) continue;
+            if (abs == null || abs.slatedForDeletion || Held(abs)) continue;
 
             if (abs.world != targetRoom.world)
             {
@@ -1485,6 +1791,8 @@ internal sealed class MothFamiliarSystem
                     rt.StuckAwayTicks = 0;
                     rt.PipeFollowTicks = 0;
                     rt.ReturningToOwner = false;
+                    rt.ForageTarget = null;
+                    rt.ForageDrainTicks = 0;
                 }
                 MothFamiliarVisuals.SpawnTeleportArrivalVisuals(targetRoom, destPos, moth.scale, playSound: !playedSound);
                 playedSound = true;
@@ -1498,8 +1806,8 @@ internal sealed class MothFamiliarSystem
 
         if (summonedCount > 0)
         {
-            showNotice?.Invoke("已召唤所有蛾子眷属");
-            logInfo?.Invoke($"[MothFamiliar] Summoned {summonedCount} familiar(s) via meditation.");
+            showNotice?.Invoke($"已召集 {summonedCount} 只眷属");
+            logInfo?.Invoke($"[MothFamiliar] Summoned {summonedCount} familiar(s) via command.");
         }
     }
 
@@ -1542,6 +1850,8 @@ internal sealed class MothFamiliarSystem
             runtime.StuckAwayTicks = 0;
             runtime.PipeFollowTicks = 0;
             runtime.ReturningToOwner = false;
+            runtime.ForageTarget = null;
+            runtime.ForageDrainTicks = 0;
             transferAge = runtime.AgeCycles;
         }
 
@@ -1600,9 +1910,12 @@ internal sealed class MothFamiliarSystem
         RemoveCreatureFromShortcuts(shortcuts ?? realized.room?.game?.shortcuts ?? fallbackRoom?.game?.shortcuts, realized);
         realized.LoseAllGrasps();
         if (realized is Watcher.BigMoth moth) moth.ReleaseTongue();
+        if (realized.graphicsModule != null)
+            realized.graphicsModule.dispose = true;
         Room prevRoom = realized.room ?? fallbackRoom;
         if (realized.room != null)
             realized.RemoveFromRoom();
+        realized.slatedForDeletetion = false;
         prevRoom?.RemoveObject(realized);
         abs.realizedCreature = null;
         if (abs.abstractAI != null)
@@ -1610,7 +1923,6 @@ internal sealed class MothFamiliarSystem
             abs.abstractAI.RealAI = null;
             abs.abstractAI.path?.Clear();
         }
-        realized.Destroy();
     }
 
     private static Vector2 FindFollowSpawnPosition(Room room, Vector2 ownerPos, int index)
@@ -1635,18 +1947,40 @@ internal sealed class MothFamiliarSystem
         return ownerPos;
     }
 
-    private void PruneDeadFamiliars(FamiliarSession session)
+    private void PruneDeadFamiliars(FamiliarSession session, Player owner)
     {
         for (int i = session.Familiars.Count - 1; i >= 0; i--)
         {
             AbstractCreature abs = session.Familiars[i];
-            bool dead = abs == null
-                || abs.slatedForDeletion
-                || abs.state == null
-                || !abs.state.alive
-                || (abs.realizedCreature != null && abs.realizedCreature.dead);
-            if (dead)
+            FamiliarLifecycleState lifecycle = MothFamiliarRules.ClassifyFamiliarLifecycle(
+                abs == null,
+                abs?.state != null,
+                abs?.state?.alive == true,
+                abs?.realizedCreature != null && abs.realizedCreature.dead,
+                abs?.slatedForDeletion == true);
+            if (lifecycle == FamiliarLifecycleState.Dead)
+            {
                 HandleFamiliarDeath(session, abs);
+            }
+            else if (lifecycle == FamiliarLifecycleState.NeedsRecovery
+                && owner?.room != null
+                && owner.room.readyForAI
+                && !owner.inShortcut
+                && !owner.enteringShortCut.HasValue)
+            {
+                int ageCycles = session.Runtimes.TryGetValue(abs, out FamiliarRuntime oldRuntime) ? oldRuntime.AgeCycles : 0;
+                float preservedHealth = abs.state is HealthState hs ? hs.health : 1f;
+                if (TryGetBigMothTemplate(out CreatureTemplate template))
+                {
+                    RemoveFamiliarTrackingOnly(session, abs);
+                    DisposeAbstractFamiliar(abs);
+                    Vector2 spawnPos = FindFollowSpawnPosition(owner.room, owner.mainBodyChunk.pos, i);
+                    SpawnFamiliar(session, owner.room, template, spawnPos, i, ageCycles, insertIndex: i);
+                    if (session.Familiars[i].state is HealthState newHs)
+                        newHs.health = preservedHealth;
+                    logWarning?.Invoke("[MothFamiliar] Recovered living familiar whose abstract entity was externally slated for deletion.");
+                }
+            }
         }
     }
 
@@ -1713,6 +2047,7 @@ internal sealed class MothFamiliarSystem
 
     private void ClearAllRuntimeState()
     {
+        MothDreamVisuals.Clear(null);
         foreach (FamiliarRuntime runtime in GetAllRuntimes())
         {
             runtime.Light?.Destroy();
@@ -1812,6 +2147,7 @@ internal sealed class MothFamiliarSystem
 
         string regionName = room.world?.region?.name ?? room.world?.name;
         string roomName = room.abstractRoom.name;
+        int tierCap = ResolveFamiliarCap(session);
         bool shouldSpawn = MothFamiliarRules.ShouldSpawnEggInRoom(
             regionName,
             roomName,
@@ -1822,7 +2158,8 @@ internal sealed class MothFamiliarSystem
             eggRoomSpawnChance?.Invoke() ?? MothFamiliarRules.DefaultSpawnChance,
             session.Data.LivingCount,
             session.Data.EggCycles.Count,
-            session.CollectedRooms.Contains(roomName));
+            session.CollectedRooms.Contains(roomName),
+            tierCap);
 
         if (!shouldSpawn) return;
 
@@ -1893,10 +2230,11 @@ internal sealed class MothFamiliarSystem
             holdSeconds,
             isRadiance,
             player => stateFor(player)?.IsMeditating == true,
-            () => MothFamiliarSave.CanAddEgg(session.Data),
+            () => MothFamiliarSave.CanAddEgg(session.Data, ResolveFamiliarCap(session)),
             (collectedEgg, collector) =>
             {
-                if (!MothFamiliarSave.CanAddEgg(session.Data)) return;
+                int tierCap = ResolveFamiliarCap(session);
+                if (!MothFamiliarSave.CanAddEgg(session.Data, tierCap)) return;
                 Vector2 collectPos = collectedEgg.pos;
                 Room collectRoom = collectedEgg.room ?? grub.room ?? room;
 
@@ -1912,10 +2250,17 @@ internal sealed class MothFamiliarSystem
                 SyncAllPlayerBonuses(session.Game, session);
                 MothFamiliarVisuals.SpawnCollectVisuals(collectRoom, collectPos);
                 collectRoom?.PlaySound(SoundID.SS_Mycelia_Spark, collectPos, 0.7f, 1.35f);
-                showNotice?.Invoke($"已将蛾子卵收入梦境（{session.Data.TotalCount}/{MothFamiliarRules.MaxTotalFamiliars}）");
-                logInfo?.Invoke($"[MothFamiliar] Collected moth egg in {sourceRoomName}; total={session.Data.TotalCount}/{MothFamiliarRules.MaxTotalFamiliars}.");
+                showNotice?.Invoke($"已将蛾子卵收入梦境（{session.Data.TotalCount}/{tierCap}）");
+                logInfo?.Invoke($"[MothFamiliar] Collected moth egg in {sourceRoomName}; total={session.Data.TotalCount}/{tierCap} (tier={ResolveCurrentTier(session)}).");
             },
-            () => showNotice?.Invoke($"梦境眷属已达上限（{MothFamiliarRules.MaxTotalFamiliars}/{MothFamiliarRules.MaxTotalFamiliars}）"),
+            () =>
+            {
+                int tierCap = ResolveFamiliarCap(session);
+                if (tierCap <= 0)
+                    showNotice?.Invoke($"需达到 {MothFamiliarRules.MinTierForFamiliars} 级神力才能收容蛾子卵");
+                else
+                    showNotice?.Invoke($"当前神力等级眷属已达上限（{session.Data.TotalCount}/{tierCap}）");
+            },
             _ => RemoveDreamEgg(session, abs, disposeAbstract: false));
 
         eggRuntime.Effect = eggEffect;
@@ -2162,6 +2507,17 @@ internal sealed class MothFamiliarSystem
         abs?.realizedCreature is Player p
             ? p.SlugCatClass?.value == CharacterId
             : abs?.state is PlayerState ps && ps.slugcatCharacter?.value == CharacterId;
+
+    private static int ResolveCurrentTier(FamiliarSession session)
+    {
+        SaveState save = session?.Save ?? session?.Game?.GetStorySession?.saveState;
+        DeathPersistentSaveData data = save?.deathPersistentSaveData;
+        if (data == null) return 1;
+        return DivineProgressionRules.TierFromKarma(data.karma);
+    }
+
+    private static int ResolveFamiliarCap(FamiliarSession session) =>
+        MothFamiliarRules.MaxFamiliarsForTier(ResolveCurrentTier(session));
 
     private static bool IsRadianceStory(RainWorldGame game) =>
         game != null && game.IsStorySession && game.StoryCharacter != null && game.StoryCharacter.value == CharacterId;

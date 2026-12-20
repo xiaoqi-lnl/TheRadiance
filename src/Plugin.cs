@@ -304,6 +304,8 @@ public sealed partial class Plugin : BaseUnityPlugin
             new ConfigDescription("Guard alert radius in pixels around Radiance.", new AcceptableValueRange<float>(120f, 800f)));
         mothAttackCooldownSeconds = Config.Bind("MothFamiliar", "AttackCooldownSeconds", 0.65f,
             new ConfigDescription("Seconds between familiar guard strikes.", new AcceptableValueRange<float>(0.2f, 3f)));
+        var familiarKey = Config.Bind("MothFamiliar", "CommandKey", KeyCode.R,
+            "Tap to gather or release familiars; hold for one second to send them into the dream.");
         mothFamiliars = new MothFamiliarSystem(
             IsRadiance,
             StateFor,
@@ -317,9 +319,12 @@ public sealed partial class Plugin : BaseUnityPlugin
             () => mothAlertRadius.Value,
             () => mothAttackCooldownSeconds.Value,
             () => debugTierEnabled.Value,
-            () => debugSpawnMothEggKey.Value);
+            () => debugSpawnMothEggKey.Value,
+            () => familiarKey.Value);
         mothFamiliars.Attach();
         On.OverWorld.WorldLoaded += DreamWorldLoaded;
+        On.RoomCamera.ApplyFade += DreamApplyFade;
+        On.RoomCamera.ApplyPalette += DreamApplyPalette;
         On.Creature.Violence += CreatureViolence;
         On.Player.CanIPickThisUp += CanPickUp;
         On.Player.ctor += PlayerCtor;
@@ -390,6 +395,9 @@ public sealed partial class Plugin : BaseUnityPlugin
         On.Player.Jump -= PlayerJump;
         On.OverWorld.WorldLoaded -= DreamWorldLoaded;
         EndDream();journey=null;DisposeDreamAudio();
+        DisposeDreamFocusResources();
+        On.RoomCamera.ApplyFade -= DreamApplyFade;
+        On.RoomCamera.ApplyPalette -= DreamApplyPalette;
         oracleInfection?.Detach();
         oracleInfection = null;
         mothFamiliars?.Detach();
@@ -739,9 +747,9 @@ public sealed partial class Plugin : BaseUnityPlugin
             && !self.inShortcut && !self.enteringShortCut.HasValue && self.grabbedBy.Count==0;
         bool depleted=faith.Tick(SimulationStep,active,meditate,meditationRecovery.Value);
         oracleInfection?.TickPlayerInRoom(self,faith,SimulationStep,active && !depleted);
-        bool meditationEntered = meditationPresentation?.Observe(self, room, room != null && simulationFrozen,
+        bool meditationScream = meditationPresentation?.Observe(self, room, room != null && simulationFrozen,
             faith.IsMeditating, hasTier ? currentTier : 0) == true;
-        if (meditationEntered) plague.MeditationScream(self);
+        if (meditationScream) plague.MeditationScream(self);
         meditationArmPoses.GetValue(self, _ => new MeditationArmPose()).Step(faith.IsMeditating, simulationFrozen);
         if(wasMeditating!=faith.IsMeditating)Logger.LogInfo($"Meditation {(faith.IsMeditating?"started":"stopped")}: faith={faith.Remaining:F2}.");
         MirrorFood(self,faith);UpdateMeditationLight(self,faith.IsMeditating);

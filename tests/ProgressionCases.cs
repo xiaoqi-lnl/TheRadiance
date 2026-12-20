@@ -89,6 +89,11 @@ internal static class ProgressionCases
             Equal("karma=4;cap=9", saved);
             Equal(9, karma);
             Equal(9, cap);        }),
+        ("Meditation scream requires divine tier ten", () =>
+        {
+            for (int tier = 0; tier <= 9; tier++) Equal(false, SkillLearningRules.AllowsMeditationScream(tier));
+            for (int tier = 10; tier <= 11; tier++) Equal(true, SkillLearningRules.AllowsMeditationScream(tier));
+        }),
         ("Repeated session-end callbacks are rejected", () =>
         {
             var guard = new ProgressionSessionGuard();

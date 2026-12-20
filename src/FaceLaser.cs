@@ -157,15 +157,21 @@ internal static class FaceLaserInput
 {
     internal static Func<KeyCode, bool> Reader = Input.GetKey;
     internal static Func<Player, KeyCode, bool> ThrowConflictReader = (player, key) => {
-        Options.ControlSetup controls = player.room.game.rainWorld.options.controls[player.playerState.playerNumber];
-        return controls.GetActive() && controls.KeyboardThrow == key;
+        Options.ControlSetup controls = ControlsFor(player);
+        return controls != null && controls.GetActive() && controls.KeyboardThrow == key;
     };
     internal static Func<Player, bool> ThrowReleaseReader = player => {
-        Options.ControlSetup controls = player.room.game.rainWorld.options.controls[player.playerState.playerNumber];
-        return controls.GetActive() && !controls.GetButton(4);
+        Options.ControlSetup controls = ControlsFor(player);
+        return controls != null && controls.GetActive() && !controls.GetButton(4);
     };
     internal static bool IsDown(KeyCode key) => Reader(key);
     internal static bool IsThrowReleased(Player player) => ThrowReleaseReader(player);
-    internal static Options.ControlSetup ControlsFor(Player player) => player?.room?.game?.rainWorld?.options?.controls == null
-        ? null : player.room.game.rainWorld.options.controls[player.playerState.playerNumber];
+    internal static Options.ControlSetup ControlsFor(Player player)
+    {
+        Options.ControlSetup[] controls = player?.room?.game?.rainWorld?.options?.controls;
+        if (controls == null || player.playerState == null) return null;
+        int playerNumber = player.playerState.playerNumber;
+        if (playerNumber < 0 || playerNumber >= controls.Length) return null;
+        return controls[playerNumber];
+    }
 }

@@ -431,31 +431,185 @@ internal static class MothFamiliarCases
             Check(MothFamiliarRules.ShouldTeleportAcrossRooms(false, 1));
         }),
 
-        ("MothFamiliarRules.AdvanceMeditationSummon triggers once per 1s hold and resets on release", () =>
+        ("Familiar R tap, hold once and cancellation", () =>
         {
-            float hold = 0f;
-            bool summoned = false;
+            var b = new FamiliarButton();
+            for (int i=0; i<39; i++) Check(b.Step(true,true)==FamiliarCommand.None);
+            Check(b.Step(false,true)==FamiliarCommand.Call);
+            for (int i=0; i<39; i++) Check(b.Step(true,true)==FamiliarCommand.None);
+            Check(b.Step(true,true)==FamiliarCommand.Rest);
+            for (int i=0; i<80; i++) Check(b.Step(true,true)==FamiliarCommand.None);
+            Check(b.Step(false,true)==FamiliarCommand.None);
+            b.Step(true,true); b.Step(true,false);
+            Check(b.Step(false,true)==FamiliarCommand.None);
+        }),
+        ("Familiar rest preserves mixed ages, health, incubation and cap", () =>
+        {
+            var d = new MothFamiliarData();
+            d.LivingAges.AddRange(new[]{2,4,7});
+            d.Rest(2,.95f); d.Rest(0,.4f);
+            Check(d.ActiveCount==1 && d.LivingAges[0]==4 && d.TotalCount==3);
+            for(int i=0;i<400;i++) d.HealResting();
+            Check(Math.Abs(d.RestHealth[0]-.5f)<.001f && d.RestHealth[1]==1f);
+            d.EggCycles.Add(3);
+            MothFamiliarRules.SettleHibernation(d,150m,10m);
+            var entries=new List<string>{"other"};
+            MothFamiliarSave.Write(entries,d.Clone());
+            var read=MothFamiliarSave.Read(entries);
+            Check(read.ActiveCount==2 && read.LivingAges[1]==0);
+            Check(read.LivingAges[2]==3 && read.LivingAges[3]==8);
+            Check(read.RestHealth.Count==2 && read.RestHealth[0]==d.RestHealth[0]);
+            read.RestHealth.Clear();
+            MothFamiliarSave.Write(entries,read);
+            Check(entries.Count==2 && MothFamiliarSave.Read(entries).ActiveCount==4);
+        }),
 
-            // 39 ticks at 1/40s (0.975s) -> not yet triggered.
-            for (int i = 0; i < 39; i++)
-                Check(!MothFamiliarRules.AdvanceMeditationSummon(ref hold, ref summoned, true, 1f / 40f));
-            Check(!summoned);
+        ("MothFamiliarRules foraging filters prey, centipedes, heavy-infected, corpses, exclusions, and guard priority", () =>
+        {
+            // Spiders
+            Check(MothFamiliarRules.IsForagePreyType("Spider"));
+            Check(MothFamiliarRules.IsForagePreyType("BigSpider"));
+            Check(MothFamiliarRules.IsForagePreyType("SpitterSpider"));
+            Check(MothFamiliarRules.IsForagePreyType("MotherSpider"));
+            // Squidcadas / Squids
+            Check(MothFamiliarRules.IsForagePreyType("CicadaA"));
+            Check(MothFamiliarRules.IsForagePreyType("CicadaB"));
+            Check(MothFamiliarRules.IsForagePreyType("Hazer"));
+            // Centipedes
+            Check(MothFamiliarRules.IsForagePreyType("Centipede"));
+            Check(MothFamiliarRules.IsForagePreyType("SmallCentipede"));
+            Check(MothFamiliarRules.IsForagePreyType("Centiwing"));
+            Check(MothFamiliarRules.IsForagePreyType("RedCentipede"));
+            Check(MothFamiliarRules.IsForagePreyType("AquaCenti"));
+            // Case-insensitive and non-prey checks
+            Check(MothFamiliarRules.IsForagePreyType("centiwing"));
+            Check(!MothFamiliarRules.IsForagePreyType("GreenLizard"));
+            Check(!MothFamiliarRules.IsForagePreyType(null));
+            Check(!MothFamiliarRules.IsForagePreyType("   "));
 
-            // 40th tick (1.0s) -> triggers exactly once.
-            Check(MothFamiliarRules.AdvanceMeditationSummon(ref hold, ref summoned, true, 1f / 40f));
-            Check(summoned);
+            // CanForageCandidate
+            Check(MothFamiliarRules.CanForageCandidate("Spider", false, 0, false, false, false));
+            Check(MothFamiliarRules.CanForageCandidate("CicadaA", false, 0, false, false, false));
+            Check(MothFamiliarRules.CanForageCandidate("Centipede", false, 0, false, false, false));
+            Check(MothFamiliarRules.CanForageCandidate("GreenLizard", false, 0, true, false, false));
+            Check(!MothFamiliarRules.CanForageCandidate("GreenLizard", false, 0, false, false, false));
+            Check(MothFamiliarRules.CanForageCandidate("GreenLizard", true, 3, false, false, false));
+            Check(!MothFamiliarRules.CanForageCandidate("GreenLizard", true, 0, false, false, false));
+            Check(!MothFamiliarRules.CanForageCandidate("Spider", false, 0, false, true, false));
+            Check(!MothFamiliarRules.CanForageCandidate("GreenLizard", true, 3, false, true, false));
+            Check(!MothFamiliarRules.CanForageCandidate("Spider", false, 0, false, false, true));
 
-            // Holding longer never re-triggers during the same hold.
-            for (int i = 0; i < 40; i++)
-                Check(!MothFamiliarRules.AdvanceMeditationSummon(ref hold, ref summoned, true, 1f / 40f));
+            // Excluded types
+            Check(!MothFamiliarRules.CanForageCandidate("Slugcat", true, 5, true, false, false));
+            Check(!MothFamiliarRules.CanForageCandidate("BigMoth", true, 5, true, false, false));
+            Check(!MothFamiliarRules.CanForageCandidate("MothGrub", true, 5, true, false, false));
+            Check(!MothFamiliarRules.CanForageCandidate("Overseer", true, 5, true, false, false));
+            Check(!MothFamiliarRules.CanForageCandidate("PoleMimic", true, 5, true, false, false));
 
-            // Releasing meditation resets state; re-holding 1s triggers again.
-            Check(!MothFamiliarRules.AdvanceMeditationSummon(ref hold, ref summoned, false, 1f / 40f));
-            Check(hold == 0f && !summoned);
+            // ShouldContinueForaging
+            Check(!MothFamiliarRules.ShouldContinueForaging(true, 0f));
+            Check(!MothFamiliarRules.ShouldContinueForaging(true, 100f));
+            Check(MothFamiliarRules.ShouldContinueForaging(false, 0f));
+            Check(MothFamiliarRules.ShouldContinueForaging(false, MothFamiliarRules.DefaultForageAbandonRadius));
+            Check(!MothFamiliarRules.ShouldContinueForaging(false, MothFamiliarRules.DefaultForageAbandonRadius + 1f));
+            Check(!MothFamiliarRules.ShouldContinueForaging(false, -1f));
+            Check(!MothFamiliarRules.ShouldContinueForaging(false, float.NaN));
+        }),
 
-            for (int i = 0; i < 39; i++)
-                Check(!MothFamiliarRules.AdvanceMeditationSummon(ref hold, ref summoned, true, 1f / 40f));
-            Check(MothFamiliarRules.AdvanceMeditationSummon(ref hold, ref summoned, true, 1f / 40f));
+        ("MothFamiliarRules tier-gated familiar cap enforces 0 (<4), 1 (4-6), 3 (7-9), 5 (10+)", () =>
+        {
+            Equal(0, MothFamiliarRules.MaxFamiliarsForTier(-1));
+            Equal(0, MothFamiliarRules.MaxFamiliarsForTier(0));
+            Equal(0, MothFamiliarRules.MaxFamiliarsForTier(1));
+            Equal(0, MothFamiliarRules.MaxFamiliarsForTier(2));
+            Equal(0, MothFamiliarRules.MaxFamiliarsForTier(3));
+            Equal(1, MothFamiliarRules.MaxFamiliarsForTier(4));
+            Equal(1, MothFamiliarRules.MaxFamiliarsForTier(5));
+            Equal(1, MothFamiliarRules.MaxFamiliarsForTier(6));
+            Equal(3, MothFamiliarRules.MaxFamiliarsForTier(7));
+            Equal(3, MothFamiliarRules.MaxFamiliarsForTier(8));
+            Equal(3, MothFamiliarRules.MaxFamiliarsForTier(9));
+            Equal(5, MothFamiliarRules.MaxFamiliarsForTier(10));
+            Equal(5, MothFamiliarRules.MaxFamiliarsForTier(11));
+
+            // ShouldSpawnEggInRoom respects maxFamiliars = 0, 1, 3, 5.
+            Check(!MothFamiliarRules.ShouldSpawnEggInRoom("SI", "SI_A01", false, false, false, 1, 1f, 0, 0, false, 0));
+            Check(MothFamiliarRules.ShouldSpawnEggInRoom("SI", "SI_A01", false, false, false, 1, 1f, 0, 0, false, 1));
+            Check(!MothFamiliarRules.ShouldSpawnEggInRoom("SI", "SI_A01", false, false, false, 1, 1f, 1, 0, false, 1));
+            Check(MothFamiliarRules.ShouldSpawnEggInRoom("SI", "SI_A01", false, false, false, 1, 1f, 1, 1, false, 3));
+            Check(!MothFamiliarRules.ShouldSpawnEggInRoom("SI", "SI_A01", false, false, false, 1, 1f, 2, 1, false, 3));
+            Check(MothFamiliarRules.ShouldSpawnEggInRoom("SI", "SI_A01", false, false, false, 1, 1f, 3, 1, false, 5));
+            Check(!MothFamiliarRules.ShouldSpawnEggInRoom("SI", "SI_A01", false, false, false, 1, 1f, 3, 2, false, 5));
+
+            // CanAddEgg respects tier cap across 0, 1, 3, 5.
+            var empty = new MothFamiliarData();
+            Check(!MothFamiliarSave.CanAddEgg(empty, 0));
+            Check(MothFamiliarSave.CanAddEgg(empty, 1));
+
+            var one = new MothFamiliarData { LivingCount = 1 };
+            Check(!MothFamiliarSave.CanAddEgg(one, 1));
+            Check(MothFamiliarSave.CanAddEgg(one, 3));
+
+            var three = new MothFamiliarData { LivingCount = 2 };
+            three.EggCycles.Add(0);
+            Check(!MothFamiliarSave.CanAddEgg(three, 3));
+            Check(MothFamiliarSave.CanAddEgg(three, 5));
+
+            var five = new MothFamiliarData { LivingCount = 5 };
+            Check(!MothFamiliarSave.CanAddEgg(five, 5));
+        }),
+
+        ("MothFamiliarRules.ClassifyFamiliarLifecycle separates Dead from NeedsRecovery on slatedForDeletion", () =>
+        {
+            Check(MothFamiliarRules.ClassifyFamiliarLifecycle(false, true, true, false, false) == FamiliarLifecycleState.Alive);
+            Check(MothFamiliarRules.ClassifyFamiliarLifecycle(false, true, true, false, true) == FamiliarLifecycleState.NeedsRecovery);
+            Check(MothFamiliarRules.ClassifyFamiliarLifecycle(false, true, false, false, false) == FamiliarLifecycleState.Dead);
+            Check(MothFamiliarRules.ClassifyFamiliarLifecycle(false, true, false, false, true) == FamiliarLifecycleState.Dead);
+            Check(MothFamiliarRules.ClassifyFamiliarLifecycle(false, true, true, true, false) == FamiliarLifecycleState.Dead);
+            Check(MothFamiliarRules.ClassifyFamiliarLifecycle(false, true, true, true, true) == FamiliarLifecycleState.Dead);
+            Check(MothFamiliarRules.ClassifyFamiliarLifecycle(false, false, false, false, false) == FamiliarLifecycleState.Dead);
+            Check(MothFamiliarRules.ClassifyFamiliarLifecycle(false, false, true, false, true) == FamiliarLifecycleState.Dead);
+            Check(MothFamiliarRules.ClassifyFamiliarLifecycle(true, false, false, false, false) == FamiliarLifecycleState.Dead);
+            Check(MothFamiliarRules.ClassifyFamiliarLifecycle(true, true, true, false, true) == FamiliarLifecycleState.Dead);
+        }),
+
+        ("MothFamiliarRules dream visual curves and batch intensity are monotonic and bounded", () =>
+        {
+            Check(MothFamiliarRules.ComputeDreamBatchIntensity(0) == 1f);
+            Check(MothFamiliarRules.ComputeDreamBatchIntensity(1) == 1f);
+            float prevBatch = 1f;
+            for (int count = 2; count <= 5; count++)
+            {
+                float current = MothFamiliarRules.ComputeDreamBatchIntensity(count);
+                Check(current < prevBatch, $"Batch intensity did not decrease at count={count}: {current} >= {prevBatch}");
+                Check(current >= 0.60f, $"Batch intensity fell below floor at count={count}: {current}");
+                prevBatch = current;
+            }
+
+            Check(MothFamiliarRules.ComputeDreamRecallTravel(-0.5f) == 0f);
+            Check(MothFamiliarRules.ComputeDreamRecallTravel(0f) == 0f);
+            Check(MothFamiliarRules.ComputeDreamRecallTravel(1f) == 1f);
+            Check(MothFamiliarRules.ComputeDreamRecallTravel(1.5f) == 1f);
+            Check(MothFamiliarRules.ComputeDreamRecallTravel(0.5f) < 0.5f, "Recall curve must ease in");
+
+            Check(MothFamiliarRules.ComputeDreamWakeTravel(-0.5f) == 0f);
+            Check(MothFamiliarRules.ComputeDreamWakeTravel(0f) == 0f);
+            Check(MothFamiliarRules.ComputeDreamWakeTravel(1f) == 1f);
+            Check(MothFamiliarRules.ComputeDreamWakeTravel(1.5f) == 1f);
+            Check(MothFamiliarRules.ComputeDreamWakeTravel(0.5f) > 0.5f, "Wake curve must ease out");
+
+            float prevRecall = -1f;
+            float prevWake = -1f;
+            for (int i = 0; i <= 20; i++)
+            {
+                float t = i / 20f;
+                float r = MothFamiliarRules.ComputeDreamRecallTravel(t);
+                float w = MothFamiliarRules.ComputeDreamWakeTravel(t);
+                Check(r >= prevRecall, $"Recall curve not monotonic at t={t}");
+                Check(w >= prevWake, $"Wake curve not monotonic at t={t}");
+                prevRecall = r;
+                prevWake = w;
+            }
         })
     };
 }

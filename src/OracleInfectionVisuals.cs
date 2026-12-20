@@ -25,7 +25,7 @@ internal static class OracleInfectionPalette
             triangles[i * 2] = new TriangleMesh.Triangle(v, v + 1, v + 2);
             triangles[i * 2 + 1] = new TriangleMesh.Triangle(v + 1, v + 3, v + 2);
         }
-        var mesh = new TriangleMesh("Futile_White", triangles, customColor: true);
+        var mesh = new TriangleMesh("Futile_White", triangles, customColor: true, atlasedImage: true);
         for (int i = 0; i < mesh.verticeColors.Length; i++) mesh.verticeColors[i] = defaultColor;
         return mesh;
     }
@@ -40,7 +40,7 @@ internal static class OracleInfectionPalette
             triangles[a] = new TriangleMesh.Triangle(a, a + 1, b);
             triangles[a + 1] = new TriangleMesh.Triangle(a + 1, b + 1, b);
         }
-        var mesh = new TriangleMesh("Futile_White", triangles, customColor: true);
+        var mesh = new TriangleMesh("Futile_White", triangles, customColor: true, atlasedImage: true);
         for (int i = 0; i < mesh.verticeColors.Length; i++) mesh.verticeColors[i] = defaultColor;
         return mesh;
     }
@@ -526,10 +526,13 @@ internal sealed class OracleInfectedAuraEffect : CosmeticSprite
 {
     private const int PustuleCount = 6;
     private const int DustCount = 10;
-    private const int ArcPool = 3;
-    private const int ArcSegments = 5;
-    private const int ArcPoints = ArcSegments + 1;
-    private const int SparkPool = 14;
+    private const int ArmArcPool = 2;
+    private const int ArmArcSegments = 10;
+    private const int ArmArcPoints = ArmArcSegments + 1;
+    private const int BodyArcPool = 3;
+    private const int BodyArcSegments = 6;
+    private const int BodyArcPoints = BodyArcSegments + 1;
+    private const int SparkPool = 28;
 
     private struct PustuleSeed
     {
@@ -545,15 +548,33 @@ internal sealed class OracleInfectedAuraEffect : CosmeticSprite
         internal float Size;
     }
 
-    private struct ArcState
+    private struct ArmArcState
+    {
+        internal bool Active;
+        internal bool MainVisible, SubVisible;
+        internal int Age, Life, Cooldown;
+        internal int SubDelay, SubLife;
+        internal float Width, SpanU, FlickerPhase;
+        internal float SubWidth, SubSpanU, SubFlickerPhase;
+        internal float WrapPhase, WrapRadius, WrapSign;
+        internal float SubWrapPhase, SubWrapRadius, SubWrapSign;
+        internal Vector2[] Points;
+        internal Vector2[] LastPoints;
+        internal float[] Offsets;
+        internal Vector2[] SubPoints;
+        internal Vector2[] SubLastPoints;
+        internal float[] SubOffsets;
+    }
+
+    private struct BodyArcState
     {
         internal bool Active;
         internal int Age, Life, Cooldown;
+        internal int AnchorKind; // 0=head, 1=chunk0, 2=chunk1
         internal float Width, FlickerPhase;
-        internal Vector2 Perp;
+        internal Vector2[] LocalBasePoints;
         internal Vector2[] Points;
         internal Vector2[] LastPoints;
-        internal Vector2[] BasePoints;
         internal float[] Offsets;
     }
 
@@ -569,15 +590,21 @@ internal sealed class OracleInfectedAuraEffect : CosmeticSprite
     private readonly bool isPebbles;
     private readonly PustuleSeed[] pustules = new PustuleSeed[PustuleCount];
     private readonly DustMote[] dust = new DustMote[DustCount];
-    private readonly ArcState[] arcs = new ArcState[ArcPool];
+    private readonly ArmArcState[] armArcs = new ArmArcState[ArmArcPool];
+    private readonly BodyArcState[] bodyArcs = new BodyArcState[BodyArcPool];
     private readonly SparkParticle[] sparks = new SparkParticle[SparkPool];
-    private readonly Vector2[] arcDrawScratch = new Vector2[ArcPoints];
-    private readonly List<(Vector2 Start, Vector2 Elbow, Vector2 End)> armSegmentScratch = new(8);
+    private readonly Vector2[] armDrawScratch = new Vector2[ArmArcPoints];
+    private readonly Vector2[] bodyDrawScratch = new Vector2[BodyArcPoints];
+    private readonly List<Vector2> armPolylineScratch = new(16);
+    private readonly List<float> armCumDistScratch = new(16);
     private readonly System.Random rng;
     private LightSource light;
+    private StaticSoundLoop sizzleLoop;
+    private int soundCrackleCooldown;
     private int age;
 
-    private int ActiveArcCount => isPebbles ? ArcPool : 2;
+    private int ActiveArmArcCount => isPebbles ? 2 : 1;
+    private int ActiveBodyArcCount => isPebbles ? 3 : 2;
 
     internal OracleInfectedAuraEffect(Oracle oracle)
     {
@@ -600,197 +627,406 @@ internal sealed class OracleInfectedAuraEffect : CosmeticSprite
         {
             ResetDust(ref dust[i], initial: true);
         }
-        for (int i = 0; i < ArcPool; i++)
+        for (int i = 0; i < ArmArcPool; i++)
         {
-            arcs[i] = new ArcState
+            armArcs[i] = new ArmArcState
             {
-                Points = new Vector2[ArcPoints],
-                LastPoints = new Vector2[ArcPoints],
-                BasePoints = new Vector2[ArcPoints],
-                Offsets = new float[ArcPoints],
-                Cooldown = i < ActiveArcCount ? NextInitialArcCooldown(i) : int.MaxValue
+                Points = new Vector2[ArmArcPoints],
+                LastPoints = new Vector2[ArmArcPoints],
+                Offsets = new float[ArmArcPoints],
+                SubPoints = new Vector2[ArmArcPoints],
+                SubLastPoints = new Vector2[ArmArcPoints],
+                SubOffsets = new float[ArmArcPoints],
+                Cooldown = i < ActiveArmArcCount ? NextInitialArmArcCooldown(i) : int.MaxValue
+            };
+        }
+        for (int i = 0; i < BodyArcPool; i++)
+        {
+            bodyArcs[i] = new BodyArcState
+            {
+                LocalBasePoints = new Vector2[BodyArcPoints],
+                Points = new Vector2[BodyArcPoints],
+                LastPoints = new Vector2[BodyArcPoints],
+                Offsets = new float[BodyArcPoints],
+                Cooldown = i < ActiveBodyArcCount ? NextInitialBodyArcCooldown(i) : int.MaxValue
             };
         }
     }
 
-    private int NextInitialArcCooldown(int slot) =>
-        isPebbles ? 4 + slot * 7 + rng.Next(8) : 10 + slot * 16 + rng.Next(18);
+    private int NextInitialArmArcCooldown(int slot) =>
+        isPebbles ? 18 + slot * 35 + rng.Next(25) : 35 + slot * 45 + rng.Next(35);
 
-    private int NextArcCooldown() =>
-        isPebbles ? 10 + rng.Next(23) : 28 + rng.Next(48);
+    private int NextArmArcCooldown() =>
+        isPebbles ? 40 + rng.Next(50) : 75 + rng.Next(75);
 
-    private Vector2 PickAnchorPos()
+    private int NextInitialBodyArcCooldown(int slot) =>
+        isPebbles ? 15 + slot * 24 + rng.Next(20) : 30 + slot * 32 + rng.Next(28);
+
+    private int NextBodyArcCooldown() =>
+        isPebbles ? 32 + rng.Next(45) : 60 + rng.Next(65);
+
+    private Vector2 GetAnchorPos(int anchorKind)
     {
         Vector2 refPos = oracle.firstChunk != null ? oracle.firstChunk.pos : pos;
-        OracleGraphics og = oracle.graphicsModule as OracleGraphics;
-        Vector2 headPos = og?.head != null ? og.head.pos : refPos;
-        Vector2 chunk0Pos = oracle.bodyChunks != null && oracle.bodyChunks.Length > 0 ? oracle.bodyChunks[0].pos : refPos;
-        Vector2 chunk1Pos = oracle.bodyChunks != null && oracle.bodyChunks.Length > 1 ? oracle.bodyChunks[1].pos : chunk0Pos;
-
-        int pick = rng.Next(4);
-        if (pick == 0) return headPos;
-        if (pick == 1) return chunk0Pos;
-        if (pick == 2) return chunk1Pos;
-
-        int nearCount = 0;
-        Vector2 chosenJoint = headPos;
-        if (oracle.arm?.joints != null)
+        if (anchorKind == 0)
         {
-            for (int j = 0; j < oracle.arm.joints.Length; j++)
-            {
-                var joint = oracle.arm.joints[j];
-                if (joint == null) continue;
-                if ((joint.pos - refPos).sqrMagnitude <= 85f * 85f)
-                {
-                    nearCount++;
-                    if (rng.Next(nearCount) == 0) chosenJoint = joint.pos;
-                }
-            }
+            OracleGraphics og = oracle.graphicsModule as OracleGraphics;
+            return og?.head != null ? og.head.pos : refPos;
         }
-        return chosenJoint;
+        if (anchorKind == 1)
+            return oracle.bodyChunks != null && oracle.bodyChunks.Length > 0 ? oracle.bodyChunks[0].pos : refPos;
+        return oracle.bodyChunks != null && oracle.bodyChunks.Length > 1
+            ? oracle.bodyChunks[1].pos
+            : (oracle.bodyChunks != null && oracle.bodyChunks.Length > 0 ? oracle.bodyChunks[0].pos : refPos);
     }
 
-    private void TriggerArc(ref ArcState arc)
+    private bool BuildArmPolyline()
     {
-        double armChance = isPebbles ? 0.50 : 0.35;
-        if (rng.NextDouble() < armChance && TryTriggerArmArc(ref arc))
-            return;
-
-        Vector2 anchor = PickAnchorPos();
-        float startAng = (float)(rng.NextDouble() * Math.PI * 2);
-        float startDist = 6f + (float)rng.NextDouble() * 16f;
-        Vector2 p0 = anchor + new Vector2(Mathf.Cos(startAng), Mathf.Sin(startAng)) * startDist;
-
-        float arcLen = isPebbles ? 24f + (float)rng.NextDouble() * 30f : 16f + (float)rng.NextDouble() * 18f;
-        float arcAng = (float)(rng.NextDouble() * Math.PI * 2);
-        Vector2 dir = new(Mathf.Cos(arcAng), Mathf.Sin(arcAng));
-        Vector2 pEnd = p0 + dir * arcLen;
-
-        arc.BasePoints[0] = p0;
-        arc.BasePoints[ArcPoints - 1] = pEnd;
-        for (int j = 1; j < ArcPoints - 1; j++)
-            arc.BasePoints[j] = Vector2.Lerp(p0, pEnd, j / (float)ArcSegments);
-
-        FinalizeArc(ref arc, dir, p0, maxJitter: 5f);
-    }
-
-    private bool TryTriggerArmArc(ref ArcState arc)
-    {
+        armPolylineScratch.Clear();
+        armCumDistScratch.Clear();
         Oracle.OracleArm arm = oracle?.arm;
-        if (arm?.joints == null || arm.joints.Length < 2) return false;
+        if (arm?.joints == null || arm.joints.Length == 0) return false;
 
-        armSegmentScratch.Clear();
-        Vector2 basePos = arm.BasePos(1f);
-        if (arm.joints[0] != null && !float.IsNaN(basePos.x) && !float.IsNaN(basePos.y) &&
-            (arm.joints[0].pos - basePos).sqrMagnitude >= 16f)
-        {
-            Vector2 mid = (basePos + arm.joints[0].pos) * 0.5f;
-            armSegmentScratch.Add((basePos, mid, arm.joints[0].pos));
-        }
+        Vector2 oracleBodyAnchor = (oracle.bodyChunks != null && oracle.bodyChunks.Length > 1)
+            ? oracle.bodyChunks[1].pos
+            : (oracle.firstChunk != null ? oracle.firstChunk.pos : pos);
+        armPolylineScratch.Add(oracleBodyAnchor);
 
-        for (int j = 0; j < arm.joints.Length; j++)
+        for (int j = arm.joints.Length - 1; j >= 0; j--)
         {
             Oracle.OracleArm.Joint joint = arm.joints[j];
             if (joint == null) continue;
-
-            Vector2 start = joint.pos;
-            Vector2 end;
-            if (j + 1 < arm.joints.Length)
+            Vector2 nextPos = (j + 1 < arm.joints.Length && arm.joints[j + 1] != null)
+                ? arm.joints[j + 1].pos
+                : oracleBodyAnchor;
+            Vector2 elbow = joint.ElbowPos(1f, nextPos);
+            if (!float.IsNaN(elbow.x) && !float.IsNaN(elbow.y) &&
+                (elbow - armPolylineScratch[armPolylineScratch.Count - 1]).sqrMagnitude >= 1f)
             {
-                if (arm.joints[j + 1] == null) continue;
-                end = arm.joints[j + 1].pos;
+                armPolylineScratch.Add(elbow);
             }
-            else if (oracle.bodyChunks != null && oracle.bodyChunks.Length > 1)
+            if ((joint.pos - armPolylineScratch[armPolylineScratch.Count - 1]).sqrMagnitude >= 1f)
             {
-                end = oracle.bodyChunks[1].pos;
+                armPolylineScratch.Add(joint.pos);
             }
-            else if (oracle.firstChunk != null)
-            {
-                end = oracle.firstChunk.pos;
-            }
-            else
-            {
-                continue;
-            }
-
-            if ((end - start).sqrMagnitude < 16f) continue;
-            Vector2 elbow = joint.ElbowPos(1f, end);
-            if (float.IsNaN(elbow.x) || float.IsNaN(elbow.y))
-                elbow = (start + end) * 0.5f;
-
-            armSegmentScratch.Add((start, elbow, end));
         }
 
-        if (armSegmentScratch.Count == 0) return false;
-
-        var seg = armSegmentScratch[rng.Next(armSegmentScratch.Count)];
-        float len1 = Vector2.Distance(seg.Start, seg.Elbow);
-        float len2 = Vector2.Distance(seg.Elbow, seg.End);
-        float totalLen = len1 + len2;
-        if (totalLen < 4f) return false;
-
-        float targetLen = isPebbles ? 22f + (float)rng.NextDouble() * 42f : 18f + (float)rng.NextDouble() * 24f;
-        float span = Math.Min(totalLen, targetLen);
-        float d0 = totalLen > span ? (float)rng.NextDouble() * (totalLen - span) : 0f;
-        float d1 = d0 + span;
-        bool reverse = rng.NextDouble() < 0.5;
-
-        for (int k = 0; k < ArcPoints; k++)
+        Vector2 basePos = arm.BasePos(1f);
+        if (!float.IsNaN(basePos.x) && !float.IsNaN(basePos.y) &&
+            (basePos - armPolylineScratch[armPolylineScratch.Count - 1]).sqrMagnitude >= 16f)
         {
-            float u = k / (float)ArcSegments;
-            float d = Mathf.Lerp(reverse ? d1 : d0, reverse ? d0 : d1, u);
-            Vector2 pt;
-            if (d <= len1 && len1 > 0.001f)
-                pt = Vector2.Lerp(seg.Start, seg.Elbow, d / len1);
-            else if (len2 > 0.001f)
-                pt = Vector2.Lerp(seg.Elbow, seg.End, Mathf.Clamp01((d - len1) / len2));
-            else
-                pt = seg.End;
-            arc.BasePoints[k] = pt;
+            armPolylineScratch.Add(basePos);
         }
 
-        Vector2 chord = arc.BasePoints[ArcPoints - 1] - arc.BasePoints[0];
-        Vector2 dir = chord.sqrMagnitude > 0.001f ? chord.normalized : Vector2.right;
-        Vector2 sparkNode = (d0 <= len1 && d1 >= len1)
-            ? seg.Elbow
-            : (d0 < len1 ? seg.Start : seg.End);
+        if (armPolylineScratch.Count < 2) return false;
 
-        FinalizeArc(ref arc, dir, sparkNode, maxJitter: 4f);
+        float total = 0f;
+        armCumDistScratch.Add(0f);
+        for (int i = 1; i < armPolylineScratch.Count; i++)
+        {
+            total += Vector2.Distance(armPolylineScratch[i - 1], armPolylineScratch[i]);
+            armCumDistScratch.Add(total);
+        }
+        return total >= 12f;
+    }
+
+    private Vector2 SampleArmPolyline(float normalizedU, out Vector2 tangent)
+    {
+        int count = armPolylineScratch.Count;
+        float totalLen = armCumDistScratch[count - 1];
+        float target = Mathf.Clamp01(normalizedU) * totalLen;
+
+        for (int i = 1; i < count; i++)
+        {
+            float d0 = armCumDistScratch[i - 1];
+            float d1 = armCumDistScratch[i];
+            if (target <= d1 || i == count - 1)
+            {
+                Vector2 a = armPolylineScratch[i - 1];
+                Vector2 b = armPolylineScratch[i];
+                Vector2 seg = b - a;
+                float segLen = d1 - d0;
+                tangent = seg.sqrMagnitude > 0.0001f ? seg.normalized : Vector2.right;
+                float segT = segLen > 0.0001f ? Mathf.Clamp01((target - d0) / segLen) : 0f;
+                return Vector2.Lerp(a, b, segT);
+            }
+        }
+
+        tangent = Vector2.right;
+        return armPolylineScratch[count - 1];
+    }
+
+    private void RefreshArmArcOffsets(ref ArmArcState arc, bool initial)
+    {
+        arc.Offsets[0] = 0f;
+        arc.Offsets[ArmArcPoints - 1] = 0f;
+        float minAmp = isPebbles ? 10f : 8f;
+        float ampRange = isPebbles ? 14f : 10f;
+        for (int k = 1; k < ArmArcPoints - 1; k++)
+        {
+            float sign;
+            if (initial)
+                sign = (k % 2 == 0 ? 1f : -1f) * (rng.NextDouble() < 0.75 ? 1f : -1f);
+            else
+            {
+                sign = rng.NextDouble() < 0.3 ? -Mathf.Sign(arc.Offsets[k]) : Mathf.Sign(arc.Offsets[k]);
+                if (sign == 0f) sign = k % 2 == 0 ? 1f : -1f;
+            }
+            arc.Offsets[k] = sign * (minAmp + (float)rng.NextDouble() * ampRange);
+        }
+    }
+
+    private bool UpdateArmArcPoints(ref ArmArcState arc)
+    {
+        float progress = Mathf.Clamp01(arc.Age / (float)arc.Life);
+        float rawHead = 0.08f + progress * (0.92f + arc.SpanU);
+        float headU = Mathf.Clamp01(rawHead);
+        float tailU = Mathf.Clamp01(rawHead - arc.SpanU);
+        if (headU - tailU < 0.015f) return false;
+
+        for (int k = 0; k < ArmArcPoints; k++)
+        {
+            float localT = k / (float)ArmArcSegments;
+            float u = Mathf.Lerp(tailU, headU, localT);
+            Vector2 basePt = SampleArmPolyline(u, out Vector2 tangent);
+            Vector2 perp = new(-tangent.y, tangent.x);
+            float env = Mathf.Sin(localT * Mathf.PI);
+            float wrap = Mathf.Sin(u * Mathf.PI * 3.5f + arc.WrapPhase) * arc.WrapRadius * arc.WrapSign;
+            float endTaper = 0.45f + 0.55f * env;
+            float lateral = wrap * endTaper + arc.Offsets[k] * (0.35f + 0.65f * env);
+            arc.Points[k] = basePt + perp * lateral;
+        }
         return true;
     }
 
-    private void FinalizeArc(ref ArcState arc, Vector2 dir, Vector2 sparkOrigin, float maxJitter)
+    private void RefreshArmSubArcOffsets(ref ArmArcState arc, bool initial)
     {
-        arc.Perp = new Vector2(-dir.y, dir.x);
-        arc.Offsets[0] = 0f;
-        arc.Offsets[ArcPoints - 1] = 0f;
-        for (int j = 1; j < ArcPoints - 1; j++)
+        arc.SubOffsets[0] = 0f;
+        arc.SubOffsets[ArmArcPoints - 1] = 0f;
+        float minAmp = isPebbles ? 7f : 5.5f;
+        float ampRange = isPebbles ? 9f : 7f;
+        for (int k = 1; k < ArmArcPoints - 1; k++)
         {
-            float sign = (j % 2 == 0 ? 1f : -1f) * (rng.NextDouble() < 0.75 ? 1f : -1f);
-            arc.Offsets[j] = sign * (3.5f + (float)rng.NextDouble() * maxJitter);
+            float sign;
+            if (initial)
+                sign = (k % 2 == 0 ? 1f : -1f) * (rng.NextDouble() < 0.75 ? 1f : -1f);
+            else
+            {
+                sign = rng.NextDouble() < 0.3 ? -Mathf.Sign(arc.SubOffsets[k]) : Mathf.Sign(arc.SubOffsets[k]);
+                if (sign == 0f) sign = k % 2 == 0 ? 1f : -1f;
+            }
+            arc.SubOffsets[k] = sign * (minAmp + (float)rng.NextDouble() * ampRange);
         }
-        for (int j = 0; j < ArcPoints; j++)
-            arc.Points[j] = arc.LastPoints[j] = arc.BasePoints[j] + arc.Perp * arc.Offsets[j];
+    }
+
+    private bool UpdateArmSubArcPoints(ref ArmArcState arc, int subAge)
+    {
+        float progress = Mathf.Clamp01(subAge / (float)arc.SubLife);
+        float rawHead = 0.08f + progress * (0.92f + arc.SubSpanU);
+        float headU = Mathf.Clamp01(rawHead);
+        float tailU = Mathf.Clamp01(rawHead - arc.SubSpanU);
+        if (headU - tailU < 0.015f) return false;
+
+        for (int k = 0; k < ArmArcPoints; k++)
+        {
+            float localT = k / (float)ArmArcSegments;
+            float u = Mathf.Lerp(tailU, headU, localT);
+            Vector2 basePt = SampleArmPolyline(u, out Vector2 tangent);
+            Vector2 perp = new(-tangent.y, tangent.x);
+            float env = Mathf.Sin(localT * Mathf.PI);
+            float subWrap = Mathf.Sin(u * Mathf.PI * 3.5f + arc.SubWrapPhase) * arc.SubWrapRadius * arc.SubWrapSign;
+            float endTaper = 0.55f + 0.45f * env;
+            float lateral = subWrap * endTaper + arc.SubOffsets[k] * (0.35f + 0.65f * env);
+            arc.SubPoints[k] = basePt + perp * lateral;
+        }
+        return true;
+    }
+
+    private void TriggerArmArc(ref ArmArcState arc, bool hasArmPolyline)
+    {
+        if (!hasArmPolyline)
+        {
+            arc.Cooldown = 10;
+            return;
+        }
+        arc.Active = true;
+        arc.MainVisible = true;
+        arc.SubVisible = false;
+        arc.Age = 0;
+        arc.Life = isPebbles ? 22 + rng.Next(11) : 28 + rng.Next(13);
+        arc.SpanU = isPebbles
+            ? 0.26f + (float)rng.NextDouble() * 0.16f
+            : 0.20f + (float)rng.NextDouble() * 0.12f;
+        arc.Width = isPebbles
+            ? 4.2f + (float)rng.NextDouble() * 2.2f
+            : 3.0f + (float)rng.NextDouble() * 1.6f;
+        arc.FlickerPhase = (float)(rng.NextDouble() * Math.PI * 2);
+        arc.WrapPhase = (float)(rng.NextDouble() * Math.PI * 2);
+        arc.WrapSign = rng.NextDouble() < 0.5 ? 1f : -1f;
+        arc.WrapRadius = isPebbles
+            ? 16f + (float)rng.NextDouble() * 14f
+            : 12f + (float)rng.NextDouble() * 10f;
+
+        arc.SubDelay = isPebbles ? 5 + rng.Next(5) : 6 + rng.Next(6);
+        arc.SubLife = arc.Life + rng.Next(5) - 1;
+        arc.SubSpanU = Mathf.Clamp(arc.SpanU * (0.85f + (float)rng.NextDouble() * 0.25f), 0.18f, 0.44f);
+        arc.SubWidth = arc.Width * (0.42f + (float)rng.NextDouble() * 0.10f);
+        arc.SubFlickerPhase = (float)(rng.NextDouble() * Math.PI * 2);
+        arc.SubWrapPhase = arc.WrapPhase + Mathf.PI * (0.85f + (float)rng.NextDouble() * 0.30f);
+        arc.SubWrapSign = arc.WrapSign;
+        arc.SubWrapRadius = arc.WrapRadius + (isPebbles
+            ? 11f + (float)rng.NextDouble() * 9f
+            : 8f + (float)rng.NextDouble() * 7f);
+
+        RefreshArmArcOffsets(ref arc, initial: true);
+        RefreshArmSubArcOffsets(ref arc, initial: true);
+        if (!UpdateArmArcPoints(ref arc))
+        {
+            arc.Active = false;
+            arc.MainVisible = false;
+            arc.SubVisible = false;
+            arc.Cooldown = 10;
+            return;
+        }
+        for (int k = 0; k < ArmArcPoints; k++)
+            arc.LastPoints[k] = arc.Points[k];
+
+        int burst = isPebbles ? 3 + rng.Next(2) : 2;
+        SpawnSparks(burst, arc.Points[ArmArcPoints - 1], arc.Points[ArmArcPoints - 2]);
+        TryPlayArcCrackle(arc.Points[ArmArcPoints - 1], isArmSurge: true);
+    }
+
+    private void RefreshBodyArcOffsets(ref BodyArcState arc, bool initial)
+    {
+        arc.Offsets[0] = 0f;
+        arc.Offsets[BodyArcPoints - 1] = 0f;
+        float minAmp = isPebbles ? 7.5f : 5.5f;
+        float ampRange = isPebbles ? 8.5f : 6.0f;
+        for (int k = 1; k < BodyArcPoints - 1; k++)
+        {
+            float sign;
+            if (initial)
+                sign = (k % 2 == 0 ? 1f : -1f) * (rng.NextDouble() < 0.75 ? 1f : -1f);
+            else
+            {
+                sign = rng.NextDouble() < 0.3 ? -Mathf.Sign(arc.Offsets[k]) : Mathf.Sign(arc.Offsets[k]);
+                if (sign == 0f) sign = k % 2 == 0 ? 1f : -1f;
+            }
+            arc.Offsets[k] = sign * (minAmp + (float)rng.NextDouble() * ampRange);
+        }
+    }
+
+    private void UpdateBodyArcPoints(ref BodyArcState arc)
+    {
+        Vector2 anchor = GetAnchorPos(arc.AnchorKind);
+        for (int k = 0; k < BodyArcPoints; k++)
+        {
+            Vector2 tangent;
+            if (k == 0)
+                tangent = arc.LocalBasePoints[1] - arc.LocalBasePoints[0];
+            else if (k == BodyArcPoints - 1)
+                tangent = arc.LocalBasePoints[k] - arc.LocalBasePoints[k - 1];
+            else
+                tangent = arc.LocalBasePoints[k + 1] - arc.LocalBasePoints[k - 1];
+            Vector2 perp = tangent.sqrMagnitude > 0.0001f
+                ? new Vector2(-tangent.y, tangent.x).normalized
+                : Vector2.up;
+            float env = Mathf.Sin((k / (float)BodyArcSegments) * Mathf.PI);
+            arc.Points[k] = anchor + arc.LocalBasePoints[k] + perp * (arc.Offsets[k] * env);
+        }
+    }
+
+    private void TriggerBodyArc(ref BodyArcState arc)
+    {
+        arc.AnchorKind = rng.Next(3);
+        Vector2 anchor = GetAnchorPos(arc.AnchorKind);
+
+        if (rng.NextDouble() < 0.65)
+        {
+            float radius = isPebbles
+                ? 20f + (float)rng.NextDouble() * 32f
+                : 16f + (float)rng.NextDouble() * 22f;
+            float startAng = (float)(rng.NextDouble() * Math.PI * 2);
+            float sweep = (rng.NextDouble() < 0.5 ? 1f : -1f) * (float)((55.0 + rng.NextDouble() * 80.0) * Math.PI / 180.0);
+            for (int k = 0; k < BodyArcPoints; k++)
+            {
+                float u = k / (float)BodyArcSegments;
+                float ang = startAng + sweep * u;
+                float rWobble = radius + Mathf.Sin(u * Mathf.PI) * (isPebbles ? 4f : 2.5f);
+                arc.LocalBasePoints[k] = new Vector2(Mathf.Cos(ang), Mathf.Sin(ang)) * rWobble;
+            }
+        }
+        else
+        {
+            float sAng = (float)(rng.NextDouble() * Math.PI * 2);
+            float sDist = 6f + (float)rng.NextDouble() * 10f;
+            Vector2 startOff = new Vector2(Mathf.Cos(sAng), Mathf.Sin(sAng)) * sDist;
+            Vector2 endOff;
+            if (rng.NextDouble() < 0.5 && oracle.arm?.joints != null && oracle.arm.joints.Length > 0 &&
+                oracle.arm.joints[oracle.arm.joints.Length - 1] != null)
+            {
+                Vector2 toJoint = oracle.arm.joints[oracle.arm.joints.Length - 1].pos - anchor;
+                if (toJoint.sqrMagnitude > 48f * 48f)
+                    toJoint = toJoint.normalized * 48f;
+                endOff = toJoint;
+            }
+            else
+            {
+                float eAng = (float)(rng.NextDouble() * Math.PI * 2);
+                float eDist = 14f + (float)rng.NextDouble() * 24f;
+                endOff = new Vector2(Mathf.Cos(eAng), Mathf.Sin(eAng)) * eDist;
+            }
+            for (int k = 0; k < BodyArcPoints; k++)
+                arc.LocalBasePoints[k] = Vector2.Lerp(startOff, endOff, k / (float)BodyArcSegments);
+        }
 
         arc.Active = true;
         arc.Age = 0;
-        arc.Life = 5 + rng.Next(5);
-        arc.Width = isPebbles ? 1.5f + (float)rng.NextDouble() * 0.7f : 1.1f + (float)rng.NextDouble() * 0.4f;
+        arc.Life = isPebbles ? 8 + rng.Next(6) : 7 + rng.Next(5);
+        arc.Width = isPebbles
+            ? 3.2f + (float)rng.NextDouble() * 1.8f
+            : 2.4f + (float)rng.NextDouble() * 1.2f;
         arc.FlickerPhase = (float)(rng.NextDouble() * Math.PI * 2);
 
-        int sparkBurst = isPebbles ? 3 + rng.Next(2) : 1 + rng.Next(2);
-        SpawnSparks(sparkBurst, sparkOrigin, arc.Points[ArcPoints / 2]);
+        RefreshBodyArcOffsets(ref arc, initial: true);
+        UpdateBodyArcPoints(ref arc);
+        for (int k = 0; k < BodyArcPoints; k++)
+            arc.LastPoints[k] = arc.Points[k];
+
+        int burst = isPebbles ? 2 + rng.Next(2) : 1 + rng.Next(2);
+        SpawnSparks(burst, arc.Points[0], arc.Points[BodyArcPoints / 2]);
+        TryPlayArcCrackle(arc.Points[BodyArcPoints / 2], isArmSurge: false);
     }
 
-    private void JitterArc(ref ArcState arc)
+    private void TryPlayArcCrackle(Vector2 soundPos, bool isArmSurge)
     {
-        for (int j = 1; j < ArcPoints - 1; j++)
+        if (room == null || !room.BeingViewed || soundCrackleCooldown > 0) return;
+
+        if (isArmSurge)
         {
-            float sign = rng.NextDouble() < 0.3 ? -Mathf.Sign(arc.Offsets[j]) : Mathf.Sign(arc.Offsets[j]);
-            if (sign == 0f) sign = 1f;
-            float mag = 4f + (float)rng.NextDouble() * 5f;
-            arc.Offsets[j] = sign * mag;
-            arc.Points[j] = arc.BasePoints[j] + arc.Perp * arc.Offsets[j];
+            float vol = isPebbles ? 0.80f + (float)rng.NextDouble() * 0.25f : 0.55f + (float)rng.NextDouble() * 0.20f;
+            float pitch = 1.05f + (float)rng.NextDouble() * 0.33f;
+            room.PlaySound(SoundID.SS_Mycelia_Spark, soundPos, vol, pitch);
+            if (rng.NextDouble() < (isPebbles ? 0.65 : 0.45))
+            {
+                float snapVol = isPebbles ? 0.34f + (float)rng.NextDouble() * 0.12f : 0.22f + (float)rng.NextDouble() * 0.10f;
+                room.PlaySound(SoundID.Death_Lightning_Spark_Spontaneous, soundPos,
+                    snapVol, 1.25f + (float)rng.NextDouble() * 0.30f);
+            }
+            soundCrackleCooldown = isPebbles ? 10 + rng.Next(8) : 15 + rng.Next(10);
+        }
+        else
+        {
+            if (rng.NextDouble() > 0.70) return;
+            float vol = isPebbles ? 0.60f + (float)rng.NextDouble() * 0.25f : 0.42f + (float)rng.NextDouble() * 0.18f;
+            float pitch = 1.15f + (float)rng.NextDouble() * 0.30f;
+            room.PlaySound(SoundID.SS_Mycelia_Spark, soundPos, vol, pitch);
+            if (rng.NextDouble() < (isPebbles ? 0.35 : 0.20))
+            {
+                room.PlaySound(SoundID.Death_Lightning_Spark_Spontaneous, soundPos,
+                    isPebbles ? 0.22f : 0.15f, 1.30f + (float)rng.NextDouble() * 0.28f);
+            }
+            soundCrackleCooldown = isPebbles ? 12 + rng.Next(8) : 18 + rng.Next(12);
         }
     }
 
@@ -802,7 +1038,7 @@ internal sealed class OracleInfectedAuraEffect : CosmeticSprite
             if (sparks[k].Active) continue;
             Vector2 origin = rng.NextDouble() < 0.5 ? start : mid;
             float ang = (float)(rng.NextDouble() * Math.PI * 2);
-            float speed = 1.2f + (float)rng.NextDouble() * 2.0f;
+            float speed = 1.5f + (float)rng.NextDouble() * 2.3f;
             sparks[k] = new SparkParticle
             {
                 Active = true,
@@ -811,7 +1047,7 @@ internal sealed class OracleInfectedAuraEffect : CosmeticSprite
                 Vel = new Vector2(Mathf.Cos(ang), Mathf.Sin(ang)) * speed,
                 Age = 0,
                 Life = 14 + rng.Next(11),
-                Size = isPebbles ? 1.6f + (float)rng.NextDouble() * 1.0f : 1.4f + (float)rng.NextDouble() * 0.7f,
+                Size = isPebbles ? 2.2f + (float)rng.NextDouble() * 1.5f : 1.7f + (float)rng.NextDouble() * 1.0f,
                 Phase = (float)(rng.NextDouble() * Math.PI * 2)
             };
             spawned++;
@@ -837,7 +1073,17 @@ internal sealed class OracleInfectedAuraEffect : CosmeticSprite
             Destroy();
             return;
         }
-        if (OracleInfectionPalette.IsPaused(room)) return;
+        if (OracleInfectionPalette.IsPaused(room))
+        {
+            if (sizzleLoop != null)
+            {
+                sizzleLoop.volume = 0f;
+                sizzleLoop.Update();
+            }
+            return;
+        }
+
+        if (soundCrackleCooldown > 0) soundCrackleCooldown--;
 
         lastPos = pos;
         pos = oracle.firstChunk.pos;
@@ -870,27 +1116,112 @@ internal sealed class OracleInfectedAuraEffect : CosmeticSprite
             if (++dust[i].Age >= dust[i].Life) ResetDust(ref dust[i], initial: false);
         }
 
-        for (int i = 0; i < ActiveArcCount; i++)
+        bool hasArmPolyline = BuildArmPolyline();
+        int sparkInterval = isPebbles ? 5 : 8;
+        for (int i = 0; i < ActiveArmArcCount; i++)
         {
-            if (arcs[i].Active)
+            if (armArcs[i].Active)
             {
-                for (int j = 0; j < ArcPoints; j++)
-                    arcs[i].LastPoints[j] = arcs[i].Points[j];
-
-                arcs[i].Age++;
-                if (arcs[i].Age >= arcs[i].Life)
+                armArcs[i].Age++;
+                if (!hasArmPolyline)
                 {
-                    arcs[i].Active = false;
-                    arcs[i].Cooldown = NextArcCooldown();
+                    armArcs[i].Active = false;
+                    armArcs[i].MainVisible = false;
+                    armArcs[i].SubVisible = false;
+                    armArcs[i].Cooldown = NextArmArcCooldown();
                     continue;
                 }
 
-                if (arcs[i].Age % 2 == 0)
-                    JitterArc(ref arcs[i]);
+                if (armArcs[i].MainVisible)
+                {
+                    if (armArcs[i].Age >= armArcs[i].Life)
+                    {
+                        armArcs[i].MainVisible = false;
+                    }
+                    else
+                    {
+                        for (int k = 0; k < ArmArcPoints; k++)
+                            armArcs[i].LastPoints[k] = armArcs[i].Points[k];
+
+                        if (armArcs[i].Age % 2 == 0)
+                            RefreshArmArcOffsets(ref armArcs[i], initial: false);
+
+                        if (!UpdateArmArcPoints(ref armArcs[i]))
+                        {
+                            armArcs[i].MainVisible = false;
+                        }
+                        else if (armArcs[i].Age % sparkInterval == 0)
+                        {
+                            SpawnSparks(isPebbles ? 2 : 1, armArcs[i].Points[ArmArcPoints - 1], armArcs[i].Points[ArmArcPoints - 2]);
+                        }
+                    }
+                }
+
+                int subAge = armArcs[i].Age - armArcs[i].SubDelay;
+                if (subAge == 0)
+                {
+                    RefreshArmSubArcOffsets(ref armArcs[i], initial: true);
+                    if (UpdateArmSubArcPoints(ref armArcs[i], 0))
+                    {
+                        for (int k = 0; k < ArmArcPoints; k++)
+                            armArcs[i].SubLastPoints[k] = armArcs[i].SubPoints[k];
+                        armArcs[i].SubVisible = true;
+                    }
+                }
+                else if (armArcs[i].SubVisible)
+                {
+                    if (subAge >= armArcs[i].SubLife)
+                    {
+                        armArcs[i].SubVisible = false;
+                    }
+                    else
+                    {
+                        for (int k = 0; k < ArmArcPoints; k++)
+                            armArcs[i].SubLastPoints[k] = armArcs[i].SubPoints[k];
+
+                        if (subAge % 2 == 0)
+                            RefreshArmSubArcOffsets(ref armArcs[i], initial: false);
+
+                        if (!UpdateArmSubArcPoints(ref armArcs[i], subAge))
+                            armArcs[i].SubVisible = false;
+                    }
+                }
+
+                if (!armArcs[i].MainVisible && !armArcs[i].SubVisible && armArcs[i].Age >= armArcs[i].SubDelay)
+                {
+                    armArcs[i].Active = false;
+                    armArcs[i].Cooldown = NextArmArcCooldown();
+                }
             }
-            else if (--arcs[i].Cooldown <= 0)
+            else if (--armArcs[i].Cooldown <= 0)
             {
-                TriggerArc(ref arcs[i]);
+                TriggerArmArc(ref armArcs[i], hasArmPolyline);
+            }
+        }
+
+        for (int i = 0; i < ActiveBodyArcCount; i++)
+        {
+            if (bodyArcs[i].Active)
+            {
+                for (int k = 0; k < BodyArcPoints; k++)
+                    bodyArcs[i].LastPoints[k] = bodyArcs[i].Points[k];
+
+                bodyArcs[i].Age++;
+                if (bodyArcs[i].Age >= bodyArcs[i].Life)
+                {
+                    bodyArcs[i].Active = false;
+                    bodyArcs[i].Cooldown = NextBodyArcCooldown();
+                    continue;
+                }
+
+                if (bodyArcs[i].Age % 2 == 0)
+                    RefreshBodyArcOffsets(ref bodyArcs[i], initial: false);
+
+                UpdateBodyArcPoints(ref bodyArcs[i]);
+            }
+            else if (--bodyArcs[i].Cooldown <= 0)
+            {
+                TriggerBodyArc(ref bodyArcs[i]);
             }
         }
 
@@ -904,10 +1235,70 @@ internal sealed class OracleInfectedAuraEffect : CosmeticSprite
             if (++sparks[i].Age >= sparks[i].Life)
                 sparks[i].Active = false;
         }
+
+        int activeArmMain = 0;
+        int activeArmSub = 0;
+        for (int i = 0; i < ActiveArmArcCount; i++)
+        {
+            if (!armArcs[i].Active) continue;
+            if (armArcs[i].MainVisible) activeArmMain++;
+            if (armArcs[i].SubVisible) activeArmSub++;
+        }
+        int activeBody = 0;
+        for (int i = 0; i < ActiveBodyArcCount; i++)
+        {
+            if (bodyArcs[i].Active) activeBody++;
+        }
+
+        float targetVol;
+        if (!room.BeingViewed)
+        {
+            targetVol = 0f;
+        }
+        else
+        {
+            float baseFloor = isPebbles ? 0.18f : 0.11f;
+            float surgeBoost = activeArmMain * (isPebbles ? 0.22f : 0.16f)
+                + activeArmSub * (isPebbles ? 0.12f : 0.08f)
+                + activeBody * (isPebbles ? 0.10f : 0.07f);
+            targetVol = Mathf.Min(isPebbles ? 0.62f : 0.40f, baseFloor + surgeBoost);
+        }
+        float activity = Mathf.Clamp01((activeArmMain + activeArmSub * 0.5f + activeBody * 0.4f) / 3.5f);
+        float targetPitch = isPebbles
+            ? Mathf.Lerp(0.98f, 1.16f, activity)
+            : Mathf.Lerp(0.86f, 1.00f, activity);
+
+        if (sizzleLoop != null && sizzleLoop.emitter != null && sizzleLoop.emitter.room != room)
+        {
+            sizzleLoop.volume = 0f;
+            sizzleLoop.emitter.slatedForDeletetion = true;
+            sizzleLoop = null;
+        }
+        if (sizzleLoop == null && room != null)
+        {
+            sizzleLoop = new StaticSoundLoop(SoundID.Zapper_Disrupted_LOOP, pos, room, 0f, targetPitch)
+            {
+                randomStartPosition = true
+            };
+        }
+        if (sizzleLoop != null)
+        {
+            sizzleLoop.pos = pos;
+            sizzleLoop.volume = Custom.LerpAndTick(sizzleLoop.volume, targetVol, 0.14f, 0.02f);
+            sizzleLoop.pitch = Custom.LerpAndTick(sizzleLoop.pitch, targetPitch, 0.12f, 0.02f);
+            sizzleLoop.Update();
+        }
     }
 
     public override void Destroy()
     {
+        if (sizzleLoop != null)
+        {
+            sizzleLoop.volume = 0f;
+            if (sizzleLoop.emitter != null)
+                sizzleLoop.emitter.slatedForDeletetion = true;
+            sizzleLoop = null;
+        }
         light?.Destroy();
         light = null;
         base.Destroy();
@@ -915,7 +1306,8 @@ internal sealed class OracleInfectedAuraEffect : CosmeticSprite
 
     public override void InitiateSprites(RoomCamera.SpriteLeaser leaser, RoomCamera camera)
     {
-        leaser.sprites = new FSprite[PustuleCount * 3 + DustCount + ArcPool + SparkPool];
+        int totalSprites = PustuleCount * 3 + DustCount + ArmArcPool * 4 + BodyArcPool * 2 + SparkPool;
+        leaser.sprites = new FSprite[totalSprites];
         for (int i = 0; i < PustuleCount; i++)
         {
             int b = i * 3;
@@ -927,15 +1319,39 @@ internal sealed class OracleInfectedAuraEffect : CosmeticSprite
         for (int i = 0; i < DustCount; i++)
             leaser.sprites[dBase + i] = new FSprite("Circle20") { color = OracleInfectionPalette.PlagueWarmAmber };
 
-        int arcBase = dBase + DustCount;
-        for (int i = 0; i < ArcPool; i++)
+        int armGlowBase = dBase + DustCount;
+        int armCoreBase = armGlowBase + ArmArcPool;
+        int armSubGlowBase = armCoreBase + ArmArcPool;
+        int armSubCoreBase = armSubGlowBase + ArmArcPool;
+        for (int i = 0; i < ArmArcPool; i++)
         {
-            TriangleMesh arcMesh = OracleInfectionPalette.CreateStripMesh(ArcSegments, OracleInfectionPalette.PlagueBrightGold);
-            arcMesh.isVisible = false;
-            leaser.sprites[arcBase + i] = arcMesh;
+            TriangleMesh glow = OracleInfectionPalette.CreateStripMesh(ArmArcSegments, OracleInfectionPalette.PlagueOrange);
+            glow.isVisible = false;
+            leaser.sprites[armGlowBase + i] = glow;
+            TriangleMesh core = OracleInfectionPalette.CreateStripMesh(ArmArcSegments, OracleInfectionPalette.PlagueBrightGold);
+            core.isVisible = false;
+            leaser.sprites[armCoreBase + i] = core;
+            TriangleMesh subGlow = OracleInfectionPalette.CreateStripMesh(ArmArcSegments, OracleInfectionPalette.PlagueOrange);
+            subGlow.isVisible = false;
+            leaser.sprites[armSubGlowBase + i] = subGlow;
+            TriangleMesh subCore = OracleInfectionPalette.CreateStripMesh(ArmArcSegments, OracleInfectionPalette.PlagueBrightGold);
+            subCore.isVisible = false;
+            leaser.sprites[armSubCoreBase + i] = subCore;
         }
 
-        int sparkBase = arcBase + ArcPool;
+        int bodyGlowBase = armSubCoreBase + ArmArcPool;
+        int bodyCoreBase = bodyGlowBase + BodyArcPool;
+        for (int i = 0; i < BodyArcPool; i++)
+        {
+            TriangleMesh glow = OracleInfectionPalette.CreateStripMesh(BodyArcSegments, OracleInfectionPalette.PlagueOrange);
+            glow.isVisible = false;
+            leaser.sprites[bodyGlowBase + i] = glow;
+            TriangleMesh core = OracleInfectionPalette.CreateStripMesh(BodyArcSegments, OracleInfectionPalette.PlagueBrightGold);
+            core.isVisible = false;
+            leaser.sprites[bodyCoreBase + i] = core;
+        }
+
+        int sparkBase = bodyCoreBase + BodyArcPool;
         for (int i = 0; i < SparkPool; i++)
         {
             leaser.sprites[sparkBase + i] = new FSprite("Circle20")
@@ -948,7 +1364,87 @@ internal sealed class OracleInfectedAuraEffect : CosmeticSprite
     }
 
     public override void AddToContainer(RoomCamera.SpriteLeaser leaser, RoomCamera camera, FContainer container)
-        => base.AddToContainer(leaser, camera, container ?? camera.ReturnFContainer("Midground"));
+    {
+        leaser.RemoveAllSpritesFromContainer();
+        if (container != null)
+        {
+            for (int i = 0; i < leaser.sprites.Length; i++)
+                container.AddChild(leaser.sprites[i]);
+            return;
+        }
+        int armGlowBase = PustuleCount * 3 + DustCount;
+        FContainer mid = camera.ReturnFContainer("Midground");
+        FContainer fg = camera.ReturnFContainer("Foreground");
+        for (int i = 0; i < armGlowBase; i++)
+            mid.AddChild(leaser.sprites[i]);
+        for (int i = armGlowBase; i < leaser.sprites.Length; i++)
+            fg.AddChild(leaser.sprites[i]);
+
+        if (camera.levelGraphic != null)
+        {
+            for (int i = leaser.sprites.Length - 1; i >= armGlowBase; i--)
+                leaser.sprites[i].MoveInFrontOfOtherNode(camera.levelGraphic);
+        }
+    }
+
+    private void DrawArcPair(
+        TriangleMesh glowMesh,
+        TriangleMesh coreMesh,
+        Vector2[] pts,
+        int pointCount,
+        float coreWidth,
+        float baseAlpha,
+        bool isSurgeProfile)
+    {
+        int segs = pointCount - 1;
+        for (int j = 0; j < pointCount; j++)
+        {
+            Vector2 pt = pts[j];
+            Vector2 tangent = j == 0
+                ? pts[1] - pt
+                : j == pointCount - 1
+                    ? pt - pts[j - 1]
+                    : pts[j + 1] - pts[j - 1];
+            Vector2 perp = tangent.sqrMagnitude > 0.0001f
+                ? new Vector2(-tangent.y, tangent.x).normalized
+                : Vector2.up;
+
+            float u = j / (float)segs;
+            float profile;
+            Color coreCol;
+            Color glowCol;
+            if (isSurgeProfile)
+            {
+                float headBoost = Mathf.Lerp(0.45f, 1.35f, Mathf.Pow(u, 0.65f));
+                float tipTaper = u > 0.88f ? Mathf.InverseLerp(1f, 0.88f, u) : Mathf.Clamp01(u / 0.15f);
+                profile = Mathf.Clamp01(headBoost * (0.28f + 0.72f * tipTaper));
+                coreCol = Color.Lerp(OracleInfectionPalette.PlagueBrightGold, Color.white, Mathf.Lerp(0.35f, 0.85f, u));
+                glowCol = Color.Lerp(OracleInfectionPalette.PlagueOrange, OracleInfectionPalette.PlagueWarmAmber, u);
+            }
+            else
+            {
+                profile = Mathf.Sin(u * Mathf.PI);
+                coreCol = Color.Lerp(OracleInfectionPalette.PlagueBrightGold, Color.white, profile * (isPebbles ? 0.75f : 0.55f));
+                glowCol = Color.Lerp(OracleInfectionPalette.PlagueOrange, OracleInfectionPalette.PlagueBrightGold, profile * 0.5f);
+            }
+
+            float coreHalf = Mathf.Lerp(0.65f, coreWidth, profile) * 0.5f;
+            float glowHalf = Mathf.Lerp(1.6f, coreWidth * 2.45f, profile) * 0.5f;
+
+            coreMesh.MoveVertice(j * 2, pt + perp * coreHalf);
+            coreMesh.MoveVertice(j * 2 + 1, pt - perp * coreHalf);
+            glowMesh.MoveVertice(j * 2, pt + perp * glowHalf);
+            glowMesh.MoveVertice(j * 2 + 1, pt - perp * glowHalf);
+
+            coreCol.a = baseAlpha * Mathf.Lerp(0.75f, 1f, profile);
+            glowCol.a = baseAlpha * (isPebbles ? 0.46f : 0.38f) * Mathf.Lerp(0.45f, 1f, profile);
+
+            coreMesh.verticeColors[j * 2] = coreCol;
+            coreMesh.verticeColors[j * 2 + 1] = coreCol;
+            glowMesh.verticeColors[j * 2] = glowCol;
+            glowMesh.verticeColors[j * 2 + 1] = glowCol;
+        }
+    }
 
     public override void DrawSprites(RoomCamera.SpriteLeaser leaser, RoomCamera camera, float timeStacker, Vector2 camPos)
     {
@@ -996,19 +1492,80 @@ internal sealed class OracleInfectedAuraEffect : CosmeticSprite
             sp.alpha = 0.55f * fade;
         }
 
-        int arcBase = dBase + DustCount;
-        for (int i = 0; i < ArcPool; i++)
+        int armGlowBase = dBase + DustCount;
+        int armCoreBase = armGlowBase + ArmArcPool;
+        int armSubGlowBase = armCoreBase + ArmArcPool;
+        int armSubCoreBase = armSubGlowBase + ArmArcPool;
+        for (int i = 0; i < ArmArcPool; i++)
         {
-            var mesh = (TriangleMesh)leaser.sprites[arcBase + i];
-            if (i >= ActiveArcCount || !arcs[i].Active)
+            var glowMesh = (TriangleMesh)leaser.sprites[armGlowBase + i];
+            var coreMesh = (TriangleMesh)leaser.sprites[armCoreBase + i];
+            var subGlowMesh = (TriangleMesh)leaser.sprites[armSubGlowBase + i];
+            var subCoreMesh = (TriangleMesh)leaser.sprites[armSubCoreBase + i];
+            ArmArcState arc = armArcs[i];
+            if (i >= ActiveArmArcCount || !arc.Active || !arc.MainVisible)
             {
-                mesh.isVisible = false;
+                glowMesh.isVisible = false;
+                coreMesh.isVisible = false;
+            }
+            else
+            {
+                glowMesh.isVisible = true;
+                coreMesh.isVisible = true;
+                for (int k = 0; k < ArmArcPoints; k++)
+                    armDrawScratch[k] = Vector2.Lerp(arc.LastPoints[k], arc.Points[k], t) - camPos;
+
+                float lifeFrac = Mathf.Clamp01((arc.Age + t) / arc.Life);
+                float fade = lifeFrac < 0.72f ? 1f : Mathf.Clamp01(1f - (lifeFrac - 0.72f) / 0.28f);
+                float flicker = isPebbles
+                    ? 0.78f + 0.20f * Mathf.Sin((arc.Age + t) * 2.8f + arc.FlickerPhase)
+                    : 0.68f + 0.20f * Mathf.Sin((arc.Age + t) * 2.3f + arc.FlickerPhase);
+                float baseAlpha = flicker * fade * (isPebbles ? 0.98f : 0.90f);
+
+                DrawArcPair(glowMesh, coreMesh, armDrawScratch, ArmArcPoints, arc.Width, baseAlpha, isSurgeProfile: true);
+            }
+
+            if (i >= ActiveArmArcCount || !arc.Active || !arc.SubVisible)
+            {
+                subGlowMesh.isVisible = false;
+                subCoreMesh.isVisible = false;
+            }
+            else
+            {
+                subGlowMesh.isVisible = true;
+                subCoreMesh.isVisible = true;
+                for (int k = 0; k < ArmArcPoints; k++)
+                    armDrawScratch[k] = Vector2.Lerp(arc.SubLastPoints[k], arc.SubPoints[k], t) - camPos;
+
+                int subAge = Math.Max(0, arc.Age - arc.SubDelay);
+                float subLifeFrac = Mathf.Clamp01((subAge + t) / arc.SubLife);
+                float subFade = subLifeFrac < 0.72f ? 1f : Mathf.Clamp01(1f - (subLifeFrac - 0.72f) / 0.28f);
+                float subFlicker = isPebbles
+                    ? 0.74f + 0.22f * Mathf.Sin((subAge + t) * 3.1f + arc.SubFlickerPhase)
+                    : 0.66f + 0.20f * Mathf.Sin((subAge + t) * 2.6f + arc.SubFlickerPhase);
+                float subBaseAlpha = subFlicker * subFade * (isPebbles ? 0.86f : 0.78f);
+
+                DrawArcPair(subGlowMesh, subCoreMesh, armDrawScratch, ArmArcPoints, arc.SubWidth, subBaseAlpha, isSurgeProfile: true);
+            }
+        }
+
+        int bodyGlowBase = armSubCoreBase + ArmArcPool;
+        int bodyCoreBase = bodyGlowBase + BodyArcPool;
+        for (int i = 0; i < BodyArcPool; i++)
+        {
+            var glowMesh = (TriangleMesh)leaser.sprites[bodyGlowBase + i];
+            var coreMesh = (TriangleMesh)leaser.sprites[bodyCoreBase + i];
+            if (i >= ActiveBodyArcCount || !bodyArcs[i].Active)
+            {
+                glowMesh.isVisible = false;
+                coreMesh.isVisible = false;
                 continue;
             }
-            mesh.isVisible = true;
-            ArcState arc = arcs[i];
-            for (int j = 0; j < ArcPoints; j++)
-                arcDrawScratch[j] = Vector2.Lerp(arc.LastPoints[j], arc.Points[j], t) - camPos;
+            glowMesh.isVisible = true;
+            coreMesh.isVisible = true;
+            BodyArcState arc = bodyArcs[i];
+            for (int k = 0; k < BodyArcPoints; k++)
+                bodyDrawScratch[k] = Vector2.Lerp(arc.LastPoints[k], arc.Points[k], t) - camPos;
 
             float lifeFrac = Mathf.Clamp01((arc.Age + t) / arc.Life);
             float fade = lifeFrac < 0.45f ? 1f : Mathf.Clamp01(1f - (lifeFrac - 0.45f) / 0.55f);
@@ -1017,35 +1574,10 @@ internal sealed class OracleInfectedAuraEffect : CosmeticSprite
                 : 0.64f + 0.22f * Mathf.Sin((arc.Age + t) * 2.3f + arc.FlickerPhase);
             float baseAlpha = flicker * fade * (isPebbles ? 0.96f : 0.88f);
 
-            for (int j = 0; j < ArcPoints; j++)
-            {
-                Vector2 pt = arcDrawScratch[j];
-                Vector2 tangent = j == 0
-                    ? arcDrawScratch[1] - pt
-                    : j == ArcPoints - 1
-                        ? pt - arcDrawScratch[j - 1]
-                        : arcDrawScratch[j + 1] - arcDrawScratch[j - 1];
-                Vector2 perp = tangent.sqrMagnitude > 0.0001f
-                    ? new Vector2(-tangent.y, tangent.x).normalized
-                    : new Vector2(0f, 1f);
-
-                float u = j / (float)ArcSegments;
-                float profile = Mathf.Sin(u * Mathf.PI);
-                float halfWidth = Mathf.Lerp(0.35f, arc.Width, profile) * 0.5f;
-                mesh.MoveVertice(j * 2, pt + perp * halfWidth);
-                mesh.MoveVertice(j * 2 + 1, pt - perp * halfWidth);
-
-                Color col = Color.Lerp(
-                    OracleInfectionPalette.PlagueBrightGold,
-                    OracleInfectionPalette.PlagueHighlight,
-                    profile * (isPebbles ? 0.95f : 0.72f));
-                col.a = baseAlpha * Mathf.Lerp(0.65f, 1f, profile);
-                mesh.verticeColors[j * 2] = col;
-                mesh.verticeColors[j * 2 + 1] = col;
-            }
+            DrawArcPair(glowMesh, coreMesh, bodyDrawScratch, BodyArcPoints, arc.Width, baseAlpha, isSurgeProfile: false);
         }
 
-        int sparkBase = arcBase + ArcPool;
+        int sparkBase = bodyCoreBase + BodyArcPool;
         for (int i = 0; i < SparkPool; i++)
         {
             FSprite sp = leaser.sprites[sparkBase + i];

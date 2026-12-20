@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Reflection;
 using UnityEngine;
 
 namespace TheRadiance;
@@ -7,7 +8,7 @@ namespace TheRadiance;
 public sealed partial class Plugin
 {
     private FContainer veil;
-    private FSprite shade, wave, upper, lower, panel;
+    private FSprite shade, upper, lower, panel;
     private FLabel text, tip;
     private FSprite[] motes;
     private readonly Vector2[] origins = new Vector2[48];
@@ -17,6 +18,84 @@ public sealed partial class Plugin
     private AudioLowPassFilter low;
     private AudioEchoFilter echo;
     private bool audioTried;
+    private static readonly FieldInfo dreamPaletteTextureField = typeof(RoomCamera).GetField("paletteTexture", BindingFlags.Instance | BindingFlags.NonPublic);
+    private static readonly MethodInfo dreamApplyFadeMethod = typeof(RoomCamera).GetMethod("ApplyFade", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
+    private RoomCamera dreamPaletteCamera;
+    private float dreamPaletteMix;
+    private bool insideDreamApplyFade;
+
+    private void DreamApplyFade(On.RoomCamera.orig_ApplyFade orig, RoomCamera self)
+    {
+        bool prev = insideDreamApplyFade;
+        insideDreamApplyFade = true;
+        try { orig(self); }
+        finally { insideDreamApplyFade = prev; }
+    }
+
+    private void DreamApplyPalette(On.RoomCamera.orig_ApplyPalette orig, RoomCamera self)
+    {
+        if (insideDreamApplyFade && self != null && ReferenceEquals(self, dreamPaletteCamera) && dreamPaletteMix > 0.001f)
+            ApplyDreamWarmPalette(self, dreamPaletteMix);
+        orig(self);
+    }
+
+    private static void ApplyDreamWarmPalette(RoomCamera camera, float mix)
+    {
+        Texture2D tex = dreamPaletteTextureField?.GetValue(camera) as Texture2D;
+        if (tex == null || tex.width < 32 || tex.height < 8) return;
+        Color[] pixels = tex.GetPixels();
+        int width = tex.width;
+        for (int y = 0; y < 8; y++)
+        {
+            for (int x = 0; x < 32; x++)
+            {
+                float factor = DreamPaletteRemap.StrengthForPixel(x, y);
+                if (factor <= 0f) continue;
+                int idx = y * width + x;
+                Color p = pixels[idx];
+                DreamPaletteRemap.RemapToWarmGold(p.r, p.g, p.b, mix * factor, out float nr, out float ng, out float nb);
+                pixels[idx] = new Color(nr, ng, nb, p.a);
+            }
+        }
+        tex.SetPixels(pixels);
+        tex.Apply(updateMipmaps: false);
+        Shader.SetGlobalTexture(RainWorld.ShadPropPalTex, tex);
+    }
+
+    private void RestoreDreamPalette()
+    {
+        RoomCamera prev = dreamPaletteCamera;
+        bool hadMix = dreamPaletteMix > 0f;
+        dreamPaletteCamera = null;
+        dreamPaletteMix = 0f;
+        if (hadMix && prev != null && prev.room != null && prev.currentPalette.texture != null)
+        {
+            try { dreamApplyFadeMethod?.Invoke(prev, null); }
+            catch { }
+        }
+    }
+
+    private void SyncDreamPalette(RoomCamera c, float mix)
+    {
+        float target = DreamBlend.Smooth(Mathf.Clamp01(mix));
+        if (dreamPaletteCamera != null && !ReferenceEquals(dreamPaletteCamera, c))
+            RestoreDreamPalette();
+        if (c == null || c.room == null || c.currentPalette.texture == null)
+            return;
+        if (target <= 0.001f)
+        {
+            if (dreamPaletteMix > 0f) RestoreDreamPalette();
+            return;
+        }
+        bool changed = !ReferenceEquals(dreamPaletteCamera, c)
+            || Mathf.Abs(target - dreamPaletteMix) > 0.005f
+            || (target >= 0.999f && dreamPaletteMix < 0.999f);
+        if (!changed) return;
+        dreamPaletteCamera = c;
+        dreamPaletteMix = target;
+        try { dreamApplyFadeMethod?.Invoke(c, null); }
+        catch { }
+    }
     private void ReleaseAudio()
     {
         if (low != null) { low.enabled = false; UnityEngine.Object.Destroy(low); }
@@ -45,7 +124,16 @@ public sealed partial class Plugin
     }
     private void ClearVeil()
     {
-        ReleaseAudio(); veil?.RemoveFromContainer(); veil = null; age = 0;
+        dreamBlurActive = false;
+        focusSmoothInit = false;
+        dreamFocusContainer?.RemoveFromContainer();
+        dreamFocusContainer = null;
+        dreamBlurMesh = null;
+        dreamFocusGlow = null;
+        dreamSilkRings = null;
+        dreamMotesContainer?.RemoveFromContainer();
+        dreamMotesContainer = null;
+        RestoreDreamPalette(); ReleaseAudio(); veil?.RemoveFromContainer(); veil = null; age = 0;
     }
     private static FAtlasElement Band(FAtlasElement source, float start, float height)
     {
@@ -62,12 +150,42 @@ public sealed partial class Plugin
     {
         dust ??= RadianceDeathArtwork.Frames(radianceDeathArtwork.Get());
         var art = SkillArtwork.LoadElement(Path.Combine(dialogueRoot, "..", "illustrations", "radiance_dream.png"), "radiance_dream_frame");
+        bool blurReady = EnsureDreamBlurResources();
+        FContainer bloom = c.ReturnFContainer("Bloom");
+        dreamMotesContainer = new FContainer();
+        bloom.AddChild(dreamMotesContainer);
+        motes = new FSprite[origins.Length];
+        for (int i = 0; i < motes.Length; i++)
+        {
+            motes[i] = dust == null ? new FSprite("Futile_White") : new FSprite(dust[i % 6]);
+            dreamMotesContainer.AddChild(motes[i]);
+        }
+
+        dreamFocusContainer = new FContainer();
+        bloom.AddChild(dreamFocusContainer);
+        if (blurReady)
+        {
+            dreamBlurMesh = CreateDreamBlurMesh();
+            dreamFocusContainer.AddChild(dreamBlurMesh);
+        }
+        shade = new FSprite("pixel") { color = new Color32(255, 148, 36, 255) };
+        dreamFocusContainer.AddChild(shade);
+        dreamFocusGlow = new FSprite("Futile_White")
+        {
+            shader = c.game.rainWorld.Shaders["FlatLight"],
+            color = new Color32(255, 170, 62, 255),
+            isVisible = false
+        };
+        dreamFocusContainer.AddChild(dreamFocusGlow);
+        dreamSilkRings = new TriangleMesh[SilkRingCount];
+        for (int i = 0; i < SilkRingCount; i++)
+        {
+            dreamSilkRings[i] = CreateSilkRingMesh();
+            dreamFocusContainer.AddChild(dreamSilkRings[i]);
+        }
+
         veil = new FContainer(); c.ReturnFContainer("HUD2").AddChild(veil);
         FSprite Add(FSprite s) { veil.AddChild(s); return s; }
-        wave = Add(DreamSurface("radiance_dream_water", WaterW, WaterH, out waterTexture));
-        shade = Add(new FSprite("pixel") { color = new Color32(255,233,44,255) });
-        motes = new FSprite[origins.Length];
-        for (int i = 0; i < motes.Length; i++) motes[i] = Add(dust == null ? new FSprite("Futile_White") : new FSprite(dust[i % 6]));
         panel = Add(DreamSurface("radiance_dream_soft_panel", 192, 48, out _));
         panel.color = new Color(.012f, .015f, .032f);
         upper = Add(new FSprite(Band(art, 0, 112)));
@@ -98,8 +216,9 @@ public sealed partial class Plugin
             try { Atmosphere(mix); }
             catch (Exception ex) { ReleaseAudio(); audioTried = true; Logger.LogWarning(ex); }
         }
-        DrawWater(c.sSize, player, mix);
-        Put(shade, center, 1, .13f * mix); shade.scaleX = c.sSize.x; shade.scaleY = c.sSize.y;
+        SyncDreamPalette(c, mix);
+        UpdateDreamFocus(c, player, mix);
+        Put(shade, center, 1, .06f * mix); shade.scaleX = c.sSize.x; shade.scaleY = c.sSize.y;
         for (int i = 0; i < motes.Length; i++)
         {
             float t = age * .025f + i * 2.4f;
